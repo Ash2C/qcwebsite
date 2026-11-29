@@ -35,7 +35,6 @@ import { changeOf, choiceAfter, confidentId, NEEDS_CHOICE_HINT, needsChoice } fr
 import { mergeRefine, type Snapshot } from "./merge";
 import OfferedTodos, { appendOffered } from "./OfferedTodos";
 import SpeakNotes from "./SpeakNotes";
-import { useVisibleViewport } from "./visibleViewport";
 import { card, fieldInput, fieldLabel, primaryButton, primaryLink, secondaryButton } from "./styles";
 
 const STORAGE_KEY = "monsoon.estate";
@@ -191,9 +190,6 @@ export default function MonsoonApp() {
   const [profileReload, setProfileReload] = useState(0);
   // Closing the window hands the keyboard focus back to the pill that opened it.
   const askButtonRef = useRef<HTMLButtonElement>(null);
-  // Keeps the floating bars on the visible bottom of the screen; the keyboard is open over a field
-  // on the page: the Ask button steps aside until it closes.
-  const { keyboard } = useVisibleViewport();
   const askWasOpenRef = useRef(false);
   useEffect(() => {
     if (askWasOpenRef.current && !askOpen) askButtonRef.current?.focus({ preventScroll: true });
@@ -869,7 +865,7 @@ export default function MonsoonApp() {
   const footprint: AskFootprint = !askOpen ? "pill" : askCollapsed ? "bar" : "window";
   // The pill row shows while Ask is closed or minimised; the expanded window takes its place. On a
   // phone it is the voice pill; on a computer (and before the device is known) the Ask button.
-  const askButton = !estate || footprint === "window" || (keyboard && !askOpen) ? null : voice.phone === true ? (
+  const askButton = !estate || footprint === "window" ? null : voice.phone === true ? (
     <VoicePill
       voice={voice.voice}
       disabled={askBlocked || askBusy}
@@ -882,7 +878,7 @@ export default function MonsoonApp() {
       onStripHeight={setStripHeight}
     />
   ) : (
-    <div className="monsoon-float pointer-events-none fixed inset-x-0 bottom-0 z-10 flex justify-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-10 flex justify-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
       <button
         type="button"
         ref={askButtonRef}

@@ -56,13 +56,6 @@
   }
 }
 
-/* Monsoon's floating bars (Ask button, voice pill, caption strip, Undo bar, Ask window) follow the
-   visible bottom of the screen; --vv-shift is set by src/components/monsoon/visibleViewport.ts.
-   `translate` composes with any Tailwind transform already on the element. */
-.monsoon-float {
-  translate: 0 var(--vv-shift, 0px);
-}
-
 /* Monsoon loading mark (src/components/monsoon/MonsoonLoader.tsx): the three bars light left to right. */
 .monsoon-loader {
   --ml-top: #3ccbea;

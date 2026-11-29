@@ -70,7 +70,7 @@ export default function AskWindow({
 
   return (
     <div
-      className={`monsoon-float pointer-events-none fixed inset-x-0 z-20 flex justify-center px-3 ${
+      className={`pointer-events-none fixed inset-x-0 z-20 flex justify-center px-3 ${
         collapsed ? "bottom-[calc(5.5rem+env(safe-area-inset-bottom))]" : "bottom-0"
       }`}
     >

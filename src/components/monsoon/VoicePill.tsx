@@ -87,7 +87,7 @@ export default function VoicePill({
   return (
     <>
       {showStrip ? (
-        <div className={`monsoon-float pointer-events-none fixed inset-x-0 ${raised ? STRIP_BOTTOM.raised : STRIP_BOTTOM.low} z-10 flex justify-center px-4`}>
+        <div className={`pointer-events-none fixed inset-x-0 ${raised ? STRIP_BOTTOM.raised : STRIP_BOTTOM.low} z-10 flex justify-center px-4`}>
           <div
             ref={stripRef}
             role="status"
@@ -128,7 +128,7 @@ export default function VoicePill({
         </div>
       ) : null}
 
-      <div className="monsoon-float pointer-events-none fixed inset-x-0 bottom-0 z-10 flex items-center justify-center gap-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-10 flex items-center justify-center gap-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         {phase === "idle" ? (
           <button type="button" aria-label="Type a question instead" disabled={disabled} onClick={onKeyboard} className={ROUND}>
             <svg {...ICON}>
