@@ -35,7 +35,6 @@ import { changeOf, choiceAfter, confidentId, NEEDS_CHOICE_HINT, needsChoice } fr
 import { mergeRefine, type Snapshot } from "./merge";
 import OfferedTodos, { appendOffered } from "./OfferedTodos";
 import SpeakNotes from "./SpeakNotes";
-import ViewportReadout, { useReadoutToggle } from "./ViewportReadout";
 import { card, fieldInput, fieldLabel, primaryButton, primaryLink, secondaryButton } from "./styles";
 
 const STORAGE_KEY = "monsoon.estate";
@@ -191,8 +190,6 @@ export default function MonsoonApp() {
   const [profileReload, setProfileReload] = useState(0);
   // Closing the window hands the keyboard focus back to the pill that opened it.
   const askButtonRef = useRef<HTMLButtonElement>(null);
-  // TEMPORARY: the screen-measurement readout, turned on by five taps on the logo.
-  const readout = useReadoutToggle();
   const askWasOpenRef = useRef(false);
   useEffect(() => {
     if (askWasOpenRef.current && !askOpen) askButtonRef.current?.focus({ preventScroll: true });
@@ -936,7 +933,6 @@ export default function MonsoonApp() {
       <Shell style={{ "--ask-strip": `${stripHeight}px` } as React.CSSProperties}>
         {askWindow}
         {askButton}
-        {readout.on && <ViewportReadout askRef={askButtonRef} />}
         {main}
       </Shell>
     </AskPageContext.Provider>
@@ -981,9 +977,7 @@ export default function MonsoonApp() {
         className={`mx-auto flex min-h-dvh max-w-md flex-col gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] ${roomForAsk}`}
       >
         <div className="flex items-center justify-between gap-3 pt-2">
-          <div onClick={readout.tap}>
-            <MonsoonLogo className="h-8 px-1" />
-          </div>
+          <MonsoonLogo className="h-8 px-1" />
           <ClaudeChip
             status={claude}
             disabled={busy || batchRunning || askBusy || profileBusy}
