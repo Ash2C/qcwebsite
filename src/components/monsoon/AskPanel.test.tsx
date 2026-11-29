@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import React, { useState, type ComponentProps } from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import RealAskPanel, { EMPTY_ASK, lookingLine, prepareMessage, type AskState, type AskTurn, type AskViewing } from "./AskPanel";
+import RealAskPanel, { DESKTOP_STARTERS, DESKTOP_STARTERS_NO_TODOS, EMPTY_ASK, lookingLine, prepareMessage, type AskState, type AskTurn, type AskViewing } from "./AskPanel";
 import { useAsk } from "./useAsk";
 import * as api from "./api";
 
@@ -1168,5 +1168,76 @@ describe("speaking a question", () => {
       await screen.findByText("Ok.");
       expect(m.askCrm).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe("desktop options", () => {
+  function Desk({ enterSends, starters, blocked }: { enterSends?: boolean; starters?: string[]; blocked?: boolean }) {
+    const [state, setState] = useState<AskState>(EMPTY_ASK);
+    return <AskPanel estate={ESTATE} state={state} onChange={setState} onUnauthorized={() => {}} enterSends={enterSends} starters={starters} blocked={blocked} />;
+  }
+  const box = () => screen.getByRole("textbox", { name: "Your question" });
+
+  it("with enterSends, Enter sends the question", async () => {
+    const user = userEvent.setup();
+    m.askCrm.mockResolvedValue(answer("Jane is warm."));
+    render(<Desk enterSends />);
+    await user.type(box(), "Who is warm?{Enter}");
+    expect(await screen.findByText("Jane is warm.")).toBeInTheDocument();
+    expect(m.askCrm).toHaveBeenCalledWith(expect.objectContaining({ messages: expect.arrayContaining([expect.objectContaining({ content: "Who is warm?" })]) }));
+    expect(box()).toHaveValue("");
+  });
+
+  it("with enterSends, Shift+Enter makes a new line and sends nothing", async () => {
+    const user = userEvent.setup();
+    render(<Desk enterSends />);
+    await user.type(box(), "one{Shift>}{Enter}{/Shift}two");
+    expect(box()).toHaveValue("one\ntwo");
+    expect(m.askCrm).not.toHaveBeenCalled();
+  });
+
+  it("with enterSends, Enter during composition sends nothing", async () => {
+    const user = userEvent.setup();
+    render(<Desk enterSends />);
+    await user.type(box(), "ni");
+    fireEvent.keyDown(box(), { key: "Enter", isComposing: true });
+    fireEvent.keyDown(box(), { key: "Enter", keyCode: 229 });
+    expect(m.askCrm).not.toHaveBeenCalled();
+  });
+
+  it("with enterSends, Enter on a blank box or while blocked sends nothing", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<Desk enterSends />);
+    await user.type(box(), "{Enter}");
+    expect(m.askCrm).not.toHaveBeenCalled();
+    unmount();
+    render(<Desk enterSends blocked />);
+    await user.type(box(), "Who is warm?{Enter}");
+    expect(m.askCrm).not.toHaveBeenCalled();
+    expect(box()).toHaveValue("Who is warm?");
+  });
+
+  it("without enterSends, Enter sends nothing", async () => {
+    const user = userEvent.setup();
+    render(<Desk />);
+    await user.type(box(), "Who is warm?{Enter}");
+    expect(m.askCrm).not.toHaveBeenCalled();
+    expect(box()).toHaveValue("Who is warm?\n");
+  });
+
+  it("starters replace the built-in suggestions", () => {
+    render(<Desk starters={["Who's missing a to-do?"]} />);
+    expect(screen.getByRole("button", { name: "Who's missing a to-do?" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Who should I chase this week?" })).not.toBeInTheDocument();
+  });
+
+  it("without starters the built-in suggestions show", () => {
+    render(<Desk />);
+    expect(screen.getByRole("button", { name: "Who should I chase this week?" })).toBeInTheDocument();
+  });
+
+  it("the desktop starters lead with follow-ups and missing to-dos", () => {
+    expect(DESKTOP_STARTERS).toEqual(["Who should I follow up with this week?", "Who's missing a to-do?", "Summarise the pipeline", "Tell me about "]);
+    expect(DESKTOP_STARTERS_NO_TODOS).toEqual(["Who should I follow up with this week?", "Summarise the pipeline", "Tell me about "]);
   });
 });

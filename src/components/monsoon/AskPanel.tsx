@@ -39,6 +39,9 @@ export function lookingLine(viewing: AskViewing | null | undefined): string | nu
 
 const MAX_CHIPS = 5;
 const SUGGESTIONS = ["Who should I chase this week?", "Who did I add most recently?", "Summarise the pipeline", "Tell me about "];
+/** The starter questions of the desktop Ask pane; the second only for a CRM with to-dos. */
+export const DESKTOP_STARTERS = ["Who should I follow up with this week?", "Who's missing a to-do?", "Summarise the pipeline", "Tell me about "];
+export const DESKTOP_STARTERS_NO_TODOS = DESKTOP_STARTERS.filter((s) => s !== "Who's missing a to-do?");
 const SPEAK_HINT = "Tap the microphone on the keyboard and talk, then press Ask.";
 const MIC_DENIED =
   "Monsoon is not allowed to use the microphone. Allow it in the browser settings, or use the microphone on the keyboard.";
@@ -148,6 +151,8 @@ export default function AskPanel({
   blocked = false,
   speakHint: showSpeakHint = false,
   minimised = false,
+  enterSends = false,
+  starters,
 }: {
   /** The request logic, owned by the parent; built from the same estate, state and viewing. */
   ask: ReturnType<typeof useAsk>;
@@ -182,7 +187,12 @@ export default function AskPanel({
   speakHint?: boolean;
   /** The window is minimised: the panel stays mounted but hidden, so dictation into the box stops. */
   minimised?: boolean;
+  /** Desktop: Enter in the question box sends; Shift+Enter makes a new line. Absent on the phone. */
+  enterSends?: boolean;
+  /** Desktop: the standing starter questions, in place of the built-in ones. */
+  starters?: string[];
 }) {
+  const standing = starters ?? SUGGESTIONS;
   // The microphone uses the browser's speech recognition, which hands over text only. Where the
   // browser has none, the hint points at the keyboard's own dictation.
   const [speakHint, setSpeakHint] = useState(showSpeakHint);
@@ -342,8 +352,8 @@ export default function AskPanel({
           <div className="flex flex-col gap-2 pt-2">
             <p className="px-1 text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Try asking</p>
             {[...new Set([...(viewing ? [`Tell me about ${viewing.name}`] : []), ...(suggested ?? [])])]
-              .filter((s) => !SUGGESTIONS.includes(s))
-              .concat(SUGGESTIONS)
+              .filter((s) => !standing.includes(s))
+              .concat(standing)
               .map((s) => (
               <button
                 key={s}
@@ -483,6 +493,16 @@ export default function AskPanel({
             dictation.cancel();
             setDraft(e.target.value);
           }}
+          onKeyDown={
+            enterSends
+              ? (e) => {
+                  // An Enter that ends an input-method composition belongs to the keyboard, not to Ask.
+                  if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  e.preventDefault();
+                  send();
+                }
+              : undefined
+          }
           className="block min-h-[44px] flex-1 resize-none rounded-2xl bg-white px-4 py-2.5 text-[17px] text-neutral-900 shadow-sm ring-1 ring-black/5 placeholder:text-neutral-400 focus:outline-none dark:bg-[#0E1822] dark:text-white dark:ring-white/10 dark:placeholder:text-neutral-500"
         />
         <button
