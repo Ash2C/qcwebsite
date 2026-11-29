@@ -9,7 +9,7 @@ import TodoForm from "./TodoForm";
 import TodoRowView from "./TodoRowView";
 import UndoBar, { useUndo } from "./UndoBar";
 import { useAskPage, usePageWrite } from "./askPage";
-import { loadTodos, type EstateInfo, type Nudge, type Nudges, type Todo, type TodoContact, type TodoTarget } from "./api";
+import { loadTodos, type EstateInfo, type Nudge, type Nudges, type Todo, type TodoContact, type TodoTarget, type TodosReply } from "./api";
 import { card, secondaryButton } from "./styles";
 import { bucketOf, localToday, shortDate, type TodoBucket } from "./todoDates";
 import { useTodoActions } from "./useTodoActions";
@@ -29,8 +29,27 @@ export type TodosState = {
   done: Todo[];
   nudges?: Nudges;
   form: FormState | null;
+  /** When the list was last read (ms), by the tab or by MonsoonApp's background read. */
+  loadedAt?: number;
 };
 export const EMPTY_TODOS: TodosState = { estate: null, ready: null, open: [], done: [], form: null };
+
+/** A list read this recently shows at full strength while the tab reads it again on opening. */
+export const FRESH_MS = 60_000;
+
+/** The state after a successful read: shared by the tab's own read and MonsoonApp's background read. */
+export function afterRead(s: TodosState, body: TodosReply, now: number): Partial<TodosState> {
+  if (!body.ready) return { ready: false, open: [], done: [], nudges: undefined, form: null, loadedAt: now };
+  return {
+    ready: true,
+    open: body.open,
+    done: body.done,
+    nudges: body.nudges,
+    // An open edit view of a to-do that is gone from the list closes.
+    form: s.form?.kind === "edit" && !body.open.some((t) => t.id === (s.form as { id: string }).id) ? null : s.form,
+    loadedAt: now,
+  };
+}
 
 const NOT_READY = "To do is being set up for this CRM.";
 const EMPTY = "Nothing to do yet. Add your first to-do.";
@@ -129,18 +148,7 @@ export default function TodoPanel({
       if (res.status === 401) return unauthorizedRef.current();
       const body = res.status === 200 ? res.body : null;
       if (body && "ready" in body) {
-        if (!body.ready) {
-          change(key, () => ({ ready: false, open: [], done: [], nudges: undefined, form: null }));
-        } else {
-          change(key, (s) => ({
-            ready: true,
-            open: body.open,
-            done: body.done,
-            nudges: body.nudges,
-            // An open edit view of a to-do that is gone from the list closes.
-            form: s.form?.kind === "edit" && !body.open.some((t) => t.id === (s.form as { id: string }).id) ? null : s.form,
-          }));
-        }
+        change(key, (s) => afterRead(s, body, Date.now()));
         return setPhase("ready");
       }
       setPhase("failed");
@@ -313,6 +321,8 @@ export default function TodoPanel({
 
   const today = localToday();
   const rows = view.open;
+  // Read moments ago (usually in the background before the tab was opened): no dimming while it refreshes.
+  const fresh = view.loadedAt !== undefined && Date.now() - view.loadedAt < FRESH_MS;
   return (
     <div className="flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
       <div className="flex justify-end">
@@ -363,7 +373,7 @@ export default function TodoPanel({
           const group = rows.filter((t) => bucketOf(t.dueDate, today) === bucket).sort(byDue);
           if (group.length === 0) return null;
           return (
-            <section key={bucket} className={`flex flex-col gap-2 ${phase === "loading" ? "opacity-60" : ""}`}>
+            <section key={bucket} className={`flex flex-col gap-2 ${phase === "loading" && !fresh ? "opacity-60" : ""}`}>
               <h3 className="px-1 text-sm font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">{heading}</h3>
               <ul className={`${card} divide-y divide-black/5 overflow-hidden dark:divide-white/10`}>
                 {group.map((t) => {

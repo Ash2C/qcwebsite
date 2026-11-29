@@ -1825,6 +1825,35 @@ describe("Profile actions and links", () => {
       expect(m.loadTodos).toHaveBeenCalledWith("traxo");
     });
 
+    it("reads the list in the background on opening, so it shows at once when To do is tapped", async () => {
+      const user = userEvent.setup();
+      signedIn();
+      m.loadTodos.mockResolvedValue(listed(ROW));
+      render(<MonsoonApp />);
+      await ready();
+      // Read before the tab is tapped.
+      await waitFor(() => expect(m.loadTodos).toHaveBeenCalledWith("traxo"));
+      // The tab's own read never answers: the list on screen is the one read in the background.
+      m.loadTodos.mockReturnValue(new Promise(() => {}) as never);
+      await user.click(screen.getByRole("button", { name: "To do" }));
+      expect(screen.getByText("Send deck")).toBeInTheDocument();
+      expect(screen.getByText("Send deck").closest("section")).not.toHaveClass("opacity-60");
+    });
+
+    it("a background reply that lands after the tab opened is left to the tab", async () => {
+      const user = userEvent.setup();
+      signedIn();
+      let answer: (v: unknown) => void = () => {};
+      m.loadTodos.mockReturnValueOnce(new Promise((r) => (answer = r)) as never);
+      m.loadTodos.mockResolvedValue(listed());
+      render(<MonsoonApp />);
+      await ready();
+      await user.click(screen.getByRole("button", { name: "To do" }));
+      expect(await screen.findByText(/Nothing to do yet/)).toBeInTheDocument();
+      await act(async () => answer(listed(ROW)));
+      expect(screen.queryByText("Send deck")).not.toBeInTheDocument();
+    });
+
     it("keeps an open form when switching tabs and back", async () => {
       const user = userEvent.setup();
       signedIn();

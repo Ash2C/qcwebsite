@@ -14,7 +14,7 @@ import type { CardFields, CardKind } from "@/lib/monsoon/extract";
 import type { CardMatch } from "@/lib/monsoon/match";
 import type { CaptureResult } from "@/lib/monsoon/capture";
 import type { OfferedTodo, RefineOutput } from "@/lib/monsoon/refine";
-import { loadEstates, loadSignInOptions, readCards, saveCard, signIn, type EstateInfo, type SaveBody, type Todo } from "./api";
+import { loadEstates, loadSignInOptions, loadTodos, readCards, saveCard, signIn, type EstateInfo, type SaveBody, type Todo } from "./api";
 import { shortDate } from "./todoDates";
 import { downsizeImage } from "./image";
 import AskPanel, { EMPTY_ASK, lookingLine, prepareMessage, type AskState, type AskViewing } from "./AskPanel";
@@ -25,7 +25,7 @@ import { useAsk } from "./useAsk";
 import { useAskVoiceWiring } from "./useAskVoiceWiring";
 import VoicePill from "./VoicePill";
 import ContactsPanel, { EMPTY_CONTACTS, withOpen, withOpenResearch, type ContactsState, type ContactTarget } from "./ContactsPanel";
-import TodoPanel, { EMPTY_TODOS, type TodosState } from "./TodoPanel";
+import TodoPanel, { EMPTY_TODOS, FRESH_MS, afterRead, type TodosState } from "./TodoPanel";
 import BatchReview, { makeBatch, type Batch } from "./BatchReview";
 import { describeResult, type SavePrompt } from "./outcomes";
 import ContactFormFields, { type FormKey } from "./ContactFormFields";
@@ -280,6 +280,51 @@ export default function MonsoonApp() {
   formRef.current = form;
 
   const estate = estates.find((e) => e.key === estateKey);
+
+  // The To do list is read in the background when the app opens, comes back to the screen, or Ask
+  // changes something, so it is usually there the moment To do is tapped. The tab still reads it
+  // again on opening; a background reply is used only while the tab is not on screen (the tab's own
+  // reads and writes own the list then) and only for the CRM it was asked for.
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const todosRef = useRef(todos);
+  todosRef.current = todos;
+  const todoEstateRef = useRef<string | undefined>(undefined);
+  todoEstateRef.current = estate?.key;
+  const todoKey = estate?.available && estate.todos ? estate.key : null;
+  useEffect(() => {
+    if (todoKey === null || phase !== "app") return;
+    let inFlight = false;
+    // Read through a function each time: the tab can be opened while the read is out.
+    const onTab = () => modeRef.current === "todo";
+    // `force`: opening, a CRM switch or a change made in Ask; coming back to the screen skips a list read moments ago.
+    const read = async (force: boolean) => {
+      const held = todosRef.current;
+      const fresh = !force && held.estate === todoKey && held.loadedAt !== undefined && Date.now() - held.loadedAt < FRESH_MS / 2;
+      if (inFlight || fresh || onTab() || document.visibilityState === "hidden") return;
+      inFlight = true;
+      try {
+        const res = await loadTodos(todoKey);
+        const body = res.status === 200 ? res.body : null;
+        // A sign-out, a failure or a stale reply leaves the list alone: the tab reads it again anyway.
+        if (!body || !("ready" in body) || onTab() || todoEstateRef.current !== todoKey) return;
+        setTodos((s) => {
+          const base = s.estate === todoKey ? s : EMPTY_TODOS;
+          return { ...base, ...afterRead(base, body, Date.now()), estate: todoKey };
+        });
+      } catch {
+        // Offline or timed out: nothing to show yet; the tab reads the list itself.
+      } finally {
+        inFlight = false;
+      }
+    };
+    void read(true);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void read(false);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [todoKey, phase, profileReload]);
   const askHook = useAsk({
     estate: estate ?? null,
     state: ask,
