@@ -102,6 +102,7 @@ const ROOM_FOR_ASK: Record<AskFootprint, string> = {
   pill: "pb-[calc(6rem+env(safe-area-inset-bottom))]",
   bar: "pb-[calc(10rem+env(safe-area-inset-bottom))]",
   window: "pb-[calc(min(62dvh,580px)+1.5rem+env(safe-area-inset-bottom))]",
+  pane: "pb-6",
 };
 
 function Shell({ children, style }: { children: React.ReactNode; style?: React.CSSProperties }) {

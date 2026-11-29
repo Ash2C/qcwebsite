@@ -40,14 +40,18 @@ export function useUndo(): { undo: UndoEntry | null; showUndo(todo: Todo, text: 
   return { undo, showUndo, clearUndo };
 }
 
-/** What Ask shows at the bottom of the screen: the pill row (closed), the minimised bar, or the expanded window. */
-export type AskFootprint = "pill" | "bar" | "window";
+/**
+ * What Ask shows at the bottom of the screen: the pill row (closed), the minimised bar, or the expanded
+ * window. `pane` is the desktop layout, where Ask has its own pane and nothing sits at the bottom.
+ */
+export type AskFootprint = "pill" | "bar" | "window" | "pane";
 
 // Whole class names, so Tailwind sees each one.
 const ABOVE: Record<AskFootprint, string> = {
   pill: "bottom-[calc(6rem+env(safe-area-inset-bottom))]",
   bar: "bottom-[calc(10rem+env(safe-area-inset-bottom))]",
   window: "bottom-[calc(min(62dvh,580px)+1.5rem+env(safe-area-inset-bottom))]",
+  pane: "bottom-4",
 };
 
 /**
