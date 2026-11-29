@@ -1,5 +1,6 @@
 import { Client, type ClientConfig } from "pg";
 import { SHARED_SCHEMA, parseAllowedDbUrl } from "./accounts/address";
+import { poolKey, withReusedConnection } from "./pipelinePool";
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
@@ -88,4 +89,37 @@ export async function withPipelineDb<T>(
     await db.query(`SET search_path TO ${sharedSchema}`);
     return fn(db);
   });
+}
+
+/**
+ * withPipelineDb for request handlers: the connection is kept open for the next request on the same
+ * warm server (see pipelinePool), which saves the slow connection set-up to a CRM on another
+ * continent. Off under the test runner, where every call opens and closes its own connection.
+ */
+export async function withReusedPipelineDb<T>(
+  dbUrl: string,
+  fn: (db: Client) => Promise<T>,
+  sharedSchema?: string,
+): Promise<T> {
+  if (process.env.VITEST) return withPipelineDb(dbUrl, fn, sharedSchema);
+  if (sharedSchema !== undefined && (typeof sharedSchema !== "string" || !SHARED_SCHEMA.test(sharedSchema))) {
+    throw new Error("invalid schema name");
+  }
+  const deps = {
+    async connect() {
+      const client = new Client(pipelineClientConfig(dbUrl));
+      try {
+        await client.connect();
+        // The name passed the pattern above: lower-case hex and an underscore, nothing to quote.
+        // Set once per connection; the key below includes the schema, so a reused one already has it.
+        if (sharedSchema !== undefined) await client.query(`SET search_path TO ${sharedSchema}`);
+        return client;
+      } catch (err) {
+        client.end().catch(() => {});
+        throw err;
+      }
+    },
+    now: () => Date.now(),
+  };
+  return withReusedConnection(poolKey([dbUrl, sharedSchema ?? ""]), deps, fn);
 }

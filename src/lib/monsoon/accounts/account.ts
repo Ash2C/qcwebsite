@@ -1,9 +1,10 @@
 // The signed-in customer and person. Every route gets one from requireAccount. Secrets stay
-// encrypted on this object; withDb and anthropic decrypt them for one call and drop them.
+// encrypted on this object; withDb and anthropic decrypt them for one call and drop them (withDb may
+// keep the open connection for the next request, keyed by a hash and with its password dropped).
 import Anthropic from "@anthropic-ai/sdk";
 import type { Client } from "pg";
 import { SESSION_COOKIE, accountsConfigured, cookieValue, verifySession } from "../auth";
-import { withPipelineDb } from "../db";
+import { withReusedPipelineDb } from "../db";
 import { claudeFailure } from "../claude-failure";
 import { decryptSecret } from "./crypto";
 import { NotConnected, TrialPaused } from "./not-connected";
@@ -202,9 +203,9 @@ export function buildAccount(rows: { customer: CustomerRow; person: PersonRow; p
  * with the search path set on the connection.
  */
 function connectPipeline<T>(dbUrl: string, sharedSchema: string | null, customerId: string, fn: (db: Client) => Promise<T>): Promise<T> {
-  if (sharedSchema === null) return withPipelineDb(dbUrl, fn);
+  if (sharedSchema === null) return withReusedPipelineDb(dbUrl, fn);
   if (!sharedPipelineIsOwn(customerId, sharedSchema, dbUrl)) throw new NotConnected("Pipeline");
-  return withPipelineDb(dbUrl, fn, sharedSchema);
+  return withReusedPipelineDb(dbUrl, fn, sharedSchema);
 }
 
 function refuse(error: string, status: number): { ok: false; response: Response } {
