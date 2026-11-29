@@ -17,7 +17,7 @@ import type { OfferedTodo, RefineOutput } from "@/lib/monsoon/refine";
 import { loadEstates, loadSignInOptions, loadTodos, readCards, saveCard, signIn, type EstateInfo, type SaveBody, type Todo } from "./api";
 import { shortDate } from "./todoDates";
 import { downsizeImage } from "./image";
-import AskPanel, { EMPTY_ASK, lookingLine, prepareMessage, type AskState, type AskViewing } from "./AskPanel";
+import AskPanel, { DESKTOP_STARTERS, DESKTOP_STARTERS_NO_TODOS, EMPTY_ASK, lookingLine, prepareMessage, type AskState, type AskViewing } from "./AskPanel";
 import AskWindow from "./AskWindow";
 import { AskPageContext } from "./askPage";
 import type { AskFootprint } from "./UndoBar";
@@ -35,6 +35,11 @@ import { changeOf, choiceAfter, confidentId, NEEDS_CHOICE_HINT, needsChoice } fr
 import { mergeRefine, type Snapshot } from "./merge";
 import OfferedTodos, { appendOffered } from "./OfferedTodos";
 import SpeakNotes from "./SpeakNotes";
+import AskPane from "./AskPane";
+import DesktopHeader, { type Mode } from "./DesktopHeader";
+import DesktopShell from "./DesktopShell";
+import { NEW_IMPORT_JOB } from "./ImportPanel";
+import { useWide } from "./useWide";
 import { card, fieldInput, fieldLabel, primaryButton, primaryLink, secondaryButton } from "./styles";
 
 const STORAGE_KEY = "monsoon.estate";
@@ -191,6 +196,9 @@ export default function MonsoonApp() {
   const [profileReload, setProfileReload] = useState(0);
   // Closing the window hands the keyboard focus back to the pill that opened it.
   const askButtonRef = useRef<HTMLButtonElement>(null);
+  // A screen 1024px or wider gets the desktop layout: a header bar, the panel on the left and Ask
+  // always open in a pane on the right. Everything narrower is the phone layout, exactly as before.
+  const wide = useWide();
   const askWasOpenRef = useRef(false);
   useEffect(() => {
     if (askWasOpenRef.current && !askOpen) askButtonRef.current?.focus({ preventScroll: true });
@@ -230,7 +238,8 @@ export default function MonsoonApp() {
   const [ask, setAsk] = useState<AskState>(EMPTY_ASK);
   // A "Run research" tap is only good while Contacts is showing; leaving it, or expanding Ask over it,
   // withdraws the request. Run research itself minimises the window, which leaves the request standing.
-  const askExpanded = askOpen && !askCollapsed;
+  // On the desktop layout Ask has its own pane and covers nothing.
+  const askExpanded = !wide && askOpen && !askCollapsed;
   useEffect(() => {
     if (mode !== "contacts" || askExpanded) setContacts((c) => (c.autoResearch ? { ...c, autoResearch: false } : c));
   }, [mode, askExpanded]);
@@ -347,7 +356,7 @@ export default function MonsoonApp() {
     openAsk,
     onOpenContact: openContact,
     onSpeakHint: () => setSpeakHint(true),
-    windowOpen: askOpen,
+    windowOpen: wide || askOpen,
   });
   phoneRef.current = voice.phone;
   const batchStarted = batch?.rows.some((r) => r.status === "saved") ?? false;
@@ -908,10 +917,12 @@ export default function MonsoonApp() {
         : "text-neutral-900 dark:text-white";
 
   // What Ask shows at the bottom: the pill row (closed), the minimised bar above it, or the window.
-  const footprint: AskFootprint = !askOpen ? "pill" : askCollapsed ? "bar" : "window";
+  // The desktop pane exists only with a CRM that can be reached: without one there is nothing to ask.
+  const paned = wide && !!estate?.available;
+  const footprint: AskFootprint = paned ? "pane" : !askOpen ? "pill" : askCollapsed ? "bar" : "window";
   // The pill row shows while Ask is closed or minimised; the expanded window takes its place. On a
   // phone it is the voice pill; on a computer (and before the device is known) the Ask button.
-  const askButton = !estate || footprint === "window" ? null : voice.phone === true ? (
+  const askButton = wide || !estate || footprint === "window" ? null : voice.phone === true ? (
     <VoicePill
       voice={voice.voice}
       disabled={askBlocked || askBusy}
@@ -941,8 +952,32 @@ export default function MonsoonApp() {
     </div>
   );
   const roomForAsk = estate ? ROOM_FOR_ASK[footprint] : "pb-4";
+  // One Ask panel, in the floating window on the phone layout and in the pane on the desktop one.
+  const askPanel = estate ? (
+    <AskPanel
+      ask={askHook}
+      estate={estate}
+      state={ask}
+      onChange={setAsk}
+      onUnauthorized={() => setPhase("locked")}
+      onOpenContact={openContact}
+      onResearch={openAndResearch}
+      focusOnOpen={focusAsk}
+      minimised={!wide && askCollapsed}
+      enterSends={wide}
+      starters={wide ? (estate.todos ? DESKTOP_STARTERS : DESKTOP_STARTERS_NO_TODOS) : undefined}
+      onFocused={() => setFocusAsk(false)}
+      suggested={message?.open && message.open.estate === estateKey ? [`Tell me about ${message.open.name}`] : []}
+      viewing={prepared ?? viewing}
+      send={sendRequest ?? undefined}
+      blocked={askBlocked}
+      speakHint={speakHint}
+      // What is underneath is read again at once: the open profile and the To do list.
+      onChanged={() => setProfileReload((n) => n + 1)}
+    />
+  ) : null;
   const askWindow =
-    askOpen && estate ? (
+    !wide && askOpen && estate ? (
       <AskWindow
         busy={askBusy}
         collapsed={askCollapsed}
@@ -952,42 +987,76 @@ export default function MonsoonApp() {
         hasConversation={ask.turns.length > 0}
         sound={voice.phone === true ? voice.sound : null}
       >
-        <AskPanel
-          ask={askHook}
-          estate={estate}
-          state={ask}
-          onChange={setAsk}
-          onUnauthorized={() => setPhase("locked")}
-          onOpenContact={openContact}
-          onResearch={openAndResearch}
-          focusOnOpen={focusAsk}
-          minimised={askCollapsed}
-          onFocused={() => setFocusAsk(false)}
-          suggested={message?.open && message.open.estate === estateKey ? [`Tell me about ${message.open.name}`] : []}
-          viewing={prepared ?? viewing}
-          send={sendRequest ?? undefined}
-          blocked={askBlocked}
-          speakHint={speakHint}
-          // What is underneath is read again at once: the open profile and the To do list.
-          onChanged={() => setProfileReload((n) => n + 1)}
-        />
+        {askPanel}
       </AskWindow>
     ) : null;
   // Every screen: Ask over the live page, which knows whether Ask is busy and what it shows at the bottom.
-  const frame = (main: React.ReactNode) => (
-    <AskPageContext.Provider value={{ askBusy, above: footprint, reportBusy }}>
-      <Shell style={{ "--ask-strip": `${stripHeight}px` } as React.CSSProperties}>
-        {askWindow}
-        {askButton}
-        {main}
-      </Shell>
-    </AskPageContext.Provider>
-  );
+  const headerBusy = busy || batchRunning || askBusy || profileBusy;
+  const desktopHeader = wide ? (
+    <DesktopHeader
+      mode={keyOpen || userOpen ? null : mode}
+      onMode={(m: Mode) => {
+        setKeyOpen(false);
+        setUserOpen(false);
+        // Contacts chosen while a contact is open: back to the list, with its search and filters.
+        if (m === "contacts" && mode === "contacts") setContacts((c) => withOpen(c, null));
+        setMode(m);
+      }}
+      modeDisabled={(m) => (m === "capture" ? askBusy || profileBusy : reading || saving || tidying || batchRunning || profileBusy || askBusy)}
+      estates={estates}
+      estateKey={estateKey}
+      onEstate={(key) => {
+        const e = estates.find((x) => x.key === key);
+        if (e) chooseEstate(e);
+      }}
+      estateDisabled={batchStarted || tidying || reading || batchRunning || askBusy || profileBusy}
+      chip={<ClaudeChip status={claude} disabled={headerBusy} onClick={() => { setUserOpen(false); setKeyOpen(true); }} />}
+      personName={personName}
+      menu={[
+        ...(estate?.available
+          ? [
+              { label: "Your page", onSelect: () => { setKeyOpen(false); setUserOpen(true); } },
+              {
+                label: "Import contacts",
+                onSelect: () => {
+                  setKeyOpen(false);
+                  setUserOpen(true);
+                  changeImportJob({ ...NEW_IMPORT_JOB });
+                },
+              },
+            ]
+          : []),
+        { label: "Claude key", onSelect: () => { setUserOpen(false); setKeyOpen(true); } },
+      ]}
+      menuDisabled={headerBusy}
+    />
+  ) : null;
+  // The panel's own column: the phone's, character for character, or the left pane's on the desktop
+  // layout (px-4 stays: the capture Save bar's -mx-4 depends on it).
+  const mainClass = wide
+    ? "mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 px-4 pb-6 pt-6"
+    : `mx-auto flex min-h-dvh max-w-md flex-col gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] ${roomForAsk}`;
+  const frame = (main: React.ReactNode) =>
+    wide ? (
+      <AskPageContext.Provider value={{ askBusy, above: footprint, reportBusy }}>
+        <DesktopShell header={desktopHeader} ask={paned ? <AskPane looking={lookingLine(prepared ?? viewing)}>{askPanel}</AskPane> : null}>
+          {main}
+        </DesktopShell>
+      </AskPageContext.Provider>
+    ) : (
+      <AskPageContext.Provider value={{ askBusy, above: footprint, reportBusy }}>
+        <Shell style={{ "--ask-strip": `${stripHeight}px` } as React.CSSProperties}>
+          {askWindow}
+          {askButton}
+          {main}
+        </Shell>
+      </AskPageContext.Provider>
+    );
   // The key page and the user's page check Ask themselves (through AskPageContext): their writes wait
   // while Ask is busy; Back, and an import's Stop, never do.
   if (keyOpen) {
     return frame(
-      <main className={`mx-auto flex min-h-dvh max-w-md flex-col gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] ${roomForAsk}`}>
+      <main className={mainClass}>
         <ClaudeKeyPanel
           onBack={() => setKeyOpen(false)}
           onUnauthorized={() => {
@@ -1003,7 +1072,7 @@ export default function MonsoonApp() {
   // The user's own page, for the CRM in use. A 401 keeps it open: it is there again after sign-in.
   if (userOpen && estate?.available) {
     return frame(
-      <main className={`mx-auto flex min-h-dvh max-w-md flex-col gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] ${roomForAsk}`}>
+      <main className={mainClass}>
         <UserPanel
           estate={estate}
           draft={userDraft}
@@ -1020,8 +1089,12 @@ export default function MonsoonApp() {
 
   return frame(
       <main
-        className={`mx-auto flex min-h-dvh max-w-md flex-col gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] ${roomForAsk}`}
+        className={mainClass}
       >
+        {/* The phone's own top: logo and Claude chip, name and CRMs, the mode switch. On the desktop
+            layout the header bar carries all three. */}
+        {!wide && (
+          <>
         <div className="flex items-center justify-between gap-3 pt-2">
           <MonsoonLogo className="h-8 px-1" />
           <ClaudeChip
@@ -1113,6 +1186,8 @@ export default function MonsoonApp() {
             </button>
           ))}
         </div>
+          </>
+        )}
 
         {mode === "todo" && estate ? (
           <TodoPanel
