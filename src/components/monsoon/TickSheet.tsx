@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { todoAction, type EstateInfo, type Todo, type TodoActionBody } from "./api";
 import DictatedField from "./DictatedField";
 import DueDatePicker from "./DueDatePicker";
@@ -123,7 +124,9 @@ export default function TickSheet({
   }
 
   const heading = `Done: ${todo.title}`;
-  return (
+  // Portalled to <body>: the page scrolls inside the Shell's fixed scroller, whose own layer would
+  // otherwise put this sheet under the Ask button.
+  return createPortal(
     <div className="fixed inset-0 z-20 flex items-end justify-center">
       <div data-testid="tick-backdrop" aria-hidden="true" className="absolute inset-0 bg-black/40" onClick={leave} />
       <div
@@ -157,6 +160,7 @@ export default function TickSheet({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

@@ -35,6 +35,7 @@ import { changeOf, choiceAfter, confidentId, NEEDS_CHOICE_HINT, needsChoice } fr
 import { mergeRefine, type Snapshot } from "./merge";
 import OfferedTodos, { appendOffered } from "./OfferedTodos";
 import SpeakNotes from "./SpeakNotes";
+import { useVisibleViewport } from "./visibleViewport";
 import { card, fieldInput, fieldLabel, primaryButton, primaryLink, secondaryButton } from "./styles";
 
 const STORAGE_KEY = "monsoon.estate";
@@ -104,11 +105,30 @@ const ROOM_FOR_ASK: Record<AskFootprint, string> = {
   window: "pb-[calc(min(62dvh,580px)+1.5rem+env(safe-area-inset-bottom))]",
 };
 
-function Shell({ children, style }: { children: React.ReactNode; style?: React.CSSProperties }) {
+// The page scrolls inside this fixed box, sized to the visible part of the screen (see visibleViewport),
+// never the document: on an iPhone home-screen app a scrolling document can carry the fixed Ask button
+// away with it, and the keyboard can pan the field being typed in off the top. What floats over the page
+// (Ask, its button) goes in `overlay`, outside the scroller.
+function Shell({
+  children,
+  style,
+  overlay,
+}: {
+  children: React.ReactNode;
+  style?: React.CSSProperties;
+  overlay?: React.ReactNode;
+}) {
   return (
-    <div style={style} className="min-h-dvh bg-[#f2f2f7] text-neutral-900 dark:bg-[#07090C] dark:text-white">
-      <UpdateBanner />
-      {children}
+    <div style={style} className="text-neutral-900 dark:text-white">
+      {overlay}
+      <div
+        data-monsoon-scroller=""
+        style={{ top: "var(--vv-top, 0px)", height: "var(--vv-height, 100dvh)" }}
+        className="fixed inset-x-0 overflow-y-auto overscroll-contain bg-[#f2f2f7] dark:bg-[#07090C]"
+      >
+        <UpdateBanner />
+        {children}
+      </div>
     </div>
   );
 }
@@ -190,6 +210,8 @@ export default function MonsoonApp() {
   const [profileReload, setProfileReload] = useState(0);
   // Closing the window hands the keyboard focus back to the pill that opened it.
   const askButtonRef = useRef<HTMLButtonElement>(null);
+  // The keyboard is open over a field on the page: the Ask button steps aside until it closes.
+  const { keyboard } = useVisibleViewport();
   const askWasOpenRef = useRef(false);
   useEffect(() => {
     if (askWasOpenRef.current && !askOpen) askButtonRef.current?.focus({ preventScroll: true });
@@ -865,7 +887,7 @@ export default function MonsoonApp() {
   const footprint: AskFootprint = !askOpen ? "pill" : askCollapsed ? "bar" : "window";
   // The pill row shows while Ask is closed or minimised; the expanded window takes its place. On a
   // phone it is the voice pill; on a computer (and before the device is known) the Ask button.
-  const askButton = !estate || footprint === "window" ? null : voice.phone === true ? (
+  const askButton = !estate || footprint === "window" || (keyboard && !askOpen) ? null : voice.phone === true ? (
     <VoicePill
       voice={voice.voice}
       disabled={askBlocked || askBusy}
@@ -930,9 +952,15 @@ export default function MonsoonApp() {
   // Every screen: Ask over the live page, which knows whether Ask is busy and what it shows at the bottom.
   const frame = (main: React.ReactNode) => (
     <AskPageContext.Provider value={{ askBusy, above: footprint, reportBusy }}>
-      <Shell style={{ "--ask-strip": `${stripHeight}px` } as React.CSSProperties}>
-        {askWindow}
-        {askButton}
+      <Shell
+        style={{ "--ask-strip": `${stripHeight}px` } as React.CSSProperties}
+        overlay={
+          <>
+            {askWindow}
+            {askButton}
+          </>
+        }
+      >
         {main}
       </Shell>
     </AskPageContext.Provider>
