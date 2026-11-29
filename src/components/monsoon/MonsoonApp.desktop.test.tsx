@@ -229,4 +229,60 @@ describe("the desktop layout", () => {
     expect(left().contains(bar)).toBe(true);
     expect(bar).toHaveClass("bottom-4");
   });
+
+  describe("review fixes", () => {
+    const ROW = {
+      id: "t1", title: "Send deck", dueDate: null, firstDueDate: null, movedCount: 0, status: "open", outcome: null,
+      closedAt: null, owner: null, mine: true, due: "undated",
+      contact: {
+        memberId: "m1", memberKind: "person", name: "Jane Tan", company: "Acme Capital", personId: "p1", orgId: "o1",
+        aboutPersonId: null, aboutName: null, stage: "lead", stageLabel: "Lead", priority: null, lastAction: null,
+      },
+    };
+
+    async function prepareOnDesktop(user: ReturnType<typeof userEvent.setup>) {
+      m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [ROW], done: [] } } as never);
+      m.askCrm.mockResolvedValue(answer("Here is where things stand."));
+      render(<MonsoonApp />);
+      await ready();
+      await user.click(within(header()).getByRole("button", { name: "To do" }));
+      // Prepare me is on the to-do's own view.
+      await user.click(await screen.findByRole("button", { name: /^Send deck/ }));
+      await user.click(screen.getByRole("button", { name: "Prepare me" }));
+      await within(pane()).findByText("Here is where things stand.");
+    }
+
+    it("a Prepare me request is sent once, even when the layout changes afterwards", async () => {
+      const user = userEvent.setup();
+      await prepareOnDesktop(user);
+      expect(m.askCrm).toHaveBeenCalledTimes(1);
+      act(() => screenWidth.set(false));
+      act(() => screenWidth.set(true));
+      await act(async () => {});
+      expect(m.askCrm).toHaveBeenCalledTimes(1);
+    });
+
+    it("the Prepare me contact stops being looked at when another tab is chosen", async () => {
+      const user = userEvent.setup();
+      await prepareOnDesktop(user);
+      expect(within(pane()).getByText("Looking at Jane Tan · Acme Capital")).toBeInTheDocument();
+      await user.click(within(header()).getByRole("button", { name: "Capture" }));
+      expect(within(pane()).queryByText(/Looking at/)).not.toBeInTheDocument();
+    });
+
+    it("while the page is writing, the header's tabs, CRM select and name menu are disabled", async () => {
+      const user = userEvent.setup();
+      const row = { ...ROW, contact: null };
+      m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [row], done: [] } } as never);
+      m.todoAction.mockReturnValue(new Promise(() => {}) as never);
+      render(<MonsoonApp />);
+      await ready();
+      await user.click(within(header()).getByRole("button", { name: "To do" }));
+      await user.click(await screen.findByRole("button", { name: "Mark done: Send deck" }));
+      await waitFor(() => expect(within(header()).getByRole("button", { name: "Capture" })).toBeDisabled());
+      expect(within(header()).getByRole("button", { name: "Contacts" })).toBeDisabled();
+      expect(within(header()).getByRole("combobox", { name: "CRM" })).toBeDisabled();
+      expect(within(header()).getByRole("button", { name: "Dana Lee" })).toBeDisabled();
+    });
+  });
 });

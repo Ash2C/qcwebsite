@@ -38,7 +38,7 @@ import SpeakNotes from "./SpeakNotes";
 import AskPane from "./AskPane";
 import DesktopHeader, { type Mode } from "./DesktopHeader";
 import DesktopShell from "./DesktopShell";
-import { NEW_IMPORT_JOB } from "./ImportPanel";
+import { keepOrStartImport } from "./importStart";
 import { useWide } from "./useWide";
 import { card, fieldInput, fieldLabel, primaryButton, primaryLink, secondaryButton } from "./styles";
 
@@ -250,6 +250,13 @@ export default function MonsoonApp() {
   useEffect(() => {
     if (prepared && viewingKey !== preparedOnRef.current) setPrepared(null);
   }, [viewingKey, prepared]);
+  // On the desktop layout the pane never closes, so a Prepare me contact also gives way when another
+  // tab or page is chosen: "this person" never means someone off screen.
+  useEffect(() => {
+    if (wide) setPrepared(null);
+    // Only a change of what the left pane shows; turning wide does not count.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, keyOpen, userOpen]);
   // The page's own writes and model calls in flight that no other flag covers (to-do writes, the
   // user's page, the key pages, an import), reported through AskPageContext: Ask starts nothing meanwhile.
   const [pageWrites, setPageWrites] = useState<ReadonlySet<string>>(() => new Set());
@@ -970,6 +977,8 @@ export default function MonsoonApp() {
       suggested={message?.open && message.open.estate === estateKey ? [`Tell me about ${message.open.name}`] : []}
       viewing={prepared ?? viewing}
       send={sendRequest ?? undefined}
+      // Once sent it is dropped, so a panel mounted again (a layout change) does not send it twice.
+      onSendTaken={() => setSendRequest(null)}
       blocked={askBlocked}
       speakHint={speakHint}
       // What is underneath is read again at once: the open profile and the To do list.
@@ -991,7 +1000,10 @@ export default function MonsoonApp() {
       </AskWindow>
     ) : null;
   // Every screen: Ask over the live page, which knows whether Ask is busy and what it shows at the bottom.
-  const headerBusy = busy || batchRunning || askBusy || profileBusy;
+  // The header stays on screen over every page, so it also waits for a page's own write (a key being
+  // saved, an import, a to-do write): on the phone those pages have no tabs to leave by.
+  const pageWriting = pageWrites.size > 0;
+  const headerBusy = busy || batchRunning || askBusy || profileBusy || pageWriting;
   const desktopHeader = wide ? (
     <DesktopHeader
       mode={keyOpen || userOpen ? null : mode}
@@ -1002,14 +1014,14 @@ export default function MonsoonApp() {
         if (m === "contacts" && mode === "contacts") setContacts((c) => withOpen(c, null));
         setMode(m);
       }}
-      modeDisabled={(m) => (m === "capture" ? askBusy || profileBusy : reading || saving || tidying || batchRunning || profileBusy || askBusy)}
+      modeDisabled={(m) => pageWriting || (m === "capture" ? askBusy || profileBusy : reading || saving || tidying || batchRunning || profileBusy || askBusy)}
       estates={estates}
       estateKey={estateKey}
       onEstate={(key) => {
         const e = estates.find((x) => x.key === key);
         if (e) chooseEstate(e);
       }}
-      estateDisabled={batchStarted || tidying || reading || batchRunning || askBusy || profileBusy}
+      estateDisabled={batchStarted || tidying || reading || batchRunning || askBusy || profileBusy || pageWriting}
       chip={<ClaudeChip status={claude} disabled={headerBusy} onClick={() => { setUserOpen(false); setKeyOpen(true); }} />}
       personName={personName}
       menu={[
@@ -1021,7 +1033,7 @@ export default function MonsoonApp() {
                 onSelect: () => {
                   setKeyOpen(false);
                   setUserOpen(true);
-                  changeImportJob({ ...NEW_IMPORT_JOB });
+                  setImportJob(keepOrStartImport);
                 },
               },
             ]

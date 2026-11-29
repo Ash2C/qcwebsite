@@ -153,6 +153,7 @@ export default function AskPanel({
   minimised = false,
   enterSends = false,
   starters,
+  onSendTaken,
 }: {
   /** The request logic, owned by the parent; built from the same estate, state and viewing. */
   ask: ReturnType<typeof useAsk>;
@@ -191,6 +192,8 @@ export default function AskPanel({
   enterSends?: boolean;
   /** Desktop: the standing starter questions, in place of the built-in ones. */
   starters?: string[];
+  /** The `send` request has been submitted: the parent can drop it. */
+  onSendTaken?: () => void;
 }) {
   const standing = starters ?? SUGGESTIONS;
   // The microphone uses the browser's speech recognition, which hands over text only. Where the
@@ -284,6 +287,7 @@ export default function AskPanel({
     if (!sendRequest || busy || blocked || sentRef.current === sendRequest.id) return;
     sentRef.current = sendRequest.id;
     void send(sendRequest.text);
+    onSendTaken?.();
     // send reads the latest render; only a new request or Ask becoming free should run this.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sendRequest?.id, busy, blocked]);
