@@ -584,3 +584,49 @@ describe("TodoPanel estate", () => {
     });
   });
 });
+
+describe("focus from Ask", () => {
+  function Focused({ focus }: { focus?: { bucket: "overdue" | "today" | "week" | "later" | "undated" | null; ids: string[]; nonce: number } }) {
+    const [state, setState] = useState<TodosState>(EMPTY_TODOS);
+    return <TodoPanel estate={ESTATE} state={state} onState={setState} onUnauthorized={() => {}} onOpenContact={() => {}} onPrepare={() => {}} focus={focus} />;
+  }
+  const li = (title: string) => screen.getByText(title).closest("li") as HTMLElement;
+
+  it("focus highlights the given rows only", async () => {
+    const a = todo({ title: "Send deck" });
+    const b = todo({ title: "Sort files" });
+    m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [a, b], done: [] } } as never);
+    render(<Focused focus={{ bucket: null, ids: [a.id], nonce: 1 }} />);
+    await screen.findByText("Send deck");
+    expect(li("Send deck")).toHaveAttribute("data-highlight", "true");
+    expect(li("Sort files")).not.toHaveAttribute("data-highlight");
+  });
+
+  it("a new nonce scrolls the first highlighted row into view", async () => {
+    const scrolled: Element[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    try {
+      const a = todo({ title: "Send deck" });
+      const b = todo({ title: "Sort files" });
+      m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [a, b], done: [] } } as never);
+      const { rerender } = render(<Focused focus={{ bucket: null, ids: [b.id], nonce: 1 }} />);
+      await screen.findByText("Sort files");
+      await waitFor(() => expect(scrolled).toContain(li("Sort files")));
+      scrolled.length = 0;
+      rerender(<Focused focus={{ bucket: null, ids: [a.id], nonce: 2 }} />);
+      await waitFor(() => expect(scrolled).toContain(li("Send deck")));
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("without focus nothing is highlighted", async () => {
+    m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [todo({ title: "Send deck" })], done: [] } } as never);
+    render(<Focused />);
+    await screen.findByText("Send deck");
+    expect(document.querySelector("[data-highlight]")).toBeNull();
+  });
+});

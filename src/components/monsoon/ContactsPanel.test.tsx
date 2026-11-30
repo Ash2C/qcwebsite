@@ -573,3 +573,47 @@ describe("ContactsPanel: imports", () => {
     expect(m.loadImportContacts).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("the Ask list", () => {
+  const LIST = {
+    title: "Quiet investors",
+    contacts: [
+      { ref: { memberId: "m1", name: "Jane Tan", company: "Acme Capital", kind: "person" as const, personId: "p1" }, stage: "lead", lastActionAt: null, reason: "Gone quiet" },
+      { ref: { memberId: "m2", name: "Ravi Patel", company: "Lumen AM", kind: "person" as const }, stage: "lead", lastActionAt: null, reason: null },
+    ],
+  };
+  beforeEach(() => {
+    m.loadImports.mockResolvedValue({ status: 200, body: { imports: [] } } as never);
+    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [], total: 0 } } as never);
+  });
+
+  it("with an Ask list the list replaces search and nothing is searched", async () => {
+    render(<Harness initial={{ ...EMPTY_CONTACTS, askList: LIST }} />);
+    await advance(1000);
+    expect(screen.getByRole("status")).toHaveTextContent("From Ask: Quiet investors · 2");
+    expect(screen.getByText("Jane Tan")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Search contacts")).not.toBeInTheDocument();
+    expect(m.searchContacts).not.toHaveBeenCalled();
+  });
+
+  it("closing the Ask list returns to search", async () => {
+    render(<Harness initial={{ ...EMPTY_CONTACTS, askList: LIST }} />);
+    await advance(10);
+    fireEvent.click(screen.getByRole("button", { name: "Back to all contacts" }));
+    await advance(1000);
+    expect(screen.getByLabelText("Search contacts")).toBeInTheDocument();
+    expect(screen.queryByText(/From Ask/)).not.toBeInTheDocument();
+    expect(m.searchContacts).toHaveBeenCalled();
+  });
+
+  it("opening a row asks for that profile, and with it open the list is not shown", async () => {
+    m.loadProfile.mockReturnValue(new Promise(() => {}) as never);
+    render(<Harness initial={{ ...EMPTY_CONTACTS, askList: LIST }} />);
+    await advance(10);
+    fireEvent.click(screen.getByRole("button", { name: "Open Jane Tan" }));
+    await advance(100);
+    expect(m.loadProfile).toHaveBeenCalled();
+    expect(m.loadProfile.mock.calls[0][1]).toEqual({ personId: "p1" });
+    expect(screen.queryByRole("button", { name: "Back to all contacts" })).not.toBeInTheDocument();
+  });
+});

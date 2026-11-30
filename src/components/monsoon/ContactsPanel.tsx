@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ContactHit } from "@/lib/monsoon/contacts";
+import type { ShownContact } from "@/lib/monsoon/ask/show";
 import type { ImportInfo, SiftHit, Sort } from "@/lib/monsoon/sift";
+import AskList from "./AskList";
 import MonsoonLoader from "./MonsoonLoader";
 import { loadImportContacts, loadImports, searchContacts, type EstateInfo, type Todo } from "./api";
 import type { AskViewing } from "./AskPanel";
@@ -24,6 +26,8 @@ export type ContactsState = {
   high?: boolean;
   sort?: Sort;
   importLabel?: string | null;
+  /** Desktop layout: the contacts an Ask answer listed, shown in place of the search list; absent or null for none. */
+  askList?: { title: string; contacts: ShownContact[] } | null;
 };
 export const EMPTY_CONTACTS: ContactsState = { query: "", open: null, draft: null };
 
@@ -97,6 +101,7 @@ export default function ContactsPanel({
   onViewing,
   reloadSignal,
   onPrepare,
+  onAddTodo,
 }: {
   estate: EstateInfo;
   state: ContactsState;
@@ -112,6 +117,8 @@ export default function ContactsPanel({
   reloadSignal?: number;
   /** Prepare me on a to-do shown on a profile. */
   onPrepare?: (todo: Todo) => void;
+  /** Add to-do on a row of the Ask list; absent for a CRM without to-dos. */
+  onAddTodo?: (contact: ShownContact) => void;
 }) {
   const [hits, setHits] = useState<SiftHit[]>([]);
   const [total, setTotal] = useState<number | null>(null);
@@ -135,7 +142,7 @@ export default function ContactsPanel({
     shownEstate.current = estate.key;
     setHits([]);
     setPhase("loading");
-    onChange((s) => ({ ...withOpen(s, null), importLabel: null }));
+    onChange((s) => ({ ...withOpen(s, null), importLabel: null, askList: null }));
   });
 
   // The imports are asked for when the tab opens (and for another estate). A failure of any kind
@@ -157,7 +164,9 @@ export default function ContactsPanel({
   }, [estate.key]);
   const q = state.query.trim();
   const searching = q.length >= 2;
-  const listing = state.open === null && !estateChanged;
+  // What an Ask answer listed stands in for the whole list: nothing is searched while it shows.
+  const askList = !estateChanged && state.askList ? state.askList : null;
+  const listing = state.open === null && !estateChanged && askList === null;
   // One import's contacts stand in for the list of everyone; the search does not apply to them.
   const importing = importLabel !== null && !estateChanged;
   const term = searching && !importing ? q : "";
@@ -228,6 +237,20 @@ export default function ContactsPanel({
           />
         )}
       />
+    );
+  }
+
+  if (askList) {
+    return (
+      <div className="flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <AskList
+          title={askList.title}
+          contacts={askList.contacts}
+          onOpen={(target) => onChange((s) => withOpen(s, target))}
+          onAddTodo={onAddTodo}
+          onClose={() => onChange((s) => ({ ...s, askList: null }))}
+        />
+      </div>
     );
   }
 

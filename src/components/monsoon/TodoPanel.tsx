@@ -63,6 +63,9 @@ const GROUPS: { bucket: TodoBucket; heading: string }[] = [
   { bucket: "undated", heading: "No date" },
 ];
 
+// A row an Ask answer pointed at (desktop layout).
+const HIGHLIGHT = "bg-[#0E7FA6]/10 shadow-[inset_4px_0_0_#0E7FA6] dark:bg-[#6AE6FF]/10 dark:shadow-[inset_4px_0_0_#6AE6FF]";
+
 const byDue = (a: Todo, b: Todo) => (a.dueDate ?? "").localeCompare(b.dueDate ?? "");
 
 /** A contact's profile target for a row: the person, else the company, else its pipeline entry. */
@@ -90,6 +93,7 @@ export default function TodoPanel({
   onOpenContact,
   onPrepare,
   reloadSignal,
+  focus,
 }: {
   estate: EstateInfo;
   state: TodosState;
@@ -100,6 +104,11 @@ export default function TodoPanel({
   onPrepare(todo: Todo): void;
   /** A change to this number reads the list again (a change confirmed in Ask). */
   reloadSignal?: number;
+  /**
+   * Desktop layout: what an Ask answer pointed at. The rows in `ids` are highlighted, and each new
+   * `nonce` scrolls the first of them (else the bucket) into view. The phone never passes it.
+   */
+  focus?: { bucket: TodoBucket | null; ids: string[]; nonce: number };
 }) {
   // The page stays live under Ask: its writes wait while Ask is busy, and the Undo bar sits above Ask.
   const { askBusy, above } = useAskPage();
@@ -267,6 +276,25 @@ export default function TodoPanel({
     onOpenContact(c.personId ? { personId: c.personId } : c.orgId ? { orgId: c.orgId } : { memberId: c.memberId });
   }
 
+  // Each new focus from Ask scrolls to what it points at, once the list is on screen.
+  const listRef = useRef<HTMLDivElement>(null);
+  const scrolledRef = useRef<number | null>(null);
+  const focusNonce = focus?.nonce ?? null;
+  const listed = view.open.length;
+  useEffect(() => {
+    if (!focus || focusNonce === null || scrolledRef.current === focusNonce) return;
+    const root = listRef.current;
+    if (!root) return;
+    const target =
+      root.querySelector('[data-highlight="true"]') ?? (focus.bucket ? root.querySelector(`[data-bucket="${focus.bucket}"]`) : null);
+    // Nothing to point at yet (the list is still loading): try again when the rows arrive.
+    if (!target && (focus.ids.length > 0 || focus.bucket) && phase !== "ready") return;
+    scrolledRef.current = focusNonce;
+    (target as HTMLElement | null)?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+    // focus is read at the nonce it came with
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusNonce, listed, phase]);
+
   if (!supported) {
     return <p className="px-1 text-neutral-600 dark:text-neutral-300">{NOT_READY}</p>;
   }
@@ -321,10 +349,11 @@ export default function TodoPanel({
 
   const today = localToday();
   const rows = view.open;
+  const focusIds = new Set(focus?.ids ?? []);
   // Read moments ago (usually in the background before the tab was opened): no dimming while it refreshes.
   const fresh = view.loadedAt !== undefined && Date.now() - view.loadedAt < FRESH_MS;
   return (
-    <div className="flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+    <div ref={listRef} className="flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
       <div className="flex justify-end">
         <button
           type="button"
@@ -373,13 +402,13 @@ export default function TodoPanel({
           const group = rows.filter((t) => bucketOf(t.dueDate, today) === bucket).sort(byDue);
           if (group.length === 0) return null;
           return (
-            <section key={bucket} className={`flex flex-col gap-2 ${phase === "loading" && !fresh ? "opacity-60" : ""}`}>
+            <section key={bucket} data-bucket={bucket} className={`flex flex-col gap-2 ${phase === "loading" && !fresh ? "opacity-60" : ""}`}>
               <h3 className="px-1 text-sm font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">{heading}</h3>
               <ul className={`${card} divide-y divide-black/5 overflow-hidden dark:divide-white/10`}>
                 {group.map((t) => {
                   const target = targetOf(t);
                   return (
-                    <li key={t.id}>
+                    <li key={t.id} {...(focusIds.has(t.id) ? { "data-highlight": "true", className: HIGHLIGHT } : {})}>
                       <TodoRowView
                         todo={t}
                         tickDisabled={askBusy}
