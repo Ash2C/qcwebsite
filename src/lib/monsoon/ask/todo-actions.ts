@@ -14,8 +14,8 @@ import {
   type Viewer,
   type WriteResult,
 } from "../todos";
-import { resolve, type ProposeResult, type Target } from "./actions";
-import { PROPOSAL_TTL_MS, signProposal, type Binding, type Proposal } from "./proposal";
+import { resolve, type ProposeResult, type Resolved, type Target } from "./actions";
+import { PROPOSAL_TTL_MS, signProposal, type Binding, type Proposal, type SignedProposal } from "./proposal";
 
 const GONE = "That to-do is no longer there.";
 const BAD_DAY = "That date is not a real day.";
@@ -27,6 +27,35 @@ function contactName(todo: Todo): string | null {
 
 const expires = (nowMs: number) => nowMs + PROPOSAL_TTL_MS;
 const signed = (proposal: Proposal): ProposeResult => ({ ok: true, signed: { proposal, signature: signProposal(proposal) } });
+
+/**
+ * The signed proposal to add one to-do for a member already looked up (the title and date already
+ * checked). `aboutPersonId` names the person when the member is their company.
+ */
+export function signAddTodo(
+  m: Resolved,
+  bind: Binding,
+  title: string,
+  dueDate: string | null,
+  nowMs: number,
+  aboutPersonId: string | null = null,
+): SignedProposal {
+  const proposal: Proposal = {
+    kind: "add_todo",
+    customer: bind.customer,
+    estate: bind.estate,
+    title,
+    dueDate,
+    expires: expires(nowMs),
+    memberId: m.memberId,
+    memberKind: m.memberKind,
+    memberName: m.memberName,
+    company: m.company,
+    aboutPersonId,
+    about: m.about,
+  };
+  return { proposal, signature: signProposal(proposal) };
+}
 
 /** Why an open-only change cannot be proposed, or null when the to-do is open. */
 function notOpen(todo: Todo): string | null {
@@ -61,15 +90,7 @@ export async function proposeAddTodo(
   const found = await resolve(db, target);
   if (!found.ok) return found;
   const m = found.member;
-  return signed({
-    ...base,
-    memberId: m.memberId,
-    memberKind: m.memberKind,
-    memberName: m.memberName,
-    company: m.company,
-    aboutPersonId: m.about !== null && typeof target.personId === "string" ? target.personId : null,
-    about: m.about,
-  });
+  return { ok: true, signed: signAddTodo(m, bind, text, dueDate, nowMs, m.about !== null && typeof target.personId === "string" ? target.personId : null) };
 }
 
 export async function proposeCompleteTodo(

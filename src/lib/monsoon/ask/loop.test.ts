@@ -11,7 +11,7 @@ vi.mock("./tools", async (orig) => ({
 }));
 
 import { SPEECH_TIMEOUT_MS, SPOKEN_REPLY_INSTRUCTION } from "./speech";
-import { SHOW_RULES, aboutBlock, buildSystem, runAsk, viewingLine, type AboutUser, type AskMessage, type ModelClient, type Screen, type Viewing } from "./loop";
+import { BULK_RULES, SHOW_RULES, aboutBlock, buildSystem, runAsk, viewingLine, type AboutUser, type AskMessage, type ModelClient, type Screen, type Viewing } from "./loop";
 
 const VOCAB = {
   stages: [
@@ -1167,5 +1167,81 @@ describe("the desktop layout's show tools", () => {
     const phone = desk([text("Hi.")], { screen: { tab: "capture" } });
     await phone.run();
     expect(phone.calls[0].system as string).not.toContain("left pane");
+  });
+});
+
+describe("a group of changes (propose_bulk)", () => {
+  const signedFor = (n: number) => ({ proposal: { kind: "move_stage", memberId: `m${n}` }, signature: `sig${n}` }) as never;
+  const GROUP = { title: "Move 2 contacts to Engaged", proposals: [signedFor(1), signedFor(2)] };
+  const single = () => ({ result: { status: "shown" }, refs: [], proposal: signedFor(9) });
+  const grouped = () => ({ result: { status: "shown" }, refs: [], bulk: GROUP });
+
+  function desk(script: Reply[], show = true) {
+    const calls: Record<string, unknown>[] = [];
+    const client: ModelClient = {
+      create: vi.fn(async (params: Record<string, unknown>) => {
+        calls.push(JSON.parse(JSON.stringify(params)));
+        const next = script.shift();
+        if (!next) throw new Error("script exhausted");
+        return next;
+      }),
+    };
+    const run = () =>
+      runAsk(
+        { db, customerId: CUSTOMER, estate: "traxo", estateLabel: "Traxo", defaultRole: "lp_prospect", person: ANN, model: "claude-sonnet-5-5", today: "2026-11-13", client, now: () => 0, ...(show ? { show: true } : {}) },
+        Q,
+      );
+    const toolResults = (i: number) => ((calls[i].messages as { content: unknown }[]).at(-1)!.content as { content: string }[]).map((b) => JSON.parse(b.content));
+    return { calls, run, toolResults };
+  }
+  const many = (...names: string[]): Reply => ({
+    stop_reason: "tool_use",
+    content: names.map((name, i) => ({ type: "tool_use", id: `u${i}`, name, input: {} })),
+  });
+
+  it("returns the group a tool produced, and nothing when there is none", async () => {
+    runTool.mockResolvedValue(grouped());
+    const s = desk([use("u1", "propose_bulk", {}), text("Two are on the card.")]);
+    const out = await s.run();
+    expect(out.bulk).toEqual(GROUP);
+    expect(out.proposals).toEqual([]);
+
+    runTool.mockReset();
+    const none = desk([text("Hi.")]);
+    expect("bulk" in (await none.run())).toBe(false);
+  });
+
+  it("allows one group per answer: a second is refused and the first kept", async () => {
+    runTool.mockResolvedValueOnce(grouped()).mockResolvedValueOnce({ result: { status: "shown" }, refs: [], bulk: { title: "Other", proposals: [signedFor(3)] } });
+    const s = desk([many("propose_bulk", "propose_bulk"), text("Done.")]);
+    const out = await s.run();
+    expect(out.bulk).toEqual(GROUP);
+    expect(runTool).toHaveBeenCalledTimes(1);
+    expect(s.toolResults(1)[1]).toEqual({ error: "One group of changes per answer." });
+  });
+
+  it("a group counts as one of the four changes an answer may prepare", async () => {
+    runTool.mockImplementation(async (_ctx: unknown, name: string) => (name === "propose_bulk" ? grouped() : single()));
+    const s = desk([many("propose_bulk", "propose_stage", "propose_stage", "propose_stage", "propose_stage"), text("Done.")]);
+    const out = await s.run();
+    expect(out.bulk).toEqual(GROUP);
+    expect(out.proposals).toHaveLength(3);
+    expect(s.toolResults(1)[4]).toEqual({ error: "Too many changes at once. Ask for them one or two at a time." });
+
+    runTool.mockClear();
+    const full = desk([many("propose_stage", "propose_stage", "propose_stage", "propose_stage", "propose_bulk"), text("Done.")]);
+    const outFull = await full.run();
+    expect(outFull.proposals).toHaveLength(4);
+    expect("bulk" in outFull).toBe(false);
+    expect(runTool).toHaveBeenCalledTimes(4);
+  });
+
+  it("tells the model about propose_bulk only on the desktop layout", async () => {
+    const on = desk([text("Hi.")]);
+    await on.run();
+    expect(on.calls[0].system as string).toContain(BULK_RULES);
+    const off = desk([text("Hi.")], false);
+    await off.run();
+    expect(off.calls[0].system as string).not.toContain("propose_bulk");
   });
 });

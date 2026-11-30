@@ -92,7 +92,27 @@ export async function resolve(db: ClientBase, target: Target): Promise<Resolutio
   return { ok: false, reason: NO_CONTACT };
 }
 
-function sign(
+/**
+ * The members for these ids in one read-only query, keyed by id in lower case; ids that are not
+ * UUID-shaped, or not in this CRM, are simply absent. For a change prepared for several contacts.
+ */
+export async function resolveMany(db: ClientBase, memberIds: string[], opts?: { timeoutMs?: number }): Promise<Map<string, Resolved>> {
+  const ids = [...new Set(memberIds.filter((id) => UUID_RE.test(id)).map((id) => id.toLowerCase()))];
+  const out = new Map<string, Resolved>();
+  if (ids.length === 0) return out;
+  await readOnly(
+    db,
+    async () => {
+      const r = await db.query(`${MEMBER_SELECT} WHERE m.id = ANY($1::uuid[])`, [ids]);
+      for (const row of r.rows) out.set(String(row.id).toLowerCase(), resolved(row, null));
+    },
+    opts,
+  );
+  return out;
+}
+
+/** The signed proposal for one member: a stage, role, next-action or priority change (a note with no `extra`). */
+export function signFor(
   member: Resolved,
   bind: Binding,
   nowMs: number,
@@ -123,6 +143,7 @@ function sign(
         : { kind: "set_priority", ...base, ...extra };
   return { proposal, signature: signProposal(proposal) };
 }
+const sign = signFor;
 
 /** True when `text` begins with `name` (any case) followed by something other than a letter, or by nothing. */
 function startsWithName(text: string, name: string): boolean {

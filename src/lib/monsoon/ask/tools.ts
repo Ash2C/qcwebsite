@@ -6,6 +6,7 @@
 // A person who has connected their own Granola key gets three more, which only read their meetings
 // through the Granola client. They exist for nobody else: not in the list sent to the model and not
 // in runTool.
+import { BULK_TODO_TOOLS, BULK_TOOLS, runBulkTool, type BulkGroup } from "./bulk";
 import { SHOW_NAMES, SHOW_TODO_TOOLS, SHOW_TOOLS, runShowTool, type AnyToolDef, type View } from "./show";
 import type { ClientBase } from "pg";
 import { DETAIL_LABELS, proposeDetails, type DetailInput } from "../details";
@@ -64,8 +65,8 @@ export type ToolContext = {
 };
 /** An offer to research one person; the user runs it from the profile. */
 export type ResearchOffer = { personId: string; name: string; company: string | null };
-/** `view`: what a show tool put in the left pane of the screen. */
-export type ToolOutcome = { result: unknown; refs: Ref[]; proposal?: SignedProposal; research?: ResearchOffer; view?: View };
+/** `view`: what a show tool put in the left pane of the screen. `bulk`: one change prepared for several contacts. */
+export type ToolOutcome = { result: unknown; refs: Ref[]; proposal?: SignedProposal; research?: ResearchOffer; view?: View; bulk?: BulkGroup };
 
 type Prop = { type: "string" | "integer"; description: string; enum?: string[]; allowBlank?: boolean };
 type ToolDef = {
@@ -233,8 +234,9 @@ const WITH_GRANOLA: ToolDef[] = [...TOOLS, ...GRANOLA_TOOLS];
  */
 export function toolsFor(granola: boolean, todos = false, show = false): (ToolDef | AnyToolDef)[] {
   const base = granola && todos ? WITH_BOTH : granola ? WITH_GRANOLA : todos ? WITH_TODOS : TOOLS;
-  // The desktop layout only: the tools that put something in the left pane.
-  return show ? [...base, ...SHOW_TOOLS, ...(todos ? SHOW_TODO_TOOLS : [])] : base;
+  // The desktop layout only: the tools that put something in the left pane, and the one that
+  // prepares a change for several contacts at once.
+  return show ? [...base, ...SHOW_TOOLS, ...(todos ? SHOW_TODO_TOOLS : []), ...(todos ? BULK_TODO_TOOLS : BULK_TOOLS)] : base;
 }
 
 const TODO_ID: Prop = { type: "string", description: "A to-do id taken from a list_todos result." };
@@ -764,6 +766,16 @@ export async function runTool(ctx: ToolContext, name: string, input: unknown): P
     if (!ctx.show || (name === "show_todos" && !ctx.todos)) return fail("Unknown tool.");
     try {
       return await runShowTool(ctx, name, input);
+    } catch (err) {
+      console.error("monsoon: ask tool failed", name, err instanceof Error ? err.name : "error");
+      return fail(FAILED);
+    }
+  }
+  // Likewise the bulk change: desktop layout only, checked by its own code (its input holds a list).
+  if (name === "propose_bulk") {
+    if (!ctx.show) return fail("Unknown tool.");
+    try {
+      return await runBulkTool(ctx, input);
     } catch (err) {
       console.error("monsoon: ask tool failed", name, err instanceof Error ? err.name : "error");
       return fail(FAILED);

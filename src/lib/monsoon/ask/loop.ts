@@ -5,6 +5,7 @@ import type { SignedProposal } from "./proposal";
 import type { Viewer } from "../todos";
 import { vocabulary, type Vocabulary } from "./queries";
 import { cleanForSpeech, SPEECH_TIMEOUT_MS, spokenText } from "./speech";
+import type { BulkGroup } from "./bulk";
 import type { View } from "./show";
 import { MAX_RESULT_CHARS, refKey, runTool, toolsFor, type GranolaAccess, type Ref, type ResearchOffer } from "./tools";
 
@@ -12,7 +13,7 @@ export type AskMessage =
   | { role: "user"; content: string }
   | { role: "assistant"; content: string; refs?: Ref[] };
 /** `view`: what the answer put in the left pane (desktop layout only); the last show of the answer. */
-export type AskResult = { answer: string; refs: Ref[]; proposals: SignedProposal[]; research?: ResearchOffer; view?: View };
+export type AskResult = { answer: string; refs: Ref[]; proposals: SignedProposal[]; research?: ResearchOffer; view?: View; bulk?: BulkGroup };
 /** What the left pane of the desktop layout shows when the question is asked; cleaned by the route. */
 export type Screen = { tab: "capture" | "todo" | "contacts"; listTitle?: string; listMemberIds?: string[] };
 export type ModelClient = {
@@ -246,7 +247,7 @@ Rules:
 - Do not say a person is not in the CRM unless a lookup for that person returned nothing in this turn.`;
   const withMeetings = granola === true ? `${base}\n\n${GRANOLA_RULES}` : base;
   const withTodos = todos === true ? `${withMeetings}\n\n${TODO_RULES}` : withMeetings;
-  const rules = show === true ? `${withTodos}\n\n${SHOW_RULES}` : withTodos;
+  const rules = show === true ? `${withTodos}\n\n${SHOW_RULES}\n\n${BULK_RULES}` : withTodos;
   // After the rules, so "the rules above" is true of it; before the contact on screen.
   const block = about ? aboutBlock(about) : null;
   const withAbout = block ? `${rules}\n\n${block}` : rules;
@@ -256,6 +257,10 @@ Rules:
 
 /** Told to the model only on the desktop layout, where the show tools exist. */
 export const SHOW_RULES = `The user's screen has two panes: this conversation on the right and their CRM on the left. You can change what the left pane shows with show_contacts, show_contact and show_todos. When the user asks who, which or how many people, companies or to-dos, look them up and then show them on the left; when they ask to see or open one contact, open it. Do not show anything for a passing mention. Show at most one thing per answer; the last show is the one the user sees. After showing, say in a sentence or two what is on the left and what stands out; do not repeat the whole list in your answer.`;
+
+/** Told to the model only on the desktop layout, where propose_bulk exists. */
+export const BULK_RULES = `To make the same change to several contacts, use propose_bulk once with all of them (at most 25) instead of one proposal each. Only when the user asks for the change in their current message. The user sees one card listing every contact, can untick any, and confirms once; say how many are on the card and that nothing has changed yet.`;
+const ONE_GROUP = "One group of changes per answer.";
 
 const TAB_NAMES: Record<Screen["tab"], string> = { capture: "Capture", todo: "To do", contacts: "Contacts" };
 
@@ -383,6 +388,7 @@ export async function runAsk(
   const proposals: SignedProposal[] = [];
   let research: ResearchOffer | undefined; // the latest offer; the screen shows one card
   let view: View | undefined; // the last thing shown on the left; earlier ones in the same answer were never seen
+  let bulk: BulkGroup | undefined; // one change prepared for several contacts; one group per answer
   let sentChars = 0; // tool output sent back to the model so far
   const finish = (answer: string): AskResult => ({
     answer: spoken ? cleanForSpeech(tidy(answer) === "" ? NO_ANSWER : tidy(answer)) : tidy(answer) === "" ? NO_ANSWER : tidy(answer),
@@ -390,6 +396,7 @@ export async function runAsk(
     proposals,
     ...(research ? { research } : {}),
     ...(view ? { view } : {}),
+    ...(bulk ? { bulk } : {}),
   });
 
   async function tooBig(): Promise<AskResult> {
@@ -433,7 +440,9 @@ export async function runAsk(
       if (i >= MAX_TOOLS_PER_REPLY) result = { error: TOO_MANY_LOOKUPS };
       else if (remaining() < MIN_TOOL_MS) result = { error: OUT_OF_TIME };
       else if (sentChars > MAX_TOTAL_RESULT_CHARS) result = { error: ENOUGH };
-      else if (!(name.startsWith("propose_") && proposals.length >= MAX_PROPOSALS)) {
+      else if (name === "propose_bulk" && bulk) result = { error: ONE_GROUP };
+      // A group counts as one of the changes an answer may prepare.
+      else if (!(name.startsWith("propose_") && proposals.length + (bulk ? 1 : 0) >= MAX_PROPOSALS)) {
         const out = await runTool(
           {
             db,
@@ -454,6 +463,7 @@ export async function runAsk(
         if (out.proposal) proposals.push(out.proposal);
         if (out.research) research = out.research;
         if (out.view) view = out.view;
+        if (out.bulk) bulk = out.bulk;
         if (compact(result).length > MAX_RESULT_CHARS) result = { error: TOO_BIG_RESULT };
         else pushRefs(refs, out.refs);
       }
