@@ -13,7 +13,8 @@ import { applyResearch } from "@/lib/monsoon/research-apply";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+// A batch of up to 25 changes is applied one after another to a CRM that can be on another continent.
+export const maxDuration = 60;
 
 const MAX_BODY = 65_536;
 const MAX_NOTE = 2000;
@@ -45,8 +46,16 @@ type Db = Parameters<Parameters<Account["withDb"]>[1]>[0];
 type Outcome = { status: string; message: string };
 
 /** Carries out one verified proposal. Each change runs in its own transaction and says what came of it. */
-async function applyOne(db: Db, proposal: Proposal, extra: { text: string; ticked: string[] }, owner: string, account: Account): Promise<Outcome> {
+async function applyOne(
+  db: Db,
+  proposal: Proposal,
+  extra: { text: string; ticked: string[]; vocab?: () => ReturnType<typeof vocabulary> },
+  owner: string,
+  account: Account,
+): Promise<Outcome> {
   const { text, ticked } = extra;
+  // A batch reads the stage and type names once for all its changes; a single change reads them itself.
+  const names = extra.vocab ?? (() => vocabulary(db));
     if (proposal.kind === "add_note") {
       try {
         const { status } = await addNote(db, proposal.memberId, text, owner);
@@ -111,7 +120,7 @@ async function applyOne(db: Db, proposal: Proposal, extra: { text: string; ticke
     }
     if (proposal.kind === "set_role") {
       const who = proposal.memberName;
-      const { roles } = await vocabulary(db);
+      const { roles } = await names();
       const label = (key: string | null) => roles.find((r) => r.key === key)?.label ?? key ?? "";
       const done = await setRole(db, proposal.memberId, proposal.fromRole, proposal.toRole, owner);
       const messages = {
@@ -134,7 +143,7 @@ async function applyOne(db: Db, proposal: Proposal, extra: { text: string; ticke
       };
       return { status: done.status, message: messages[done.status] };
     }
-    const { stages } = await vocabulary(db);
+    const { stages } = await names();
     const label = (key: string | null) => stages.find((s) => s.key === key)?.label ?? key ?? "";
     const who = proposal.memberName;
     const moved = await moveStage(db, proposal.memberId, proposal.fromStage, proposal.toStage, owner);
@@ -155,13 +164,21 @@ const MAX_BATCH = 25;
 const EXPIRED = "This change has expired. Ask again.";
 const REFUSED: Outcome = { status: "refused", message: EXPIRED };
 const FAILED_ONE: Outcome = { status: "failed", message: "Could not save this one." };
+// No change is started after this long; the rest are reported as not attempted, so the request
+// always answers with what was saved instead of being cut off part-way.
+const BATCH_BUDGET_MS = 45_000;
+const OUT_OF_TIME: Outcome = { status: "skipped", message: "Not saved: out of time. Ask again for the rest." };
 
 async function applyBatch(account: Account, estate: { key: string; label: string }, batch: unknown): Promise<Response> {
   if (!Array.isArray(batch) || batch.length < 1 || batch.length > MAX_BATCH) return bad("Invalid batch");
   const now = Date.now();
+  // The same signed change given twice is applied once: a repeat is refused.
+  const seen = new Set<string>();
   const valid: (Proposal | null)[] = batch.map((item) => {
     if (typeof item !== "object" || item === null || Array.isArray(item)) return null;
     const { proposal, signature } = item as Record<string, unknown>;
+    if (typeof signature !== "string" || seen.has(signature)) return null;
+    seen.add(signature);
     if (
       !verifyProposal(proposal, signature, now) ||
       proposal.customer !== account.customer.id ||
@@ -180,14 +197,20 @@ async function applyBatch(account: Account, estate: { key: string; label: string
     const ran = new Set<ActivityAction>();
     const results = await account.withDb(estate.key, async (db) => {
       await ensureOwner(db, owner, account.person.name);
+      let vocab: ReturnType<typeof vocabulary> | undefined;
+      const readVocab = () => (vocab ??= vocabulary(db));
       const out: Outcome[] = [];
       for (const proposal of valid) {
         if (proposal === null) {
           out.push(REFUSED);
           continue;
         }
+        if (Date.now() - now > BATCH_BUDGET_MS) {
+          out.push(OUT_OF_TIME);
+          continue;
+        }
         try {
-          out.push(await applyOne(db, proposal, { text: "", ticked: [] }, owner, account));
+          out.push(await applyOne(db, proposal, { text: "", ticked: [], vocab: readVocab }, owner, account));
           ran.add(ACTIVITY[proposal.kind]);
         } catch (err) {
           // Name and code only: the message can carry connection details or contact data.
@@ -197,7 +220,13 @@ async function applyBatch(account: Account, estate: { key: string; label: string
       }
       return out;
     });
-    for (const action of ran) await account.record(action, estate.key);
+    // The changes are saved: a failure to log the activity must not turn the answer into an error,
+    // or a retry would apply to-dos a second time.
+    try {
+      for (const action of ran) await account.record(action, estate.key);
+    } catch (err) {
+      console.error(`monsoon: act activity not recorded for ${estate.key}`, err instanceof Error ? err.name : "error");
+    }
     return NextResponse.json({ results });
   } catch (err) {
     console.error(`monsoon: act failed for ${estate.key}`, err instanceof Error ? err.name : "error", (err as { code?: string })?.code ?? "");

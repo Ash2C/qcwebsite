@@ -67,6 +67,7 @@ const TIMEOUT_MS = {
   ask: 70_000, // askCrm
   research: 70_000, // researchContact: one bounded web search
   approve: 70_000, // actOnRequest("approve"): builds a CRM in the shared database
+  actBatch: 70_000, // actOnCrmBatch: up to 25 changes one after another; the route stops starting them after 45 seconds
   importSave: 70_000, // saveImportRows: one batch of an import; the route stops starting rows after 45 seconds
 } as const;
 
@@ -234,7 +235,7 @@ export async function actOnCrmBatch(body: {
     await request(
       "/api/monsoon/act",
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
-      TIMEOUT_MS.standard,
+      TIMEOUT_MS.actBatch,
     ),
   );
 }

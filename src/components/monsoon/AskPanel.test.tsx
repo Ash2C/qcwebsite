@@ -1403,3 +1403,80 @@ describe("bulk card", () => {
     expect(m.actOnCrmBatch).not.toHaveBeenCalled();
   });
 });
+
+describe("bulk card: review fixes", () => {
+  const stage = (memberId: string, memberName: string) => ({
+    proposal: { kind: "move_stage", customer: "c", estate: "traxo", memberId, memberKind: "person", memberName, company: null, about: null, fromStage: "lead", toStage: "in_talks", expires: 1 },
+    signature: `sig-${memberId}`,
+  });
+  const GROUP = { title: "Move 3 contacts to In talks", proposals: [stage("m1", "Jane Tan"), stage("m2", "Ravi Patel"), stage("m3", "Mei Chen")] };
+  const withBulk = () => ({ status: 200, body: { answer: "Three are on the card.", refs: [], proposals: [], bulk: GROUP } }) as never;
+  const results = (...statuses: string[]) => ({ status: 200, body: { results: statuses.map((s) => ({ status: s, message: `${s} message` })) } }) as never;
+
+  function Bulk({ onBulkDone }: { onBulkDone?: (applied: unknown[]) => void }) {
+    const [state, setState] = useState<AskState>(EMPTY_ASK);
+    return <AskPanel estate={ESTATE} state={state} onChange={setState} onUnauthorized={() => {}} onBulkDone={onBulkDone} />;
+  }
+  async function showCard(user: User) {
+    m.askCrm.mockResolvedValueOnce(withBulk());
+    await ask(user, "Move them to in talks");
+    await screen.findByText("Move 3 contacts to In talks");
+  }
+
+  it("Clear asks before dropping a card for several contacts that is still open", async () => {
+    const user = userEvent.setup();
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    try {
+      render(<Bulk />);
+      await showCard(user);
+      await user.click(screen.getByRole("button", { name: "Clear" }));
+      expect(confirm).toHaveBeenCalledWith("Clear the conversation? Unconfirmed changes will be dropped.");
+      expect(screen.getByText("Move 3 contacts to In talks")).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("tells Ask afterwards who was saved, who was not, and who was left out", async () => {
+    const user = userEvent.setup();
+    m.actOnCrmBatch.mockResolvedValue(results("moved", "changed"));
+    render(<Bulk />);
+    await showCard(user);
+    await user.click(screen.getByRole("checkbox", { name: "Mei Chen" }));
+    await user.click(screen.getByRole("button", { name: "Confirm 2" }));
+    await screen.findByText("1 of 2 saved");
+    m.askCrm.mockResolvedValueOnce(answer("Noted."));
+    await ask(user, "What happened?");
+    await screen.findByText("Noted.");
+    const sent = JSON.stringify(m.askCrm.mock.calls[1][0].messages);
+    expect(sent).toContain("Saved: Jane Tan.");
+    expect(sent).toContain("Not changed: Ravi Patel (changed message).");
+    expect(sent).toContain("Left out by the user: Mei Chen.");
+    expect(sent).not.toContain("3 contacts to In talks. 1 of");
+  });
+
+  it("a contact already at the target counts as in effect for the list on the left, not as saved", async () => {
+    const user = userEvent.setup();
+    const onBulkDone = vi.fn();
+    m.actOnCrmBatch.mockResolvedValue(results("already", "moved", "missing"));
+    render(<Bulk onBulkDone={onBulkDone} />);
+    await showCard(user);
+    await user.click(screen.getByRole("button", { name: "Confirm 3" }));
+    await screen.findByText("1 of 3 saved");
+    expect(onBulkDone).toHaveBeenCalledWith([GROUP.proposals[0], GROUP.proposals[1]]);
+  });
+
+  it("changes that ran out of time are shown as not saved", async () => {
+    const user = userEvent.setup();
+    m.actOnCrmBatch.mockResolvedValue({
+      status: 200,
+      body: { results: [{ status: "moved", message: "Done." }, { status: "skipped", message: "Not saved: out of time. Ask again for the rest." }, { status: "skipped", message: "Not saved: out of time. Ask again for the rest." }] },
+    } as never);
+    render(<Bulk />);
+    await showCard(user);
+    await user.click(screen.getByRole("button", { name: "Confirm 3" }));
+    expect(await screen.findByText("1 of 3 saved")).toBeInTheDocument();
+    expect(screen.getAllByText("Not saved: out of time. Ask again for the rest.")).toHaveLength(2);
+  });
+});

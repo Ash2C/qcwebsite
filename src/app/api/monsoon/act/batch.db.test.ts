@@ -73,7 +73,7 @@ describe.skipIf(!testDb.available)("/api/monsoon/act batch (real Postgres)", () 
   it("a contact listed twice is changed once", async () => {
     const res = await send(stage(m.fine, "Fine Fay"), stage(m.fine, "Fine Fay"));
     const { results } = (await res.json()) as { results: { status: string }[] };
-    expect(results.map((r) => r.status)).toEqual(["moved", "already"]);
+    expect(results.map((r) => r.status)).toEqual(["moved", "refused"]);
     expect(await touchesOf(m.fine)).toBe(1);
   });
 });

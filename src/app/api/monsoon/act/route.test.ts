@@ -567,3 +567,54 @@ describe("POST /api/monsoon/act with a batch", () => {
     expect(moveStage).not.toHaveBeenCalled();
   });
 });
+
+describe("POST /api/monsoon/act with a batch: limits", () => {
+  const M2 = "22222222-2222-4222-8222-222222222222";
+  const M3 = "33333333-3333-4333-8333-333333333333";
+  const item = (proposal: Proposal) => ({ proposal, signature: signProposal(proposal) });
+  const batch = (...items: unknown[]) => post({ estate: "traxo", batch: items });
+
+  beforeEach(() => {
+    moveStage.mockResolvedValue({ status: "moved", stage: "engaged" });
+  });
+
+  it("reads the stage names once for the whole batch, not once per contact", async () => {
+    await POST(batch(item(stageProposal()), item(stageProposal({ memberId: M2 })), item(stageProposal({ memberId: M3 }))));
+    expect(moveStage).toHaveBeenCalledTimes(3);
+    expect(vocabulary).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses the same signed change given twice in one batch", async () => {
+    const same = item(stageProposal());
+    const res = await POST(batch(same, same, item(stageProposal({ memberId: M2, memberName: "Jo Park" })), same));
+    expect((await res.json()).results.map((r: { status: string }) => r.status)).toEqual(["moved", "refused", "moved", "refused"]);
+    expect(moveStage).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops starting changes after 45 seconds and says which were not attempted", async () => {
+    const start = Date.now();
+    let clock = start;
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    moveStage.mockImplementation(async () => {
+      clock += 46_000; // each save is very slow
+      return { status: "moved", stage: "engaged" };
+    });
+    const res = await POST(batch(item(stageProposal()), item(stageProposal({ memberId: M2 })), item(stageProposal({ memberId: M3 }))));
+    expect(res.status).toBe(200);
+    expect((await res.json()).results).toEqual([
+      { status: "moved", message: "Done. Li Wei moved to Engaged." },
+      { status: "skipped", message: "Not saved: out of time. Ask again for the rest." },
+      { status: "skipped", message: "Not saved: out of time. Ask again for the rest." },
+    ]);
+    expect(moveStage).toHaveBeenCalledTimes(1);
+  });
+
+  it("still answers with the results when the activity log cannot be written", async () => {
+    vi.mocked(account.record).mockRejectedValueOnce(new Error("accounts down"));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await POST(batch(item(stageProposal())));
+    expect(res.status).toBe(200);
+    expect((await res.json()).results).toEqual([{ status: "moved", message: "Done. Li Wei moved to Engaged." }]);
+    expect(JSON.stringify(spy.mock.calls)).not.toContain("accounts down");
+  });
+});

@@ -6,7 +6,7 @@ import type { View } from "@/lib/monsoon/ask/show";
 import type { Ref, ResearchOffer } from "@/lib/monsoon/ask/tools";
 import MonsoonLoader from "./MonsoonLoader";
 import { actOnCrmBatch, sendAskFeedback, type EstateInfo } from "./api";
-import BulkCard, { isSaved, type AskBulk } from "./BulkCard";
+import BulkCard, { isSaved, type AskBulk, type BulkItem } from "./BulkCard";
 import ChangeCard, { describeChange } from "./ChangeCard";
 import type { ContactTarget } from "./ContactsPanel";
 import { card as cardClass, primaryButton, secondaryButton } from "./styles";
@@ -208,7 +208,7 @@ export default function AskPanel({
   onSendTaken?: () => void;
   /** Show on a held view (see AskTurn.viewState): the parent puts it in the left pane. */
   onShowView?: (turnId: string) => void;
-  /** A card for several contacts was confirmed: the proposals that were saved. */
+  /** A card for several contacts was confirmed: the proposals now in effect (saved, or already so). */
   onBulkDone?: (applied: SignedProposal[]) => void;
   /** A single stage change was confirmed in Ask. */
   onStageMoved?: (memberId: string, toStage: string) => void;
@@ -381,12 +381,28 @@ export default function AskPanel({
             return at === -1 ? item : { ...item, result: results[at] };
           }),
         }));
-        const applied = sent.filter((_, at) => isSaved(results[at].status)).map(({ item }) => item.signed);
-        addNote(`Changes confirmed: ${bulk.title}. ${applied.length} of ${sent.length} saved.`);
-        if (applied.length > 0) {
-          onChanged?.();
-          onBulkDone?.(applied);
-        }
+        const nameOf = (item: BulkItem) => {
+          const p = item.signed.proposal as { about?: string | null; memberName?: string | null };
+          return p.about ?? p.memberName ?? "a contact";
+        };
+        const saved = sent.filter((_, at) => isSaved(results[at].status));
+        const notChanged = sent.map((x, at) => ({ x, at })).filter(({ at }) => !isSaved(results[at].status));
+        const leftOut = bulk.items.filter((item) => !item.checked);
+        // The model reads this later: it names who changed and who did not, so it never says "all of them".
+        addNote(
+          [
+            `Change confirmed on the card "${bulk.title}".`,
+            saved.length ? `Saved: ${saved.map(({ item }) => nameOf(item)).join(", ")}.` : "Nobody was changed.",
+            notChanged.length ? `Not changed: ${notChanged.map(({ x, at }) => `${nameOf(x.item)} (${results[at].message})`).join("; ")}.` : "",
+            leftOut.length ? `Left out by the user: ${leftOut.map(nameOf).join(", ")}.` : "",
+          ]
+            .filter(Boolean)
+            .join(" "),
+        );
+        if (saved.length > 0) onChanged?.();
+        // For the list on the left, a contact that was already at the target is as good as saved.
+        const inEffect = sent.filter((_, at) => isSaved(results[at].status) || results[at].status === "already").map(({ item }) => item.signed);
+        if (inEffect.length > 0) onBulkDone?.(inEffect);
       } else if (res.status === 401) {
         patchBulk(id, (b) => ({ ...b, state: "open" }));
         onUnauthorized();
@@ -420,7 +436,7 @@ export default function AskPanel({
   }
 
   function clear() {
-    const anyOpen = state.turns.some((t) => t.cards?.some((c) => c.state === "open"));
+    const anyOpen = state.turns.some((t) => t.cards?.some((c) => c.state === "open") || t.bulk?.state === "open");
     if (anyOpen && !window.confirm("Clear the conversation? Unconfirmed changes will be dropped.")) return;
     clearFailure();
     // Whatever is typed in the draft stays.
