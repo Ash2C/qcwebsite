@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAccount, type Account } from "@/lib/monsoon/accounts/account";
 import { claudeFailureResponse } from "@/lib/monsoon/claude-failure";
 import type { Client } from "pg";
-import { runAsk, type AboutUser, type AskMessage, type ModelClient, type Viewing } from "@/lib/monsoon/ask/loop";
+import { runAsk, type AboutUser, type AskMessage, type ModelClient, type Screen, type Viewing } from "@/lib/monsoon/ask/loop";
 import { loadAskContext, type AskContext, type UserPage, type Who } from "@/lib/monsoon/accounts/profile";
 import { readGranolaKeyForAsk, recordGranolaStatus } from "@/lib/monsoon/accounts/granola-key";
 import { getProfile } from "@/lib/monsoon/contacts";
@@ -92,6 +92,24 @@ function parseMessages(value: unknown): AskMessage[] | string {
 const VIEWING_TIMEOUT_MS = 3000;
 
 type ViewingTarget = { memberId?: string; personId?: string; orgId?: string };
+
+const SCREEN_TABS = new Set(["capture", "todo", "contacts"]);
+const MAX_SCREEN_TITLE = 80;
+const MAX_SCREEN_IDS = 25;
+
+/** What the desktop layout says its left pane shows: a known tab, and for a list its title and UUID-shaped member ids. */
+function cleanScreen(value: unknown): Screen | undefined {
+  if (!isObj(value) || typeof value.tab !== "string" || !SCREEN_TABS.has(value.tab)) return undefined;
+  const screen: Screen = { tab: value.tab as Screen["tab"] };
+  const ids = Array.isArray(value.listMemberIds)
+    ? value.listMemberIds.filter((id): id is string => typeof id === "string" && UUID_RE.test(id)).slice(0, MAX_SCREEN_IDS)
+    : [];
+  if (typeof value.listTitle === "string" && value.listTitle.trim() !== "" && ids.length > 0) {
+    screen.listTitle = value.listTitle.slice(0, MAX_SCREEN_TITLE);
+    screen.listMemberIds = ids;
+  }
+  return screen;
+}
 
 /** The one id the phone says is open on screen: the first UUID-shaped one, nothing else from the body. */
 function cleanViewing(value: unknown): ViewingTarget | null {
@@ -215,6 +233,9 @@ export async function POST(request: Request) {
   // Only the literal booleans count; anything else is as if the field were absent.
   const spoken = b.spoken === true;
   const sound = b.sound !== false;
+  // Only the desktop layout says so, and only then are the show tools offered and the screen read.
+  const show = b.surface === "desktop";
+  const screen = show ? cleanScreen(b.screen) : undefined;
 
   try {
     // One AI use for the whole question, however many rounds the loop takes. The customer's own
@@ -248,6 +269,8 @@ export async function POST(request: Request) {
           startedAt,
           viewing,
           ...(spoken ? { spoken: true } : {}),
+          ...(show ? { show: true } : {}),
+          ...(screen ? { screen } : {}),
           ...(context ? { about: aboutOf(context.page), ownerNames: context.ownerNames } : {}),
           ...(todos ? { todos } : {}),
           ...(granola !== null ? { granola: { key: granola, onStatus: granolaStatusRecorder(who) } } : {}),

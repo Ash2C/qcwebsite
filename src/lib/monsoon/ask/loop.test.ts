@@ -11,7 +11,7 @@ vi.mock("./tools", async (orig) => ({
 }));
 
 import { SPEECH_TIMEOUT_MS, SPOKEN_REPLY_INSTRUCTION } from "./speech";
-import { aboutBlock, buildSystem, runAsk, viewingLine, type AboutUser, type AskMessage, type ModelClient, type Viewing } from "./loop";
+import { SHOW_RULES, aboutBlock, buildSystem, runAsk, viewingLine, type AboutUser, type AskMessage, type ModelClient, type Screen, type Viewing } from "./loop";
 
 const VOCAB = {
   stages: [
@@ -1062,5 +1062,109 @@ describe("runAsk spoken", () => {
     const out = await s.run(HISTORY);
     expect(out.answer).toBe("That question was too big to finish. Try a narrower one.");
     expect(s.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("the desktop layout's show tools", () => {
+  const VIEW_A = { kind: "contact" as const, note: "Opened Jane Tan on the left", label: "Jane Tan", ref: jane };
+  const VIEW_B = { kind: "todos" as const, note: "Opened To do · Overdue on the left", label: "To do · Overdue", bucket: "overdue" as const, todoIds: ["t1"] };
+
+  function desk(script: Reply[], extra: { show?: boolean; screen?: Screen; todos?: boolean } = {}) {
+    const calls: Record<string, unknown>[] = [];
+    const client: ModelClient = {
+      create: vi.fn(async (params: Record<string, unknown>) => {
+        calls.push(JSON.parse(JSON.stringify(params)));
+        const next = script.shift();
+        if (!next) throw new Error("script exhausted");
+        return next;
+      }),
+    };
+    const run = () =>
+      runAsk(
+        {
+          db,
+          customerId: CUSTOMER,
+          estate: "traxo",
+          estateLabel: "Traxo",
+          defaultRole: "lp_prospect",
+          person: ANN,
+          model: "claude-sonnet-5-5",
+          today: "2026-11-13",
+          client,
+          now: () => 0,
+          ...(extra.show ? { show: true } : {}),
+          ...(extra.screen ? { screen: extra.screen } : {}),
+          ...(extra.todos ? { todos: { viewer: { ownerKey: "AL", solo: true, appOwnerKeys: ["AL"] } } } : {}),
+        },
+        Q,
+      );
+    const toolNames = (i = 0) => (calls[i].tools as { name: string }[]).map((t) => t.name);
+    return { calls, run, toolNames };
+  }
+
+  it("offers the show tools and their rules only to the desktop layout", async () => {
+    const off = desk([text("Hi.")]);
+    await off.run();
+    expect(off.toolNames()).not.toContain("show_contacts");
+    expect(off.calls[0].system as string).not.toContain("two panes");
+    expect(off.calls[0].system as string).toBe(buildSystem("Traxo", VOCAB, "2026-11-13", ANN));
+
+    const on = desk([text("Hi.")], { show: true });
+    await on.run();
+    expect(on.toolNames()).toEqual(expect.arrayContaining(["show_contacts", "show_contact"]));
+    expect(on.toolNames()).not.toContain("show_todos");
+    expect(on.calls[0].system as string).toContain(SHOW_RULES);
+
+    const withTodos = desk([text("Hi.")], { show: true, todos: true });
+    await withTodos.run();
+    expect(withTodos.toolNames()).toContain("show_todos");
+  });
+
+  it("passes show to the tool runner and returns the view a show tool produced", async () => {
+    runTool.mockResolvedValue({ result: { status: "opened on the left", name: "Jane Tan" }, refs: [jane], view: VIEW_A });
+    const s = desk([use("u1", "show_contact", { member_id: "m1" }), text("Jane is on the left.")], { show: true });
+    const out = await s.run();
+    expect(runTool.mock.calls[0][0]).toMatchObject({ show: true });
+    expect(out.view).toEqual(VIEW_A);
+    expect(out.refs).toEqual([jane]);
+  });
+
+  it("keeps only the last view of an answer", async () => {
+    runTool
+      .mockResolvedValueOnce({ result: { status: "opened on the left" }, refs: [], view: VIEW_A })
+      .mockResolvedValueOnce({ result: { status: "shown on the left" }, refs: [], view: VIEW_B });
+    const s = desk([use("u1", "show_contact", { member_id: "m1" }), use("u2", "show_todos", { due: "overdue" }), text("Done.")], { show: true, todos: true });
+    expect((await s.run()).view).toEqual(VIEW_B);
+  });
+
+  it("a show call that fails leaves no view at all", async () => {
+    runTool.mockResolvedValue({ result: { error: "None of those contacts are in this CRM." }, refs: [] });
+    const s = desk([use("u1", "show_contacts", { title: "x", contacts: [] }), text("Nobody matched.")], { show: true });
+    const out = await s.run();
+    expect("view" in out).toBe(false);
+  });
+
+  it("without show the tool runner is not told to show, and no view comes back", async () => {
+    runTool.mockResolvedValue({ result: { error: "Unknown tool." }, refs: [] });
+    const s = desk([use("u1", "show_contact", { member_id: "m1" }), text("Sorry.")]);
+    const out = await s.run();
+    expect(runTool.mock.calls[0][0].show).toBeUndefined();
+    expect("view" in out).toBe(false);
+  });
+
+  it("tells the model what the left pane shows, with the list title made safe", async () => {
+    const s = desk([text("Hi.")], { show: true, screen: { tab: "contacts", listTitle: 'Qu"iet\npeople', listMemberIds: ["a", "b"] } });
+    await s.run();
+    const system = s.calls[0].system as string;
+    expect(system).toContain("The left pane of the user's screen shows the Contacts tab.");
+    expect(system).toContain(`It lists "Qu'iet people" (member ids: a, b). "These" or "this list" means them.`);
+
+    const todo = desk([text("Hi.")], { show: true, screen: { tab: "todo" } });
+    await todo.run();
+    expect(todo.calls[0].system as string).toMatch(/shows the To do tab\.$/);
+
+    const phone = desk([text("Hi.")], { screen: { tab: "capture" } });
+    await phone.run();
+    expect(phone.calls[0].system as string).not.toContain("left pane");
   });
 });

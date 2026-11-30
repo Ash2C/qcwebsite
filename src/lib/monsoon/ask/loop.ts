@@ -5,12 +5,16 @@ import type { SignedProposal } from "./proposal";
 import type { Viewer } from "../todos";
 import { vocabulary, type Vocabulary } from "./queries";
 import { cleanForSpeech, SPEECH_TIMEOUT_MS, spokenText } from "./speech";
+import type { View } from "./show";
 import { MAX_RESULT_CHARS, refKey, runTool, toolsFor, type GranolaAccess, type Ref, type ResearchOffer } from "./tools";
 
 export type AskMessage =
   | { role: "user"; content: string }
   | { role: "assistant"; content: string; refs?: Ref[] };
-export type AskResult = { answer: string; refs: Ref[]; proposals: SignedProposal[]; research?: ResearchOffer };
+/** `view`: what the answer put in the left pane (desktop layout only); the last show of the answer. */
+export type AskResult = { answer: string; refs: Ref[]; proposals: SignedProposal[]; research?: ResearchOffer; view?: View };
+/** What the left pane of the desktop layout shows when the question is asked; cleaned by the route. */
+export type Screen = { tab: "capture" | "todo" | "contacts"; listTitle?: string; listMemberIds?: string[] };
 export type ModelClient = {
   create(params: Record<string, unknown>, options?: { timeout?: number }): Promise<{
     stop_reason: string | null;
@@ -190,6 +194,10 @@ export function buildSystem(
   granola?: boolean,
   /** True only when the to-do tools are offered; otherwise the prompt is unchanged. */
   todos?: boolean,
+  /** True only for the desktop layout, where the show tools are offered; otherwise the prompt is unchanged. */
+  show?: boolean,
+  /** What the left pane shows; used only with `show`. */
+  screen?: Screen,
 ): string {
   // Own keys only: a key such as "constructor" must not pick up something every object has.
   const accountName = (key: string): string | null => {
@@ -237,11 +245,26 @@ Rules:
 - When the user dictates a note, the note text is the user's own words, tidied only for grammar. Add no facts from the record, no dates, nothing the user did not say, and do not restate what is already on file.
 - Do not say a person is not in the CRM unless a lookup for that person returned nothing in this turn.`;
   const withMeetings = granola === true ? `${base}\n\n${GRANOLA_RULES}` : base;
-  const rules = todos === true ? `${withMeetings}\n\n${TODO_RULES}` : withMeetings;
+  const withTodos = todos === true ? `${withMeetings}\n\n${TODO_RULES}` : withMeetings;
+  const rules = show === true ? `${withTodos}\n\n${SHOW_RULES}` : withTodos;
   // After the rules, so "the rules above" is true of it; before the contact on screen.
   const block = about ? aboutBlock(about) : null;
   const withAbout = block ? `${rules}\n\n${block}` : rules;
-  return viewing ? `${withAbout}\n\n${viewingLine(viewing)}` : withAbout;
+  const withViewing = viewing ? `${withAbout}\n\n${viewingLine(viewing)}` : withAbout;
+  return show === true && screen ? `${withViewing}\n\n${screenLine(screen)}` : withViewing;
+}
+
+/** Told to the model only on the desktop layout, where the show tools exist. */
+export const SHOW_RULES = `The user's screen has two panes: this conversation on the right and their CRM on the left. You can change what the left pane shows with show_contacts, show_contact and show_todos. When the user asks who, which or how many people, companies or to-dos, look them up and then show them on the left; when they ask to see or open one contact, open it. Do not show anything for a passing mention. Show at most one thing per answer; the last show is the one the user sees. After showing, say in a sentence or two what is on the left and what stands out; do not repeat the whole list in your answer.`;
+
+const TAB_NAMES: Record<Screen["tab"], string> = { capture: "Capture", todo: "To do", contacts: "Contacts" };
+
+/** The line that tells the model what the left pane shows; ids and the title are data, kept on one line. */
+export function screenLine(screen: Screen): string {
+  const base = `The left pane of the user's screen shows the ${TAB_NAMES[screen.tab]} tab.`;
+  const ids = (screen.listMemberIds ?? []).map((id) => oneLine(id, 40)).filter((id) => id !== "");
+  if (!screen.listTitle || ids.length === 0) return base;
+  return `${base} It lists "${oneLine(screen.listTitle, 80)}" (member ids: ${ids.join(", ")}). "These" or "this list" means them.`;
 }
 
 type Block = { type: string; [k: string]: unknown };
@@ -317,6 +340,10 @@ export async function runAsk(
     todos?: { viewer: Viewer };
     /** A spoken reply: written for the ear, markdown-free, and the deadline leaves room for the audio. */
     spoken?: boolean;
+    /** The request comes from the desktop layout: adds the show tools and their rules. */
+    show?: boolean;
+    /** What the left pane shows; used only with `show`. */
+    screen?: Screen;
   },
   messages: AskMessage[],
 ): Promise<AskResult> {
@@ -330,8 +357,21 @@ export async function runAsk(
   // A key with nothing in it is no key: the tools and the prompt stay exactly as without Granola.
   const granola = deps.granola?.key ? deps.granola : undefined;
   const todos = deps.todos;
-  const tools = toolsFor(granola !== undefined, todos !== undefined);
-  const system = buildSystem(estateLabel, vocab, today, person, deps.viewing, deps.about, deps.ownerNames, granola !== undefined, todos !== undefined);
+  const show = deps.show === true;
+  const tools = toolsFor(granola !== undefined, todos !== undefined, show);
+  const system = buildSystem(
+    estateLabel,
+    vocab,
+    today,
+    person,
+    deps.viewing,
+    deps.about,
+    deps.ownerNames,
+    granola !== undefined,
+    todos !== undefined,
+    show,
+    show ? deps.screen : undefined,
+  );
   const convo = toModelMessages(messages);
   if (spoken) {
     // Only the model's copy of the last question carries the instruction; `messages` is untouched.
@@ -342,12 +382,14 @@ export async function runAsk(
   const refs = new Map<string, Ref>();
   const proposals: SignedProposal[] = [];
   let research: ResearchOffer | undefined; // the latest offer; the screen shows one card
+  let view: View | undefined; // the last thing shown on the left; earlier ones in the same answer were never seen
   let sentChars = 0; // tool output sent back to the model so far
   const finish = (answer: string): AskResult => ({
     answer: spoken ? cleanForSpeech(tidy(answer) === "" ? NO_ANSWER : tidy(answer)) : tidy(answer) === "" ? NO_ANSWER : tidy(answer),
     refs: [...refs.values()].slice(-MAX_REFS),
     proposals,
     ...(research ? { research } : {}),
+    ...(view ? { view } : {}),
   });
 
   async function tooBig(): Promise<AskResult> {
@@ -393,13 +435,25 @@ export async function runAsk(
       else if (sentChars > MAX_TOTAL_RESULT_CHARS) result = { error: ENOUGH };
       else if (!(name.startsWith("propose_") && proposals.length >= MAX_PROPOSALS)) {
         const out = await runTool(
-          { db, customerId, estate, defaultRole, today, nowMs: now(), remainingMs: remaining, ...(granola ? { granola } : {}), ...(todos ? { todos } : {}) },
+          {
+            db,
+            customerId,
+            estate,
+            defaultRole,
+            today,
+            nowMs: now(),
+            remainingMs: remaining,
+            ...(granola ? { granola } : {}),
+            ...(todos ? { todos } : {}),
+            ...(show ? { show: true } : {}),
+          },
           name,
           use.input,
         );
         result = out.result;
         if (out.proposal) proposals.push(out.proposal);
         if (out.research) research = out.research;
+        if (out.view) view = out.view;
         if (compact(result).length > MAX_RESULT_CHARS) result = { error: TOO_BIG_RESULT };
         else pushRefs(refs, out.refs);
       }

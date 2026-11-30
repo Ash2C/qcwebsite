@@ -761,3 +761,50 @@ describe("POST /api/monsoon/ask: spoken answers", () => {
     expect(speak).not.toHaveBeenCalled();
   });
 });
+
+describe("POST /api/monsoon/ask from the desktop layout", () => {
+  const deps = () => runAsk.mock.calls[0][0] as Record<string, unknown>;
+
+  it("passes show and the cleaned screen only for surface desktop", async () => {
+    await POST(post(valid({ surface: "desktop", screen: { tab: "todo" } })));
+    expect(deps().show).toBe(true);
+    expect(deps().screen).toEqual({ tab: "todo" });
+  });
+
+  it("anything but the literal desktop surface gets neither", async () => {
+    for (const surface of ["phone", true, 1, undefined]) {
+      runAsk.mockClear();
+      await POST(post(valid({ ...(surface === undefined ? {} : { surface }), screen: { tab: "todo" } })));
+      expect("show" in deps()).toBe(false);
+      expect("screen" in deps()).toBe(false);
+    }
+  });
+
+  it("cleans the screen: a known tab, a clipped title, at most 25 UUID-shaped ids", async () => {
+    const ids = Array.from({ length: 30 }, (_, i) => `11111111-1111-4111-8111-${String(i).padStart(12, "0")}`);
+    await POST(
+      post(valid({ surface: "desktop", screen: { tab: "contacts", listTitle: "t".repeat(200), listMemberIds: ["nope", 7, ...ids], extra: "x" } })),
+    );
+    const screen = deps().screen as { tab: string; listTitle: string; listMemberIds: string[] };
+    expect(Object.keys(screen).sort()).toEqual(["listMemberIds", "listTitle", "tab"]);
+    expect(screen.tab).toBe("contacts");
+    expect(screen.listTitle).toHaveLength(80);
+    expect(screen.listMemberIds).toEqual(ids.slice(0, 25));
+  });
+
+  it("a screen with an unknown tab is dropped; show still stands", async () => {
+    await POST(post(valid({ surface: "desktop", screen: { tab: "settings", listTitle: "x" } })));
+    expect(deps().show).toBe(true);
+    expect("screen" in deps()).toBe(false);
+    runAsk.mockClear();
+    await POST(post(valid({ surface: "desktop", screen: "contacts" })));
+    expect("screen" in deps()).toBe(false);
+  });
+
+  it("returns the view the loop produced", async () => {
+    const view = { kind: "todos", note: "Opened To do on the left", label: "To do", bucket: null, todoIds: [] };
+    runAsk.mockResolvedValue({ ...RESULT, view });
+    const body = await (await POST(post(valid({ surface: "desktop" })))).json();
+    expect(body.view).toEqual(view);
+  });
+});
