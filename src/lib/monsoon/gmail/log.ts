@@ -8,16 +8,26 @@ import { GMAIL_OWNER_KEY, type GmailMailbox } from "./owner";
 
 export type Classified = { direction: "in" | "out"; external: string[] } | null;
 
+// Never engagement: unsent drafts, spam and trash.
+const SKIP_LABELS = ["DRAFT", "SPAM", "TRASH"];
+
+/**
+ * Direction comes from Gmail's labels, never the From header (which anyone can forge):
+ * "out" only when Gmail labelled it SENT. Mail claiming to be from the mailbox without SENT is skipped.
+ */
 export function classify(m: GmailMessage, mailbox: GmailMailbox): Classified {
+  if (m.labelIds.some((l) => SKIP_LABELS.includes(l))) return null;
   const mine = mailbox.address.trim().toLowerCase();
   const from = parseAddresses(m.headers.from);
   const all = [...from, ...parseAddresses(m.headers.to), ...parseAddresses(m.headers.cc)];
   if (!all.includes(mine)) return null;
+  const sent = m.labelIds.includes("SENT");
+  if (!sent && from.includes(mine)) return null; // spoofed: claims to be from the mailbox, Gmail did not send it
   const external = all.filter(
     (a, i) => a !== mine && !isInternal(a, mailbox.internalDomains) && all.indexOf(a) === i,
   );
   if (external.length === 0) return null;
-  return { direction: from.includes(mine) ? "out" : "in", external };
+  return { direction: sent ? "out" : "in", external };
 }
 
 const MAX_SUMMARY = 500;

@@ -16,6 +16,7 @@ function link(over: Partial<GmailLink> = {}): GmailLink {
     refreshToken: "rt",
     mailbox: "vincent@01.co",
     historyId: null,
+    syncAfter: null,
     lastRunAt: null,
     lastOkAt: null,
     lastError: null,
@@ -31,6 +32,7 @@ function message(id: string, h: Partial<Headers>, text = "", labelIds: string[] 
     headers: { from: "", to: "", cc: "", date: "Mon, 30 Nov 2026 09:00:00 +0000", subject: `S ${id}`, "message-id": "", ...h },
     text,
     labelIds,
+    internalDate: 0,
   };
 }
 
@@ -48,10 +50,19 @@ type Opts = {
   summary?: string | null;
   connected?: string[];
   onGetMessage?: (id: string, format: string) => void;
+  /** Oldest first; each id gets an internalDate one minute after the previous one. */
+  order?: string[];
+  /** Overrides the one-minute spacing: internalDate for the id at position i. */
+  timeOf?: (i: number) => number;
 };
+
+// Messages in the fake mailbox start a day before T0, one per minute.
+const FIRST_MS = T0 - 86_400_000;
 
 function harness(o: Opts = {}) {
   const messages = o.messages ?? {};
+  const order = o.order ?? o.listIds ?? Object.keys(messages);
+  const times = new Map(order.map((id, i) => [id, o.timeOf ? o.timeOf(i) : FIRST_MS + i * 60_000]));
   const sql: string[] = [];
   const db = {
     query: vi.fn(async (text: string) => {
@@ -81,14 +92,24 @@ function harness(o: Opts = {}) {
       if (o.historyThrows) throw o.historyThrows;
       return { messageIds: o.historyIds ?? [], historyId: "900" };
     }),
-    // Gmail lists newest first.
-    listMessages: vi.fn(async (_t: string, _q: string, _p?: string, _ms?: number) => {
-      const ids = [...(o.listIds ?? Object.keys(messages))].reverse();
-      return { ids, threadIdsById: Object.fromEntries(ids.map((i) => [i, `t-${i}`])) };
+    // Gmail lists newest first, 100 a page, honouring after:/before: (epoch seconds).
+    listMessages: vi.fn(async (_t: string, q: string, pageToken?: string, _ms?: number) => {
+      const after = Number(/after:(\d+)/.exec(q)?.[1] ?? 0);
+      const before = Number(/before:(\d+)/.exec(q)?.[1] ?? Infinity);
+      const all = [...(o.listIds ?? order)]
+        .filter((id) => {
+          const s = Math.floor((times.get(id) ?? 0) / 1000);
+          return s > after && s < before;
+        })
+        .reverse();
+      const offset = Number(pageToken ?? 0);
+      const ids = all.slice(offset, offset + 100);
+      const next = offset + 100 < all.length ? String(offset + 100) : undefined;
+      return { ids, threadIdsById: Object.fromEntries(ids.map((i) => [i, `t-${i}`])), ...(next ? { nextPageToken: next } : {}) };
     }),
     getMessage: vi.fn(async (_t: string, id: string, format: "metadata" | "full") => {
       o.onGetMessage?.(id, format);
-      const m = messages[id] ?? internal(id);
+      const m = { ...(messages[id] ?? internal(id)), internalDate: times.get(id) ?? 0 };
       return format === "full" ? m : { ...m, text: "" };
     }),
   };
@@ -165,14 +186,19 @@ describe("runSync", () => {
   });
 
   it("history expired (not_found) falls back to an after: query from last_ok_at and completes", async () => {
-    const lastOk = new Date(T0 - 5 * 3_600_000);
+    const lastOk = new Date(T0 - 30 * 3_600_000);
     const h = harness({ messages: { a: external("a") }, historyThrows: new GmailFailure("not_found") });
     const r = await runSync(h.deps(link({ historyId: "500", lastOkAt: lastOk })), { now: fixedNow });
     expect(h.gmail.listMessages).toHaveBeenCalledTimes(1);
-    expect(h.gmail.listMessages.mock.calls[0][1]).toBe(`after:${Math.floor(lastOk.getTime() / 1000)}`);
+    // Five minutes before the last good run, for mail that arrived while it ran.
+    expect(h.gmail.listMessages.mock.calls[0][1]).toBe(`after:${Math.floor(lastOk.getTime() / 1000) - 300}`);
     expect(r).toMatchObject({ logged: 1, stoppedEarly: false });
     expect(r).not.toHaveProperty("error");
-    expect(h.store.recordRun).toHaveBeenCalledWith(expect.anything(), owner, "zeroone", { ok: true, historyId: "900" });
+    expect(h.store.recordRun).toHaveBeenCalledWith(expect.anything(), owner, "zeroone", {
+      ok: true,
+      historyId: "900",
+      syncAfter: null,
+    });
   });
 
   it("history expired with no last_ok_at falls back to two days", async () => {
@@ -181,7 +207,7 @@ describe("runSync", () => {
     expect(h.gmail.listMessages.mock.calls[0][1]).toBe(`after:${T0 / 1000 - 2 * DAY_S}`);
   });
 
-  it("250 ids: fetches only the 200 oldest, stops early, saves no history id", async () => {
+  it("250 ids in time mode: the oldest 200, then a watermark; the next run does the rest and saves the history id", async () => {
     const ids = Array.from({ length: 250 }, (_, i) => `m${String(i).padStart(3, "0")}`);
     const h = harness({ listIds: ids });
     const r = await runSync(h.deps(), { now: fixedNow });
@@ -191,8 +217,88 @@ describe("runSync", () => {
     expect(fetched[199]).toBe("m199");
     expect(r).toMatchObject({ scanned: 200, stoppedEarly: true });
     expect(h.store.recordRun).toHaveBeenCalledTimes(1);
-    expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true });
+    const mark = new Date(FIRST_MS + 199 * 60_000); // the 200th message's internalDate
+    expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, syncAfter: mark });
+
+    // Second run: the link now carries the watermark (and still no history id).
+    h.gmail.getMessage.mockClear();
+    h.store.recordRun.mockClear();
+    const r2 = await runSync(h.deps(link({ syncAfter: mark, lastOkAt: new Date(T0) })), { now: fixedNow });
+    expect(h.gmail.listMessages.mock.calls.at(-1)?.[1]).toBe(`after:${Math.floor(mark.getTime() / 1000) - 1}`);
+    const fetched2 = h.gmail.getMessage.mock.calls.map((c) => c[1]);
+    // One second of overlap: the boundary message is seen again (the guarded insert skips it).
+    expect(fetched2[0]).toBe("m199");
+    expect(fetched2.slice(1)).toEqual(ids.slice(200));
+    expect(r2).toMatchObject({ scanned: 51, stoppedEarly: false });
+    expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, historyId: "900", syncAfter: null });
   });
+
+  it("a watermark wins over a history id; history is not read", async () => {
+    const mark = new Date(FIRST_MS + 10 * 60_000);
+    const h = harness({ listIds: ["a", "b"] });
+    await runSync(h.deps(link({ historyId: "500", syncAfter: mark })), { now: fixedNow });
+    expect(h.gmail.listHistory).not.toHaveBeenCalled();
+    expect(h.gmail.listMessages.mock.calls[0][1]).toBe(`after:${Math.floor(mark.getTime() / 1000) - 1}`);
+  });
+
+  it("a manual lookback ignores the watermark and starts from now minus lookbackDays", async () => {
+    const h = harness({ listIds: ["a"] });
+    await runSync(h.deps(link({ historyId: "500", syncAfter: new Date(T0 - 3_600_000) })), { now: fixedNow, lookbackDays: 7 });
+    expect(h.gmail.listHistory).not.toHaveBeenCalled();
+    expect(h.gmail.listMessages.mock.calls[0][1]).toBe(`after:${T0 / 1000 - 7 * DAY_S}`);
+    expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, historyId: "900", syncAfter: null });
+  });
+
+  it("history listing more than 200 new ids switches to time mode", async () => {
+    const ids = Array.from({ length: 250 }, (_, i) => `h${String(i).padStart(3, "0")}`);
+    const lastOk = new Date(FIRST_MS - 3_600_000);
+    const h = harness({ listIds: ids, historyIds: ids });
+    const r = await runSync(h.deps(link({ historyId: "500", lastOkAt: lastOk })), { now: fixedNow });
+    expect(h.gmail.listHistory).toHaveBeenCalledTimes(1);
+    expect(h.gmail.listMessages.mock.calls[0][1]).toBe(`after:${Math.floor(lastOk.getTime() / 1000) - 300}`);
+    expect(h.gmail.getMessage.mock.calls.map((c) => c[1])).toEqual(ids.slice(0, 200));
+    expect(r).toMatchObject({ scanned: 200, stoppedEarly: true });
+    expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, syncAfter: new Date(FIRST_MS + 199 * 60_000) });
+  });
+
+  it("history mode stopped by the clock saves a watermark instead of the history id", async () => {
+    let t = T0;
+    const h = harness({ listIds: ["a", "b", "c"], historyIds: ["a", "b", "c"], onGetMessage: (id) => {
+      if (id === "a") t = T0 + 45_000;
+    } });
+    await runSync(h.deps(link({ historyId: "500" })), { now: () => t });
+    expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, syncAfter: new Date(FIRST_MS) });
+  });
+
+  it("more than 5,000 listed ids: the window is halved with before: and its end becomes the watermark", async () => {
+    const ids = Array.from({ length: 6000 }, (_, i) => `x${i}`);
+    // Ids one minute apart from FIRST_MS run past T0; list from just before the first.
+    const h = harness({ listIds: ids });
+    const startS = Math.floor(FIRST_MS / 1000) - 1;
+    const r = await runSync(h.deps(link({ syncAfter: new Date(startS * 1000 + 1000) })), { now: fixedNow, deadline: T0 + 45_000 });
+    const queries = h.gmail.listMessages.mock.calls.map((c) => c[1]);
+    expect(queries.some((q) => /before:\d+/.test(q))).toBe(true);
+    expect(h.gmail.getMessage.mock.calls[0][1]).toBe("x0");
+    expect(r).toMatchObject({ scanned: 200, stoppedEarly: true });
+    expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, syncAfter: new Date(FIRST_MS + 199 * 60_000) });
+  });
+
+  it("a window halved by before: that finishes saves the window end as the watermark, not the history id", async () => {
+    const ids = Array.from({ length: 5100 }, (_, i) => `y${i}`);
+    // 100 old messages, then 5,000 in the last hour: halving leaves only the old 100 in the window.
+    const h = harness({
+      listIds: ids,
+      timeOf: (i) => (i < 100 ? FIRST_MS + i * 60_000 : T0 - 3_600_000 + i * 10),
+    });
+    const startS = Math.floor(FIRST_MS / 1000) - 1;
+    const r = await runSync(h.deps(link({ syncAfter: new Date((startS + 1) * 1000) })), { now: fixedNow });
+    const last = h.gmail.listMessages.mock.calls.at(-1)?.[1] ?? "";
+    const before = Number(/before:(\d+)/.exec(last)?.[1]);
+    expect(before).toBeGreaterThan(startS);
+    expect(r).toMatchObject({ scanned: 100, stoppedEarly: false });
+    expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, syncAfter: new Date(before * 1000) });
+  });
+
 
   it("stops when 45 s have passed after the third message", async () => {
     let t = T0;
@@ -205,7 +311,7 @@ describe("runSync", () => {
     const r = await runSync(h.deps(), { now: () => t });
     expect(h.gmail.getMessage.mock.calls.map((c) => c[1])).toEqual(["a", "b", "c"]);
     expect(r).toMatchObject({ scanned: 3, stoppedEarly: true });
-    expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true });
+    expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, syncAfter: new Date(FIRST_MS + 2 * 60_000) });
   });
 
   it("token rejected on refresh: no Gmail list calls, records token_rejected", async () => {

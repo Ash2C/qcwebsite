@@ -179,8 +179,8 @@ describe.skipIf(!db.available)("accounts schema", () => {
     await client.query("INSERT INTO activity (customer_id, action) VALUES ($1, 'gmail')", [id]);
     await client.query("INSERT INTO gmail_link (person_id, pipeline_key, mailbox, last_error) VALUES ($1, 'zeroone', 'a@b.co', 'busy')", [p.rows[0].id]);
     await expect(client.query("UPDATE gmail_link SET last_error = 'other'")).rejects.toMatchObject({ code: "23514" });
-    const r = await client.query("SELECT refresh_token_enc, history_id FROM gmail_link");
-    expect(r.rows[0]).toEqual({ refresh_token_enc: null, history_id: null });
+    const r = await client.query("SELECT refresh_token_enc, history_id, sync_after FROM gmail_link");
+    expect(r.rows[0]).toEqual({ refresh_token_enc: null, history_id: null, sync_after: null });
   });
 
   it("version 4: one gmail_link per person and pipeline", async () => {

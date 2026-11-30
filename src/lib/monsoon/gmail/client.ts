@@ -24,6 +24,8 @@ export type GmailMessage = {
   text: string;
   /** Gmail label ids, e.g. "DRAFT", "SENT", "INBOX". */
   labelIds: string[];
+  /** When Gmail received the message, epoch ms; 0 when missing. */
+  internalDate: number;
 };
 
 const HEADER_NAMES: GmailHeaderName[] = ["from", "to", "cc", "date", "subject", "message-id"];
@@ -194,7 +196,16 @@ function toMessage(raw: Record<string, unknown>, withText: boolean): GmailMessag
     if (HEADER_NAMES.includes(name) && !headers[name]) headers[name] = str(h.value);
   }
   const labelIds = Array.isArray(raw.labelIds) ? raw.labelIds.filter((l): l is string => typeof l === "string") : [];
-  return { id: str(raw.id), threadId: str(raw.threadId), headers, text: withText ? plainText(raw.payload) : "", labelIds };
+  // Gmail sends internalDate as a string of epoch milliseconds.
+  const internalDate = Number(str(raw.internalDate) || raw.internalDate);
+  return {
+    id: str(raw.id),
+    threadId: str(raw.threadId),
+    headers,
+    text: withText ? plainText(raw.payload) : "",
+    labelIds,
+    internalDate: Number.isFinite(internalDate) && internalDate > 0 ? Math.floor(internalDate) : 0,
+  };
 }
 
 export async function getMessage(

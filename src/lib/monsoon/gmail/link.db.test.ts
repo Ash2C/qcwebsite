@@ -55,6 +55,7 @@ describe.skipIf(!db.available)("the gmail link store", () => {
       refreshToken: TOKEN,
       mailbox: "vincent@01.co",
       historyId: null,
+      syncAfter: null,
       lastRunAt: null,
       lastOkAt: null,
       lastError: null,
@@ -118,6 +119,28 @@ describe.skipIf(!db.available)("the gmail link store", () => {
     link = await loadLink(client, owner, "zeroone");
     expect(link).toMatchObject({ historyId: "9", lastError: "busy" });
     expect(link?.lastOkAt).toBeInstanceOf(Date);
+  });
+
+  it("recordRun sets, keeps and clears the sync_after watermark; clearToken and saveToken null it", async () => {
+    const owner = await seed();
+    await saveToken(client, owner, "zeroone", TOKEN);
+    const mark = new Date("2026-11-30T08:00:00Z");
+    await recordRun(client, owner, "zeroone", { ok: true, syncAfter: mark });
+    expect(await loadLink(client, owner, "zeroone")).toMatchObject({ syncAfter: mark, historyId: null });
+    await recordRun(client, owner, "zeroone", { ok: true });
+    expect((await loadLink(client, owner, "zeroone"))?.syncAfter).toEqual(mark);
+    await recordRun(client, owner, "zeroone", { ok: false, error: "busy", syncAfter: null });
+    expect((await loadLink(client, owner, "zeroone"))?.syncAfter).toEqual(mark);
+    await recordRun(client, owner, "zeroone", { ok: true, historyId: "12", syncAfter: null });
+    expect(await loadLink(client, owner, "zeroone")).toMatchObject({ syncAfter: null, historyId: "12" });
+
+    await recordRun(client, owner, "zeroone", { ok: true, syncAfter: mark });
+    await saveToken(client, owner, "zeroone", "1//0gNEW");
+    expect((await loadLink(client, owner, "zeroone"))?.syncAfter).toBeNull();
+    await recordRun(client, owner, "zeroone", { ok: true, syncAfter: mark });
+    await clearToken(client, owner, "zeroone");
+    const row = (await client.query("SELECT sync_after FROM gmail_link")).rows[0];
+    expect(row.sync_after).toBeNull();
   });
 
   it("listLinks returns only rows with a token", async () => {

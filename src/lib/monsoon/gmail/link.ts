@@ -11,12 +11,14 @@ export type GmailLink = {
   refreshToken: string;
   mailbox: string;
   historyId: string | null;
+  /** Time-mode watermark: the next run lists mail after this. Null when history mode is current. */
+  syncAfter: Date | null;
   lastRunAt: Date | null;
   lastOkAt: Date | null;
   lastError: string | null;
 };
 
-const COLUMNS = "pipeline_key, refresh_token_enc, mailbox, history_id, last_run_at, last_ok_at, last_error";
+const COLUMNS = "pipeline_key, refresh_token_enc, mailbox, history_id, sync_after, last_run_at, last_ok_at, last_error";
 
 // Per person and pipeline, so a ciphertext copied to another row will not decrypt.
 const field = (owner: GmailOwner, pipelineKey: string) => `gmail:${owner.personId}:${pipelineKey}`;
@@ -28,6 +30,7 @@ function toLink(owner: GmailOwner, r: Record<string, unknown>): GmailLink {
     refreshToken: decryptSecret(r.refresh_token_enc as string, owner.customerId, field(owner, key)),
     mailbox: r.mailbox as string,
     historyId: (r.history_id as string | null) ?? null,
+    syncAfter: (r.sync_after as Date | null) ?? null,
     lastRunAt: (r.last_run_at as Date | null) ?? null,
     lastOkAt: (r.last_ok_at as Date | null) ?? null,
     lastError: (r.last_error as string | null) ?? null,
@@ -72,7 +75,7 @@ export async function saveToken(db: ClientBase, owner: GmailOwner, pipelineKey: 
      VALUES ($1, $2, $3, $4)
      ON CONFLICT (person_id, pipeline_key) DO UPDATE
        SET refresh_token_enc = EXCLUDED.refresh_token_enc, mailbox = EXCLUDED.mailbox,
-           history_id = NULL, last_error = NULL, set_at = now()`,
+           history_id = NULL, sync_after = NULL, last_error = NULL, set_at = now()`,
     [owner.personId, pipelineKey, enc, mailbox.address],
   );
 }
@@ -80,7 +83,7 @@ export async function saveToken(db: ClientBase, owner: GmailOwner, pipelineKey: 
 /** Remove the token. Returns whether one existed. */
 export async function clearToken(db: ClientBase, owner: GmailOwner, pipelineKey: string): Promise<boolean> {
   const r = await db.query(
-    `UPDATE gmail_link SET refresh_token_enc = NULL, history_id = NULL
+    `UPDATE gmail_link SET refresh_token_enc = NULL, history_id = NULL, sync_after = NULL
       WHERE person_id = $1 AND pipeline_key = $2 AND refresh_token_enc IS NOT NULL`,
     [owner.personId, pipelineKey],
   );
@@ -91,15 +94,25 @@ export async function recordRun(
   db: ClientBase,
   owner: GmailOwner,
   pipelineKey: string,
-  r: { historyId?: string; ok: boolean; error?: GmailLinkError },
+  r: { historyId?: string; ok: boolean; error?: GmailLinkError; syncAfter?: Date | null },
 ): Promise<void> {
+  // syncAfter: undefined leaves the watermark as it is, null clears it, a Date sets it (ok runs only).
   await db.query(
     `UPDATE gmail_link
         SET last_run_at = now(),
             last_ok_at = CASE WHEN $3::boolean THEN now() ELSE last_ok_at END,
             history_id = CASE WHEN $3::boolean AND $4::text IS NOT NULL THEN $4::text ELSE history_id END,
+            sync_after = CASE WHEN $3::boolean AND $6::boolean THEN $7::timestamptz ELSE sync_after END,
             last_error = CASE WHEN $3::boolean THEN NULL ELSE $5::text END
       WHERE person_id = $1 AND pipeline_key = $2`,
-    [owner.personId, pipelineKey, r.ok, r.historyId ?? null, r.ok ? null : (r.error ?? "failed")],
+    [
+      owner.personId,
+      pipelineKey,
+      r.ok,
+      r.historyId ?? null,
+      r.ok ? null : (r.error ?? "failed"),
+      r.syncAfter !== undefined,
+      r.syncAfter ?? null,
+    ],
   );
 }

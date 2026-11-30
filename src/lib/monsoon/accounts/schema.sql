@@ -126,6 +126,7 @@ CREATE TABLE IF NOT EXISTS gmail_link (
   refresh_token_enc TEXT NULL,
   mailbox TEXT NOT NULL,
   history_id TEXT NULL,
+  sync_after TIMESTAMPTZ NULL,
   last_run_at TIMESTAMPTZ NULL,
   last_ok_at TIMESTAMPTZ NULL,
   last_error TEXT NULL CHECK (last_error IN ('token_rejected', 'busy', 'failed')),
