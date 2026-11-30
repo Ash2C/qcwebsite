@@ -421,6 +421,15 @@ export default function MonsoonApp() {
     };
   }
 
+  /** A stage change confirmed in Ask: the row of the "From Ask" list for that contact shows the new stage. */
+  function stageMoved(memberId: string, toStage: string) {
+    setContacts((c) =>
+      c.askList && c.askList.contacts.some((x) => x.ref.memberId === memberId)
+        ? { ...c, askList: { ...c.askList, contacts: c.askList.contacts.map((x) => (x.ref.memberId === memberId ? { ...x, stage: toStage } : x)) } }
+        : c,
+    );
+  }
+
   /** Add to-do on a row of the Ask list: the add form, with that contact filled in. */
   function addTodoFor(c: ShownContact) {
     const key = paneRef.current.estateKey;
@@ -440,7 +449,7 @@ export default function MonsoonApp() {
     ...(wide ? { surface: "desktop" as const, screen: currentScreen, onView: applyView } : {}),
   });
   // Ask is busy while a question is out or a change card is being confirmed.
-  const askBusy = askHook.asking || ask.turns.some((t) => t.cards?.some((c) => c.state === "working"));
+  const askBusy = askHook.asking || ask.turns.some((t) => t.cards?.some((c) => c.state === "working") || t.bulk?.state === "working");
   // The page is reading or writing: Ask starts nothing until it is done (one write at a time).
   const askBlocked = reading || saving || tidying || batchRunning || profileBusy || pageWrites.size > 0;
   // Voice on phones: the pill speaks through askHook into the same conversation.
@@ -1071,6 +1080,10 @@ export default function MonsoonApp() {
       // Once sent it is dropped, so a panel mounted again (a layout change) does not send it twice.
       onSendTaken={() => setSendRequest(null)}
       onShowView={showHeldView}
+      onStageMoved={stageMoved}
+      onBulkDone={(applied) => {
+        for (const { proposal } of applied) if (proposal.kind === "move_stage") stageMoved(proposal.memberId, proposal.toStage);
+      }}
       blocked={askBlocked}
       speakHint={speakHint}
       // What is underneath is read again at once: the open profile and the To do list.

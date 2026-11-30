@@ -18,6 +18,7 @@ vi.mock("./api", () => ({
   refineCard: vi.fn(),
   askCrm: vi.fn(),
   actOnCrm: vi.fn(),
+  actOnCrmBatch: vi.fn(),
   searchContacts: vi.fn(),
   loadProfile: vi.fn(),
   proposeChange: vi.fn(),
@@ -504,5 +505,75 @@ describe("the left pane follows the conversation", () => {
       await user.click(within(header()).getByRole("button", { name: "To do" }));
       expect((await within(left()).findByText("Sort files")).closest("li")).not.toHaveAttribute("data-highlight");
     });
+  });
+});
+
+describe("changing several contacts from the Ask list", () => {
+  const M1 = "11111111-1111-4111-8111-111111111111";
+  const M2 = "22222222-2222-4222-8222-222222222222";
+  const LIST_VIEW = {
+    kind: "contacts", note: "Showed 2 contacts in Contacts on the left", label: "2 contacts · Quiet investors", title: "Quiet investors",
+    contacts: [
+      { ref: { memberId: M1, name: "Jane Tan", company: "Acme Capital", kind: "person" }, stage: "lead", lastActionAt: null, reason: null },
+      { ref: { memberId: M2, name: "Ravi Patel", company: "Lumen AM", kind: "person" }, stage: "lead", lastActionAt: null, reason: null },
+    ],
+  };
+  const move = (memberId: string, memberName: string) => ({
+    proposal: { kind: "move_stage", customer: "c", estate: "traxo", memberId, memberKind: "person", memberName, company: null, about: null, fromStage: "lead", toStage: "in_talks", expires: 1 },
+    signature: `sig-${memberId}`,
+  });
+  const GROUP = { title: "Move 2 contacts to In talks", proposals: [move(M1, "Jane Tan"), move(M2, "Ravi Patel")] };
+  const reply = (extra: Record<string, unknown>) => ({ status: 200, body: { answer: "Here.", refs: [], proposals: [], ...extra } }) as never;
+  const stagePill = (name: string) => within(within(left()).getByText(name).closest("li") as HTMLElement);
+
+  it("confirming the ticked ones sends one batch, and the list shows the new stage only for those saved", async () => {
+    const user = userEvent.setup();
+    m.askCrm.mockResolvedValueOnce(reply({ view: LIST_VIEW })).mockResolvedValueOnce(reply({ bulk: GROUP }));
+    m.actOnCrmBatch.mockResolvedValue({ status: 200, body: { results: [{ status: "moved", message: "Done. Jane Tan moved to In talks." }] } } as never);
+    render(<MonsoonApp />);
+    await ready();
+    await user.type(askBox(), "Who has gone quiet?{Enter}");
+    await within(left()).findByText("From Ask:");
+    await user.type(askBox(), "Move them to in talks{Enter}");
+    await within(pane()).findByText("Move 2 contacts to In talks");
+    const todoReads = m.loadTodos.mock.calls.length;
+
+    await user.click(within(pane()).getByRole("checkbox", { name: "Ravi Patel" }));
+    await user.click(within(pane()).getByRole("button", { name: "Confirm 1" }));
+    await within(pane()).findByText("1 of 1 saved");
+
+    expect(m.actOnCrmBatch).toHaveBeenCalledTimes(1);
+    expect(m.actOnCrmBatch).toHaveBeenCalledWith({ estate: "traxo", batch: [GROUP.proposals[0]] });
+    expect(stagePill("Jane Tan").getByText("In talks")).toBeInTheDocument();
+    expect(stagePill("Ravi Patel").getByText("Lead")).toBeInTheDocument();
+    // What is underneath is read again: the To do list.
+    await waitFor(() => expect(m.loadTodos.mock.calls.length).toBeGreaterThan(todoReads));
+  });
+
+  it("while the batch is being saved, the header waits like for any Ask change", async () => {
+    const user = userEvent.setup();
+    m.askCrm.mockResolvedValueOnce(reply({ bulk: GROUP }));
+    m.actOnCrmBatch.mockReturnValue(new Promise(() => {}) as never);
+    render(<MonsoonApp />);
+    await ready();
+    await user.type(askBox(), "Move them to in talks{Enter}");
+    await user.click(await within(pane()).findByRole("button", { name: "Confirm 2" }));
+    await waitFor(() => expect(within(header()).getByRole("button", { name: "Contacts" })).toBeDisabled());
+    expect(within(header()).getByRole("combobox", { name: "CRM" })).toBeDisabled();
+  });
+
+  it("a single stage change confirmed in Ask also updates the list", async () => {
+    const user = userEvent.setup();
+    m.askCrm.mockResolvedValueOnce(reply({ view: LIST_VIEW })).mockResolvedValueOnce(reply({ proposals: [move(M2, "Ravi Patel")] }));
+    m.actOnCrm.mockResolvedValue({ status: 200, body: { status: "moved", message: "Done. Ravi Patel moved to In talks." } } as never);
+    render(<MonsoonApp />);
+    await ready();
+    await user.type(askBox(), "Who has gone quiet?{Enter}");
+    await within(left()).findByText("From Ask:");
+    await user.type(askBox(), "Move Ravi to in talks{Enter}");
+    await user.click(await within(pane()).findByRole("button", { name: "Confirm" }));
+    await within(pane()).findByText("Done. Ravi Patel moved to In talks.");
+    expect(stagePill("Ravi Patel").getByText("In talks")).toBeInTheDocument();
+    expect(stagePill("Jane Tan").getByText("Lead")).toBeInTheDocument();
   });
 });
