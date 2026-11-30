@@ -24,10 +24,13 @@ So two jobs:
   EMAIL. Monsoon can read emails and can write draft emails, but it NEVER SENDS ANY EMAIL and be
   careful for words that would sound like the user said to send an email."
 - Logging is automatic in the background (approach A below), not on request and not by label.
-- Touches are logged to both quantcloud pipelines, `traxo` and `zeroone`, with the full one-line
-  summary, accepting that the Traxo team sees Traxo email touches on the Traxo pipeline page.
-- Ask can read only threads that involve at least one address matching a CRM contact in a
-  quantcloud pipeline. The rest of the mailbox is out of reach. Drafting to someone not yet in
+- **One mailbox per pipeline (changed 2026-11-30, superseding "log to both"):** vincent@01.co feeds
+  only the `zeroone` pipeline; a separate Traxo mailbox Vincent is setting up (address to come)
+  feeds only the `traxo` pipeline. No mail from one mailbox ever reaches the other pipeline. Each
+  mailbox is connected, synced, searched and drafted from separately. Vincent's words: "ONLY that
+  account activity shows up in Traxo CRM".
+- Ask can read only threads that involve at least one address matching a CRM contact in the
+  pipeline Ask is open on, and only in that pipeline's mailbox; drafts are saved in that mailbox. The rest of the mailbox is out of reach. Drafting to someone not yet in
   Monsoon needs them added first.
 
 ## Assumed until Vincent says otherwise (Claude's calls)
@@ -166,7 +169,7 @@ Nothing but a code is logged. Bodies are reduced to plain text and clipped befor
   automatically; the old `CRMmonsoon` poller is not wired to these pipelines.
 - Touch: `kind 'email'`, `at` = the email's Date, `by_whom` = `VF` if that owner key exists in the
   pipeline else NULL, `summary` = `"Email in|out: <subject> - <one-line summary> (gmail:<thread
-  url>) [gm:<message id>]"`, capped at 500 characters with the marker always kept. Direction is "out" when From is vincent@01.co.
+  url>) [gm:<message id>]"`, capped at 500 characters with the marker always kept. Direction is "out" when From is the mailbox.
 - Summary: one Claude call per email (cheapest model on quantcloud's key), input = subject + first
   4,000 characters of plain text, **no tools**, system prompt says the text is data to describe in
   one neutral line. If the call fails, the touch is written with the subject alone.
