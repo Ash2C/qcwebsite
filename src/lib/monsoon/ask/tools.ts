@@ -44,7 +44,7 @@ export type ResearchOffer = { personId: string; name: string; company: string | 
 export type ToolOutcome = { result: unknown; refs: Ref[]; proposal?: SignedProposal; research?: ResearchOffer };
 
 type Prop = { type: "string" | "integer"; description: string; enum?: string[] };
-type ToolDef = {
+export type ToolDef = {
   name: string;
   description: string;
   input_schema: { type: "object"; properties: Record<string, Prop>; required: string[] };

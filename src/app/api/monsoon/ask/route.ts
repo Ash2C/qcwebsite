@@ -7,6 +7,12 @@ import { getProfile } from "@/lib/monsoon/contacts";
 import type { Ref } from "@/lib/monsoon/ask/tools";
 import { readJson } from "@/lib/monsoon/body";
 import { resolveToday } from "@/lib/monsoon/today";
+import type { Account } from "@/lib/monsoon/accounts/account";
+import { withAccountsDb } from "@/lib/monsoon/accounts/store";
+import { contactEmails, makeGmailAsk, type GmailAsk } from "@/lib/monsoon/gmail/ask-tools";
+import { createDraft, getMessage, getThread, listMessages, refreshAccessToken } from "@/lib/monsoon/gmail/client";
+import { findOwner, loadLink, type GmailLink } from "@/lib/monsoon/gmail/link";
+import { isGmailOwner, mailboxFor, oauthClientFor, type GmailMailbox } from "@/lib/monsoon/gmail/owner";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -111,6 +117,58 @@ async function resolveViewing(db: Client, target: ViewingTarget | null, today: s
   }
 }
 
+// Finding the owner's Gmail link must not eat the time the answer needs either.
+const GMAIL_SETUP_MS = 3000;
+
+type GmailSetup = { link: GmailLink; mailbox: GmailMailbox; oauth: { id: string; secret: string } };
+
+function within<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error("timeout"), { code: "timeout" })), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * The Gmail link for the pipeline Ask is open on, only for the Gmail owner, or null. Silent on
+ * every failure: Ask then simply has no email tools. Logs an error code only.
+ */
+async function gmailSetup(account: Account, pipelineKey: string): Promise<GmailSetup | null> {
+  if (!isGmailOwner(account)) return null;
+  const mailbox = mailboxFor(pipelineKey);
+  const oauth = mailbox ? oauthClientFor(mailbox) : null;
+  if (!mailbox || !oauth) return null;
+  try {
+    const link = await within(
+      withAccountsDb(async (db) => {
+        const owner = await findOwner(db);
+        // The signed-in person must be that owner, not just look like them.
+        if (!owner || owner.customerId !== account.customer.id || owner.personId !== account.person.id) return null;
+        return loadLink(db, owner, pipelineKey);
+      }),
+      GMAIL_SETUP_MS,
+    );
+    return link && link.pipelineKey === pipelineKey && link.mailbox === mailbox.address ? { link, mailbox, oauth } : null;
+  } catch (err) {
+    const code = (err as { code?: unknown })?.code;
+    console.error("monsoon: ask gmail setup failed", typeof code === "string" && code.length <= 20 ? code : "error");
+    return null;
+  }
+}
+
+/** Ask's email tools for this request: one token refresh and one contact list, both on first use. */
+function gmailAsk(setup: GmailSetup, db: Client): GmailAsk {
+  let token: Promise<string> | undefined;
+  let allowed: Promise<Set<string>> | undefined;
+  return makeGmailAsk({
+    token: (timeoutMs) => (token ??= refreshAccessToken(setup.link.refreshToken, setup.oauth, timeoutMs)),
+    allowed: () => (allowed ??= contactEmails(db, 5_000)),
+    gmail: { listMessages, getMessage, getThread, createDraft },
+    mailbox: setup.mailbox,
+  });
+}
+
 export async function POST(request: Request) {
   const startedAt = Date.now(); // the loop's deadline counts from here, database connection included
   const auth = await requireAccount(request);
@@ -133,8 +191,10 @@ export async function POST(request: Request) {
     // The customer's own key and model; the customer id comes from the session, never the body.
     const client = account.anthropic({ timeout: 20_000 }).messages as unknown as ModelClient;
     const model = account.model();
-    const result = await account.withDb(estate.key, async (db) =>
-      runAsk(
+    const gmail = gmailSetup(account, estate.key);
+    const result = await account.withDb(estate.key, async (db) => {
+      const setup = await gmail;
+      return runAsk(
         {
           db,
           customerId: account.customer.id,
@@ -148,10 +208,11 @@ export async function POST(request: Request) {
           now: () => Date.now(),
           startedAt,
           viewing: await resolveViewing(db, viewingTarget, today),
+          ...(setup ? { gmail: gmailAsk(setup, db) } : {}),
         },
         messages,
-      ),
-    );
+      );
+    });
     await account.noteClaude();
     await account.record("ask", estate.key);
     return NextResponse.json(result);

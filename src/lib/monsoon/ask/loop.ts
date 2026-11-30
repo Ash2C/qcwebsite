@@ -1,6 +1,7 @@
 // The assistant loop: the model asks for tools, the server runs them, the results go back, and
 // the model's final text is the answer. Proposals are collected; nothing here writes anything.
 import type { ClientBase } from "pg";
+import type { GmailAsk } from "../gmail/ask-tools";
 import type { SignedProposal } from "./proposal";
 import { vocabulary, type Vocabulary } from "./queries";
 import { refKey, runTool, TOOLS, type Ref, type ResearchOffer } from "./tools";
@@ -29,6 +30,7 @@ const MAX_PROPOSALS = 4;
 const MAX_REFS = 30;
 const MAX_RESULT_CHARS = 24_000;
 const MAX_TOTAL_RESULT_CHARS = 120_000; // all tool output sent back to the model in one request
+const MAX_GMAIL_MS = 8_000; // each email tool call, and never more than the loop has left
 
 const TOO_BIG_TURN = "Answer now from what you have, in a sentence or two, and say the question was too big to finish.";
 const TOO_BIG_ANSWER = "That question was too big to finish. Try a narrower one.";
@@ -38,6 +40,7 @@ const TOO_MANY_LOOKUPS = "Too many lookups at once. Ask for fewer.";
 const OUT_OF_TIME = "Out of time.";
 const TOO_BIG_RESULT = "Too much to show. Narrow the question.";
 const ENOUGH = "Enough has been looked up. Answer from what you have.";
+const GMAIL_FAILED = "Gmail could not be reached.";
 
 /** The signed-in person the assistant is talking to. */
 export type AskPerson = { name: string; ownerKey: string };
@@ -184,6 +187,8 @@ export async function runAsk(
     startedAt?: number;
     /** The contact open on the user's screen, already read from this customer's database. */
     viewing?: Viewing;
+    /** Email tools, for the Gmail owner only; without them every request is exactly as before. */
+    gmail?: GmailAsk;
   },
   messages: AskMessage[],
 ): Promise<AskResult> {
@@ -192,7 +197,11 @@ export async function runAsk(
   const remaining = () => DEADLINE_MS - (now() - start);
   const opts = () => ({ timeout: Math.min(CALL_TIMEOUT_MS, remaining() - 1_000) });
   const vocab = await vocabulary(db);
-  const system = buildSystem(estateLabel, vocab, today, person, deps.viewing);
+  const { gmail } = deps;
+  const base = buildSystem(estateLabel, vocab, today, person, deps.viewing);
+  const system = gmail ? `${base}\n\n${gmail.promptLines}` : base;
+  const tools = gmail ? [...TOOLS, ...gmail.tools] : TOOLS;
+  const gmailNames = new Set(gmail?.tools.map((t) => t.name));
   const convo = toModelMessages(messages);
 
   const refs = new Map<string, Ref>();
@@ -215,7 +224,7 @@ export async function runAsk(
           max_tokens: 4096,
           system,
           // Same tools as every other call (the history holds tool_use blocks); `none` only forbids using them.
-          tools: TOOLS,
+          tools,
           tool_choice: { type: "none" },
           messages: [...convo, { role: "user", content: TOO_BIG_TURN }],
         },
@@ -231,7 +240,7 @@ export async function runAsk(
   for (let round = 0; ; round++) {
     if (round >= MAX_ROUNDS || remaining() < MIN_ROUND_MS) return tooBig();
 
-    const reply = await client.create({ model, max_tokens: 4096, system, tools: TOOLS, messages: convo }, opts());
+    const reply = await client.create({ model, max_tokens: 4096, system, tools, messages: convo }, opts());
     const uses = reply.content.filter((b) => b.type === "tool_use");
     const text = textOf(reply.content);
 
@@ -247,7 +256,14 @@ export async function runAsk(
       if (i >= MAX_TOOLS_PER_REPLY) result = { error: TOO_MANY_LOOKUPS };
       else if (remaining() < MIN_TOOL_MS) result = { error: OUT_OF_TIME };
       else if (sentChars > MAX_TOTAL_RESULT_CHARS) result = { error: ENOUGH };
-      else if (!(name.startsWith("propose_") && proposals.length >= MAX_PROPOSALS)) {
+      else if (gmail && gmailNames.has(name)) {
+        try {
+          result = await gmail.run(name, use.input, Math.min(MAX_GMAIL_MS, remaining()));
+        } catch {
+          result = { error: GMAIL_FAILED };
+        }
+        if (compact(result).length > MAX_RESULT_CHARS) result = { error: TOO_BIG_RESULT };
+      } else if (!(name.startsWith("propose_") && proposals.length >= MAX_PROPOSALS)) {
         const out = await runTool(
           { db, customerId, estate, defaultRole, today, nowMs: now(), remainingMs: remaining },
           name,
