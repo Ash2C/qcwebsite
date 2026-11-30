@@ -37,7 +37,7 @@ describe.skipIf(!db.available)("monsoon admin", () => {
 
   it("migrate is idempotent", async () => {
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toContain("Schema already applied (version 3).");
+    expect(text()).toContain("Schema already applied (version 4).");
   });
 
   it("the first person keeps the Claude key until keyholder names another", async () => {
@@ -248,8 +248,20 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     await client.query("UPDATE customers SET claude_key_enc = 'k1.aaa.bbb.ccc'");
     await client.query("UPDATE pipelines SET db_url_enc = 'k1.ddd.eee.fff', connected_at = now()");
 
+    await client.query(
+      "INSERT INTO gmail_link (person_id, refresh_token_enc, mailbox) SELECT id, 'k1.ggg.hhh.iii', 'a@b.co' FROM people",
+    );
+
     expect(await run(["forget", "acme"])).toBe(0);
     expect(text()).not.toMatch(/k1\./);
+    expect(text()).toContain("Gmail: cleared.");
+    const g = await client.query(
+      "SELECT p.owner_key, g.refresh_token_enc FROM gmail_link g JOIN people p ON p.id = g.person_id ORDER BY p.owner_key",
+    );
+    expect(g.rows).toEqual([
+      { owner_key: "AN", refresh_token_enc: null },
+      { owner_key: "OZ", refresh_token_enc: "k1.ggg.hhh.iii" },
+    ]);
     expect(text()).toMatch(/Claude key/);
     expect(text()).toMatch(/main/);
     const c = await client.query("SELECT code, status, claude_key_enc FROM customers ORDER BY code");
@@ -270,6 +282,12 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       { owner_key: "AN", session_no: 2 },
       { owner_key: "OZ", session_no: 1 },
     ]);
+  });
+
+  it("forget says Gmail was not set when no token is on file", async () => {
+    await run(["customer", "add", "acme", "Acme"]);
+    expect(await run(["forget", "acme"])).toBe(0);
+    expect(text()).toContain("Gmail: was not set.");
   });
 
   it("suspend also expires the customer's unused setup links", async () => {

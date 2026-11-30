@@ -203,14 +203,14 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
         parseArgs(argv.slice(1));
         const t = await db.query("SELECT to_regclass('public.accounts_migrations') AS t");
         if (t.rows[0].t) {
-          const v = await db.query("SELECT 1 FROM accounts_migrations WHERE version = 3");
+          const v = await db.query("SELECT 1 FROM accounts_migrations WHERE version = 4");
           if (v.rowCount) {
-            out("Schema already applied (version 3).");
+            out("Schema already applied (version 4).");
             return 0;
           }
         }
         await db.query(readFile(join(process.cwd(), "src", "lib", "monsoon", "accounts", "schema.sql")));
-        out("Schema applied (version 3).");
+        out("Schema applied (version 4).");
         return 0;
       }
       case "customer": {
@@ -497,6 +497,11 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
             "SELECT key, db_url_enc IS NOT NULL AS had_address FROM pipelines WHERE customer_id = $1 ORDER BY position, key FOR UPDATE",
             [c.id],
           );
+          const gmail = await db.query(
+            "SELECT count(*)::int AS n FROM gmail_link WHERE refresh_token_enc IS NOT NULL AND person_id IN (SELECT id FROM people WHERE customer_id = $1)",
+            [c.id],
+          );
+          await db.query("UPDATE gmail_link SET refresh_token_enc = NULL WHERE person_id IN (SELECT id FROM people WHERE customer_id = $1)", [c.id]);
           await db.query("UPDATE customers SET claude_key_enc = NULL, status = 'suspended' WHERE id = $1", [c.id]);
           await db.query("UPDATE pipelines SET db_url_enc = NULL, connected_at = NULL WHERE customer_id = $1", [c.id]);
           const people = await db.query("UPDATE people SET session_no = session_no + 1 WHERE customer_id = $1", [c.id]);
@@ -507,6 +512,7 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
           await db.query("COMMIT");
           out(`Customer ${pos[0]} suspended.`);
           out(`Claude key: ${before.rows[0]?.had_key ? "cleared" : "was not set"}.`);
+          out(`Gmail: ${gmail.rows[0]?.n ? "cleared" : "was not set"}.`);
           for (const row of pipes.rows as { key: string; had_address: boolean }[]) {
             out(`Pipeline ${row.key}: database address ${row.had_address ? "cleared" : "was not set"}.`);
           }

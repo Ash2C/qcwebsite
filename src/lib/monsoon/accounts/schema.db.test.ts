@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { makeAccountsTestDb } from "../testing/db";
 
 const db = makeAccountsTestDb();
-const TABLES = ["accounts_migrations", "customers", "people", "pipelines", "setup_links", "sign_in_attempts", "activity"];
+const TABLES = ["accounts_migrations", "customers", "people", "pipelines", "setup_links", "sign_in_attempts", "activity", "gmail_link"];
 
 describe.skipIf(!db.available)("accounts schema", () => {
   let client: Client;
@@ -17,7 +17,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
     await client?.end();
   });
   beforeEach(async () => {
-    await client.query("TRUNCATE activity, setup_links, pipelines, people, customers, sign_in_attempts CASCADE");
+    await client.query("TRUNCATE gmail_link, activity, setup_links, pipelines, people, customers, sign_in_attempts CASCADE");
   });
 
   async function customer(code = "acme-co"): Promise<string> {
@@ -25,11 +25,11 @@ describe.skipIf(!db.available)("accounts schema", () => {
     return r.rows[0].id;
   }
 
-  it("creates all seven tables and records migrations 1 to 3", async () => {
+  it("creates all eight tables and records migrations 1 to 4", async () => {
     const r = await client.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
     expect(r.rows.map((x) => x.tablename).sort()).toEqual([...TABLES].sort());
     const m = await client.query("SELECT version FROM accounts_migrations");
-    expect(m.rows.map((x) => x.version)).toEqual([1, 2, 3]);
+    expect(m.rows.map((x) => x.version)).toEqual([1, 2, 3, 4]);
   });
 
   it("applies defaults to customers", async () => {
@@ -106,7 +106,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
     const r = await client.query(
       "SELECT relname, relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r'",
     );
-    expect(r.rows).toHaveLength(7);
+    expect(r.rows).toHaveLength(8);
     for (const row of r.rows) expect(row.relrowsecurity).toBe(true);
     const p = await client.query("SELECT count(*)::int AS n FROM pg_policies WHERE schemaname = 'public'");
     expect(p.rows[0].n).toBe(0);
@@ -117,7 +117,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
     const { join } = await import("node:path");
     await client.query(readFileSync(join(__dirname, "schema.sql"), "utf8"));
     const m = await client.query("SELECT count(*)::int AS n FROM accounts_migrations");
-    expect(m.rows[0].n).toBe(3);
+    expect(m.rows[0].n).toBe(4);
   });
 
   it("version 3: the earliest person is named key person, and the status takes only known values", async () => {
@@ -170,6 +170,19 @@ describe.skipIf(!db.available)("accounts schema", () => {
     await ins("dd", null);
   });
 
+  it("version 4: gmail_link exists, activity accepts 'gmail', last_error takes only known values", async () => {
+    const id = await customer();
+    const p = await client.query(
+      "INSERT INTO people (customer_id, display_name, owner_key, passcode_hash) VALUES ($1, 'Ann', 'AN', 'h') RETURNING id",
+      [id],
+    );
+    await client.query("INSERT INTO activity (customer_id, action) VALUES ($1, 'gmail')", [id]);
+    await client.query("INSERT INTO gmail_link (person_id, mailbox, last_error) VALUES ($1, 'a@b.co', 'busy')", [p.rows[0].id]);
+    await expect(client.query("UPDATE gmail_link SET last_error = 'other'")).rejects.toMatchObject({ code: "23514" });
+    const r = await client.query("SELECT refresh_token_enc, history_id FROM gmail_link");
+    expect(r.rows[0]).toEqual({ refresh_token_enc: null, history_id: null });
+  });
+
   it("version 2 applies over a version 1 database", async () => {
     await db.reset();
     const c2 = await db.connect();
@@ -184,7 +197,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
       const l = await c2.query("SELECT purpose FROM setup_links WHERE token_hash = 'v1tok'");
       expect(l.rows[0].purpose).toBe("connect");
       const m = await c2.query("SELECT max(version)::int AS v FROM accounts_migrations");
-      expect(m.rows[0].v).toBe(3);
+      expect(m.rows[0].v).toBe(4);
     } finally {
       await c2.end();
       await db.reset();
