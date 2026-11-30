@@ -33,7 +33,8 @@ export default function MonsoonLoader({
         strokeWidth="4.5"
         strokeLinejoin="round"
       />
-      <g fill={`url(#${id})`}>
+      {/* The bars take their own colour, so on light they stay marigold inside the solid drop. */}
+      <g style={{ fill: "var(--ml-bar)" }}>
         <rect className="ml-bar ml-bar-1" x="35" y="65" width="8" height="14" rx="1.6" />
         <rect className="ml-bar ml-bar-2" x="46" y="57" width="8" height="22" rx="1.6" />
         <rect className="ml-bar ml-bar-3" x="57" y="47" width="8" height="32" rx="1.6" />

@@ -81,7 +81,7 @@ export default function DictatedField({
               boxRef.current?.focus();
             }}
             className={`mt-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full disabled:opacity-40 ${
-              heard ? "bg-red-600 text-white active:bg-red-700" : "text-[#0E7FA6] active:bg-neutral-100 dark:text-[#6AE6FF] dark:active:bg-white/10"
+              heard ? "bg-red-600 text-white active:bg-red-700" : "text-ms-blue active:bg-neutral-100 dark:text-ms-marigold dark:active:bg-white/10"
             }`}
           >
             <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">

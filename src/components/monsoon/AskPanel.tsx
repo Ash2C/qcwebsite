@@ -88,7 +88,7 @@ export function RateButtons({
   };
   const cls = (on: boolean) =>
     `${box} flex items-center justify-center rounded-xl active:bg-neutral-200 dark:active:bg-white/20 ${
-      on ? "bg-[#0E7FA6]/15 text-[#0E7FA6] dark:bg-[#6AE6FF]/20 dark:text-[#6AE6FF]" : "bg-neutral-100 text-neutral-600 dark:bg-white/10 dark:text-neutral-300"
+      on ? "bg-ms-blue/15 text-ms-blue dark:bg-ms-marigold/20 dark:text-ms-marigold" : "bg-neutral-100 text-neutral-600 dark:bg-white/10 dark:text-neutral-300"
     }`;
   const icon = { "aria-hidden": true, width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" } as const;
   return (
@@ -127,7 +127,7 @@ function RefChips({ refs, disabled, onOpen }: { refs: Ref[]; disabled: boolean; 
           type="button"
           disabled={disabled}
           onClick={() => onOpen(refTarget(ref))}
-          className="min-h-[44px] max-w-full break-words rounded-full bg-[#0E7FA6]/10 px-4 text-[16px] font-semibold text-[#0E7FA6] active:bg-[#0E7FA6]/20 disabled:opacity-50 dark:bg-[#6AE6FF]/15 dark:text-[#6AE6FF]"
+          className="min-h-[44px] max-w-full break-words rounded-full bg-ms-blue/10 px-4 text-[16px] font-semibold text-ms-blue active:bg-ms-blue/20 disabled:opacity-50 dark:bg-ms-marigold/15 dark:text-ms-marigold"
         >
           {ref.name}
         </button>
@@ -351,7 +351,7 @@ export default function AskPanel({
         <div className="flex justify-end">
           <button
             type="button"
-            className="min-h-[44px] rounded-xl bg-neutral-100 px-4 text-[16px] font-medium text-[#0E7FA6] active:bg-neutral-200 disabled:opacity-50 dark:bg-white/10 dark:text-[#6AE6FF] dark:active:bg-white/20"
+            className="min-h-[44px] rounded-xl bg-neutral-100 px-4 text-[16px] font-medium text-ms-blue active:bg-neutral-200 disabled:opacity-50 dark:bg-white/10 dark:text-ms-marigold dark:active:bg-white/20"
             disabled={busy}
             onClick={clear}
           >
@@ -362,7 +362,7 @@ export default function AskPanel({
       <div className="flex flex-1 flex-col gap-3" aria-label="Conversation">
         {shown.length === 0 && (
           <div className="flex flex-col gap-2 pt-2">
-            <p className="px-1 text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Try asking</p>
+            <p className="px-1 text-xs font-medium text-neutral-500 dark:text-neutral-400">Try asking</p>
             {[...new Set([...(viewing ? [`Tell me about ${viewing.name}`] : []), ...(suggested ?? [])])]
               .filter((s) => !standing.includes(s))
               .concat(standing)
@@ -392,7 +392,7 @@ export default function AskPanel({
             {/* What this answer did in the left pane. Only a view that was applied says so; one that
                 is waiting (it would have lost unsaved typing) offers Show instead. */}
             {t.role === "assistant" && t.view && t.viewState ? (
-              <p data-testid="action-note" className="flex items-center gap-1.5 px-1 text-[13px] font-medium text-[#0E7FA6] dark:text-[#6AE6FF]">
+              <p data-testid="action-note" className="flex items-center gap-1.5 px-1 text-[13px] font-medium text-ms-blue dark:text-ms-marigold">
                 <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0">
                   <path d="M9 6l6 6-6 6" />
                 </svg>
@@ -412,8 +412,8 @@ export default function AskPanel({
             <div
               className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-4 py-2.5 text-[17px] leading-snug ${
                 t.role === "user"
-                  ? "ml-auto bg-[#0E7FA6] text-white dark:bg-[#6AE6FF] dark:text-[#04121A]"
-                  : "mr-auto bg-white shadow-sm ring-1 ring-black/5 dark:bg-[#0E1822] dark:ring-white/10"
+                  ? "ml-auto bg-ms-blue text-white dark:bg-ms-marigold dark:text-ms-on-marigold"
+                  : "mr-auto bg-white shadow-sm ring-1 ring-black/5 dark:bg-ms-night-soft dark:ring-white/10"
               }`}
             >
               {t.content}
@@ -466,7 +466,7 @@ export default function AskPanel({
         <div ref={endRef} />
       </div>
 
-      <div className="sticky bottom-0 -mx-4 mt-auto flex flex-col gap-2 bg-[#f2f2f7]/90 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur dark:bg-[#07090C]/90">
+      <div className="sticky bottom-0 -mx-4 mt-auto flex flex-col gap-2 bg-ms-paper/90 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur dark:bg-ms-night/90">
         {/* The "Looking at" line is the window's (its header), built with lookingLine. */}
         {dictation.listening ? (
           <p role="status" className="px-1 text-[15px] font-medium text-red-600 dark:text-red-400">
@@ -502,7 +502,7 @@ export default function AskPanel({
           className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-2xl shadow-sm ring-1 disabled:opacity-50 ${
             dictation.listening
               ? "bg-red-600 text-white ring-red-600 active:bg-red-700"
-              : "bg-white text-[#0E7FA6] ring-black/5 active:bg-neutral-100 dark:bg-[#0E1822] dark:text-[#6AE6FF] dark:ring-white/10"
+              : "bg-white text-ms-blue ring-black/5 active:bg-neutral-100 dark:bg-ms-night-soft dark:text-ms-marigold dark:ring-white/10"
           }`}
         >
           <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -535,7 +535,7 @@ export default function AskPanel({
                 }
               : undefined
           }
-          className="block min-h-[44px] flex-1 resize-none rounded-2xl bg-white px-4 py-2.5 text-[17px] text-neutral-900 shadow-sm ring-1 ring-black/5 placeholder:text-neutral-400 focus:outline-none dark:bg-[#0E1822] dark:text-white dark:ring-white/10 dark:placeholder:text-neutral-500"
+          className="block min-h-[44px] flex-1 resize-none rounded-2xl bg-white px-4 py-2.5 text-[17px] text-neutral-900 shadow-sm ring-1 ring-black/5 placeholder:text-neutral-400 focus:outline-none dark:bg-ms-night-soft dark:text-white dark:ring-white/10 dark:placeholder:text-neutral-500"
         />
         <button
           type="button"

@@ -51,7 +51,7 @@ const text = (value: string | null): string => value ?? "";
 const orNull = (value: string | null): string | null => (text(value).trim() === "" ? null : text(value).trim());
 const differs = (a: PageInput, b: PageInput): boolean => KEYS.some((k) => text(a[k]).trim() !== text(b[k]).trim());
 
-const sectionTitle = "px-1 text-[13px] font-semibold uppercase tracking-wide text-neutral-600 dark:text-neutral-300";
+const sectionTitle = "px-1 text-[13px] font-semibold text-neutral-600 dark:text-neutral-300";
 const quiet = "px-1 text-[14px] leading-snug text-neutral-600 dark:text-neutral-400";
 const bad = "px-1 text-[15px] font-medium text-red-600 dark:text-red-400";
 
@@ -294,7 +294,7 @@ export default function UserPanel({
         type="button"
         onClick={back}
         disabled={saving || adding}
-        className="flex min-h-[44px] items-center gap-1.5 self-start px-1 text-[16px] font-medium text-[#0E7FA6] disabled:opacity-50 dark:text-[#6AE6FF]"
+        className="flex min-h-[44px] items-center gap-1.5 self-start px-1 text-[16px] font-medium text-ms-blue disabled:opacity-50 dark:text-ms-marigold"
       >
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M15 5l-7 7 7 7" />
@@ -302,7 +302,7 @@ export default function UserPanel({
         Back
       </button>
       <div className="flex flex-col gap-1.5">
-        <h2 id="user-page-title" className="px-1 text-[26px] font-semibold tracking-tight">
+        <h2 id="user-page-title" className="px-1 font-display text-[26px] font-normal">
           Your page
         </h2>
         <p className={quiet}>Monsoon&apos;s assistant reads this page to make its answers fit you.</p>

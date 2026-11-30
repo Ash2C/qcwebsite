@@ -132,7 +132,7 @@ export default function TickSheet({
         role="dialog"
         aria-modal="true"
         aria-labelledby={`${ids}-title`}
-        className="relative flex max-h-[90dvh] w-full max-w-md flex-col gap-4 overflow-y-auto overscroll-contain rounded-t-3xl bg-[#f2f2f7] px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 text-neutral-900 shadow-2xl outline-none dark:bg-[#07090C] dark:text-white"
+        className="relative flex max-h-[90dvh] w-full max-w-md flex-col gap-4 overflow-y-auto overscroll-contain rounded-t-3xl bg-ms-paper px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 text-neutral-900 shadow-2xl outline-none dark:bg-ms-night dark:text-white"
       >
         <h2 id={`${ids}-title`} className="break-words px-1 text-[19px] font-semibold">
           {heading}

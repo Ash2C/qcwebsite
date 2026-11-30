@@ -299,12 +299,12 @@ export default function ContactsPanel({
           onClick={() => onChange((s) => ({ ...s, high: !high }))}
           className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl px-4 text-[16px] font-semibold ${
             high
-              ? "bg-[#0E7FA6] text-white dark:bg-[#6AE6FF] dark:text-[#04121A]"
+              ? "bg-ms-blue text-white dark:bg-ms-marigold dark:text-ms-on-marigold"
               : "bg-neutral-200/80 text-neutral-700 dark:bg-white/10 dark:text-neutral-200"
           }`}
         >
           <span>High priority</span>
-          <span aria-hidden="true" className="text-[14px] font-bold uppercase tracking-wide">
+          <span aria-hidden="true" className="text-[14px] font-bold">
             {high ? "On" : "Off"}
           </span>
         </button>
@@ -317,7 +317,7 @@ export default function ContactsPanel({
               onClick={() => onChange((s) => ({ ...s, sort: o.key }))}
               className={`min-h-[44px] rounded-lg px-1 text-[14px] font-semibold leading-tight ${
                 sort === o.key
-                  ? "bg-white text-neutral-900 shadow-sm dark:bg-[#1F3A4A] dark:text-white"
+                  ? "bg-white text-neutral-900 shadow-sm dark:bg-ms-night-line dark:text-white"
                   : "text-neutral-600 dark:text-neutral-300"
               }`}
             >
@@ -348,7 +348,7 @@ export default function ContactsPanel({
       </div>
 
       {!searching && !sifted && !importing ? (
-        <h2 className="px-1 text-sm font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+        <h2 className="px-1 text-sm font-semibold text-neutral-500 dark:text-neutral-400">
           Recent
         </h2>
       ) : null}
@@ -393,7 +393,7 @@ export default function ContactsPanel({
                   <span className="flex items-center gap-2">
                     <span className="break-words text-[17px] font-semibold text-neutral-900 dark:text-white">{hit.name}</span>
                     {hit.work?.priority === "high" ? (
-                      <span className="shrink-0 rounded-full bg-[#0E7FA6] px-2 py-0.5 text-[12px] font-bold uppercase tracking-wide text-white dark:bg-[#6AE6FF] dark:text-[#04121A]">
+                      <span className="shrink-0 rounded-full bg-ms-blue px-2 py-0.5 text-[12px] font-bold text-white dark:bg-ms-marigold dark:text-ms-on-marigold">
                         High
                       </span>
                     ) : null}

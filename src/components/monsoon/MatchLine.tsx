@@ -7,13 +7,13 @@ import { stageLabel } from "./labels";
 export type MatchChoice = { samePerson: string | false } | null;
 
 const panel =
-  "rounded-2xl border border-[#0E7FA6]/40 bg-[#0E7FA6]/5 p-3 dark:border-[#6AE6FF]/40 dark:bg-[#6AE6FF]/10";
+  "rounded-2xl border border-ms-blue/40 bg-ms-blue/5 p-3 dark:border-ms-marigold/40 dark:bg-ms-marigold/10";
 const quiet = "text-[14px] leading-snug text-neutral-500 dark:text-neutral-400";
 const choiceBase =
   "min-h-[44px] flex-1 rounded-xl px-3 text-[16px] font-medium disabled:opacity-50";
 const choiceOff =
-  "bg-white text-[#0E7FA6] ring-1 ring-[#0E7FA6]/30 active:bg-neutral-100 dark:bg-white/10 dark:text-[#6AE6FF] dark:ring-[#6AE6FF]/30 dark:active:bg-white/20";
-const choiceOn = "bg-[#0E7FA6] font-semibold text-white dark:bg-[#6AE6FF] dark:text-[#04121A]";
+  "bg-white text-ms-blue ring-1 ring-ms-blue/30 active:bg-neutral-100 dark:bg-white/10 dark:text-ms-marigold dark:ring-ms-marigold/30 dark:active:bg-white/20";
+const choiceOn = "bg-ms-blue font-semibold text-white dark:bg-ms-marigold dark:text-ms-on-marigold";
 
 function who(c: MatchCandidate): string {
   return `${c.name}, ${c.company ?? "no company"}`;

@@ -28,7 +28,7 @@ const LOOK: Record<Status, { detail: string; tone: string; mark: "dot" | "cross"
   // Granola is optional, so having no key is plain, not an error.
   missing: {
     detail: "Connect Granola so Ask can use your meeting notes.",
-    tone: "border-neutral-300 bg-white text-neutral-900 dark:border-white/15 dark:bg-[#0E1822] dark:text-white",
+    tone: "border-neutral-300 bg-white text-neutral-900 dark:border-white/15 dark:bg-ms-night-soft dark:text-white",
     mark: "dot",
   },
   ok: {
@@ -198,14 +198,14 @@ export default function GranolaKeyPanel({
         type="button"
         onClick={onBack}
         disabled={busy !== null}
-        className="flex min-h-[44px] items-center gap-1.5 self-start px-1 text-[16px] font-medium text-[#0E7FA6] disabled:opacity-50 dark:text-[#6AE6FF]"
+        className="flex min-h-[44px] items-center gap-1.5 self-start px-1 text-[16px] font-medium text-ms-blue disabled:opacity-50 dark:text-ms-marigold"
       >
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M15 5l-7 7 7 7" />
         </svg>
         Back
       </button>
-      <h2 id="granola-key-title" className="px-1 text-[26px] font-semibold tracking-tight">
+      <h2 id="granola-key-title" className="px-1 font-display text-[26px] font-normal">
         Granola
       </h2>
 
@@ -305,7 +305,7 @@ export default function GranolaKeyPanel({
           </form>
 
           <section aria-labelledby="granola-key-how" className="flex flex-col gap-2">
-            <h3 id="granola-key-how" className="px-1 text-[13px] font-semibold uppercase tracking-wide text-neutral-600 dark:text-neutral-300">
+            <h3 id="granola-key-how" className="px-1 text-[13px] font-semibold text-neutral-600 dark:text-neutral-300">
               How to get a key
             </h3>
             <ol className={`${card} list-decimal space-y-1.5 py-3 pl-9 pr-4 text-[15px] leading-snug`}>

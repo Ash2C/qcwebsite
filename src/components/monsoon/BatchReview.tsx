@@ -340,7 +340,7 @@ export default function BatchReview({
 
   return (
     <div className="flex flex-col gap-4">
-      <h2 className="px-1 text-2xl font-bold tracking-tight">
+      <h2 className="px-1 font-display text-2xl font-normal">
         {batch.rows.length === 1 ? "1 card found" : `${batch.rows.length} cards found`}
       </h2>
 
@@ -461,7 +461,7 @@ export default function BatchReview({
         </p>
       )}
 
-      <div className="sticky bottom-0 -mx-4 mt-auto flex flex-col gap-2 bg-[#f2f2f7]/90 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur dark:bg-[#07090C]/90">
+      <div className="sticky bottom-0 -mx-4 mt-auto flex flex-col gap-2 bg-ms-paper/90 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur dark:bg-ms-night/90">
         {allSaved ? (
           <button type="button" className={primaryButton} onClick={() => onClose(savedText)}>
             Done

@@ -199,8 +199,8 @@ describe("MonsoonApp", () => {
       expect(link.className).toMatch(/\bw-full\b/);
       expect(link.className).toMatch(/min-h-\[52px\]/);
       // Readable in both modes: its own colours for light and for dark.
-      expect(link.className).toMatch(/\bbg-\[#0E7FA6\]/);
-      expect(link.className).toMatch(/dark:bg-\[#6AE6FF\]/);
+      expect(link.className).toMatch(/\bbg-ms-blue/);
+      expect(link.className).toMatch(/dark:bg-ms-marigold/);
       expect(link).not.toHaveAttribute("target");
       const or = screen.getByText("or use a company code");
       const code = screen.getByLabelText("Company code");
@@ -2971,10 +2971,10 @@ describe("Monsoon branding", () => {
     const { container } = render(<MonsoonApp />);
     const heading = await screen.findByRole("heading", { level: 1, name: "Monsoon" });
     const img = heading.querySelector("img");
-    expect(img).toHaveAttribute("src", "/monsoon/brand/monsoon-logo-on-light.svg");
+    expect(img).toHaveAttribute("src", "/monsoon/brand/monsoon-logo-marigold-on-light.svg");
     expect(container.querySelector('source[media="(prefers-color-scheme: dark)"]')).toHaveAttribute(
       "srcset",
-      "/monsoon/brand/monsoon-logo-on-dark.svg",
+      "/monsoon/brand/monsoon-logo-marigold-on-dark.svg",
     );
   });
 });

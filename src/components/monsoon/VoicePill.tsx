@@ -17,7 +17,7 @@ const STRIP_BOTTOM = {
 };
 
 const ROUND =
-  "pointer-events-auto flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white text-[#0E7FA6] shadow-lg shadow-black/20 ring-1 ring-black/10 active:bg-neutral-100 disabled:opacity-50 dark:bg-[#0E1822] dark:text-[#6AE6FF] dark:ring-white/15";
+  "pointer-events-auto flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white text-ms-blue shadow-lg shadow-black/20 ring-1 ring-black/10 active:bg-neutral-100 disabled:opacity-50 dark:bg-ms-night-soft dark:text-ms-marigold dark:ring-white/15";
 const ICON = { "aria-hidden": true, width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.9, strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
 /**
@@ -82,7 +82,7 @@ export default function VoicePill({
   const colours =
     phase === "listening"
       ? "bg-red-600 text-white active:bg-red-700"
-      : "bg-[#0E7FA6] text-white active:bg-[#0D6A8F] disabled:bg-neutral-400 disabled:text-white dark:bg-[#6AE6FF] dark:text-[#04121A] dark:active:bg-[#3FB8D4] dark:disabled:bg-neutral-700 dark:disabled:text-neutral-400";
+      : "bg-ms-blue text-white active:bg-ms-blue-deep disabled:bg-neutral-400 disabled:text-white dark:bg-ms-marigold dark:text-ms-on-marigold dark:active:bg-ms-marigold-deep dark:disabled:bg-neutral-700 dark:disabled:text-neutral-400";
 
   return (
     <>
@@ -179,7 +179,7 @@ export default function VoicePill({
         </button>
         {canReplay ? (
           <>
-            <div className="pointer-events-auto rounded-xl bg-white/90 shadow-lg shadow-black/20 dark:bg-[#0E1822]/90">
+            <div className="pointer-events-auto rounded-xl bg-white/90 shadow-lg shadow-black/20 dark:bg-ms-night-soft/90">
               <RateButtons rating={rating} onRate={onRate} size="sm" />
             </div>
             <button type="button" aria-label="Replay the answer" disabled={disabled} onClick={voice.replay} className={ROUND}>

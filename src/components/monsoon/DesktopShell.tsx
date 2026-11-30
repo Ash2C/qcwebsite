@@ -19,7 +19,7 @@ export default function DesktopShell({
   style?: React.CSSProperties;
 }) {
   return (
-    <div style={style} className="flex h-dvh flex-col overflow-hidden bg-[#f2f2f7] text-neutral-900 dark:bg-[#07090C] dark:text-white">
+    <div style={style} className="flex h-dvh flex-col overflow-hidden bg-ms-paper text-neutral-900 dark:bg-ms-night dark:text-white">
       <UpdateBanner />
       {header}
       <div className={`grid min-h-0 flex-1 ${ask === null ? "grid-cols-1" : "grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]"}`}>

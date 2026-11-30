@@ -3,7 +3,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 
 const ICON_BTN =
-  "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[#0E7FA6] disabled:opacity-50 dark:text-[#6AE6FF]";
+  "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ms-blue disabled:opacity-50 dark:text-ms-marigold";
 
 // Ask as a floating window over a live page: not modal, no backdrop, no scroll lock, no focus trap.
 // Expanded it sits at the very bottom; minimised only its header bar shows, above the pill row.
@@ -78,7 +78,7 @@ export default function AskWindow({
         ref={rootRef}
         role="dialog"
         aria-label="Ask"
-        className={`pointer-events-auto flex w-full max-w-md flex-col rounded-2xl bg-[#f2f2f7] text-neutral-900 shadow-2xl ring-1 ring-black/10 motion-safe:animate-[ask-sheet-up_180ms_ease-out] dark:bg-[#07090C] dark:text-white dark:ring-white/15 ${
+        className={`pointer-events-auto flex w-full max-w-md flex-col rounded-2xl bg-ms-paper text-neutral-900 shadow-2xl ring-1 ring-black/10 motion-safe:animate-[ask-sheet-up_180ms_ease-out] dark:bg-ms-night dark:text-white dark:ring-white/15 ${
           collapsed ? "" : "h-[min(62dvh,580px)] pb-[env(safe-area-inset-bottom)]"
         }`}
       >
@@ -121,7 +121,7 @@ export default function AskWindow({
             type="button"
             onClick={onClose}
             disabled={busy}
-            className="min-h-[44px] shrink-0 rounded-xl px-3 text-[17px] font-medium text-[#0E7FA6] disabled:opacity-50 dark:text-[#6AE6FF]"
+            className="min-h-[44px] shrink-0 rounded-xl px-3 text-[17px] font-medium text-ms-blue disabled:opacity-50 dark:text-ms-marigold"
           >
             Close
           </button>

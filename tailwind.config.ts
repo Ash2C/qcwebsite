@@ -18,10 +18,22 @@ const config: Config = {
         "qc-text": "#E6E8EC",
         "qc-text-dim": "#9BA1AD",
         "qc-text-muted": "#5A6170",
+        // Monsoon app, Marigold on night blue (quantcloudos/brain/brand.md). The app's colours live
+        // here only: components use these names, never a hex value.
+        "ms-night": "#0C1A33", // dark ground
+        "ms-night-soft": "#142848", // dark cards and fields
+        "ms-night-line": "#26406B", // dark lines and selected fills
+        "ms-marigold": "#F5B83D", // the accent on dark
+        "ms-marigold-deep": "#D99F25", // pressed marigold
+        "ms-on-marigold": "#2B1D00", // text on marigold
+        "ms-paper": "#F1F2EE", // light ground
+        "ms-blue": "#14315F", // buttons and links on light
+        "ms-blue-deep": "#0F2749", // pressed blue
       },
       fontFamily: {
         sans: ["var(--font-inter)", "system-ui", "sans-serif"],
         mono: ["var(--font-jetbrains)", "monospace"],
+        display: ["var(--font-gloock)", "Georgia", "serif"],
       },
       letterSpacing: {
         nav: "0.08em",

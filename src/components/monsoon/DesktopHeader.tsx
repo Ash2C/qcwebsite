@@ -81,7 +81,7 @@ export default function DesktopHeader({
             onClick={() => onMode(m)}
             className={`min-h-[40px] rounded-lg px-5 text-[15px] font-semibold disabled:opacity-40 ${
               mode === m
-                ? "bg-white text-neutral-900 shadow-sm dark:bg-[#1F3A4A] dark:text-white"
+                ? "bg-white text-neutral-900 shadow-sm dark:bg-ms-night-line dark:text-white"
                 : "text-neutral-600 dark:text-neutral-300"
             }`}
           >
@@ -96,7 +96,7 @@ export default function DesktopHeader({
           value={estateKey ?? ""}
           disabled={estateDisabled}
           onChange={(e) => onEstate(e.target.value)}
-          className="min-h-[40px] rounded-xl bg-white px-3 text-[14px] font-medium text-neutral-900 shadow-sm ring-1 ring-black/5 disabled:opacity-40 dark:bg-[#0E1822] dark:text-white dark:ring-white/10"
+          className="min-h-[40px] rounded-xl bg-white px-3 text-[14px] font-medium text-neutral-900 shadow-sm ring-1 ring-black/5 disabled:opacity-40 dark:bg-ms-night-soft dark:text-white dark:ring-white/10"
         >
           {estates.map((e) => (
             <option key={e.key} value={e.key} disabled={!e.available}>
@@ -120,7 +120,7 @@ export default function DesktopHeader({
             className="flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-[14px] font-medium text-neutral-900 active:bg-neutral-200 disabled:opacity-40 dark:text-white dark:active:bg-white/10"
           >
             {personName}
-            <span aria-hidden="true" className="text-[#0E7FA6] dark:text-[#6AE6FF]">
+            <span aria-hidden="true" className="text-ms-blue dark:text-ms-marigold">
               ▾
             </span>
           </button>
@@ -128,7 +128,7 @@ export default function DesktopHeader({
             <div
               role="menu"
               aria-label={personName}
-              className="absolute right-0 top-full z-30 mt-1 flex min-w-[200px] flex-col rounded-xl bg-white p-1 shadow-lg ring-1 ring-black/10 dark:bg-[#0E1822] dark:ring-white/15"
+              className="absolute right-0 top-full z-30 mt-1 flex min-w-[200px] flex-col rounded-xl bg-white p-1 shadow-lg ring-1 ring-black/10 dark:bg-ms-night-soft dark:ring-white/15"
             >
               {menu.map((item) => (
                 <button

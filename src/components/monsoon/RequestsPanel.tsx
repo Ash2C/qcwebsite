@@ -20,14 +20,14 @@ const TRIAL_KEY_WARNING: Partial<Record<TrialKeyHealth, string>> = {
 };
 const TRIAL_KEY_UNSET = "No free trial key is set. New clients start without AI.";
 
-const sectionTitle = "px-1 text-[13px] font-semibold uppercase tracking-wide text-neutral-600 dark:text-neutral-300";
+const sectionTitle = "px-1 text-[13px] font-semibold text-neutral-600 dark:text-neutral-300";
 const quiet = "px-1 text-[14px] leading-snug text-neutral-600 dark:text-neutral-400";
 const bad = "px-1 text-[15px] font-medium text-red-600 dark:text-red-400";
 const rows = `${card} divide-y divide-neutral-200 overflow-hidden dark:divide-white/10`;
 const approveButton =
-  "min-h-[46px] flex-1 rounded-xl bg-[#0E7FA6] px-4 text-[16px] font-semibold text-white active:bg-[#0D6A8F] disabled:bg-neutral-300 disabled:text-neutral-500 dark:bg-[#6AE6FF] dark:text-[#04121A] dark:active:bg-[#3FB8D4] dark:disabled:bg-neutral-700 dark:disabled:text-neutral-500";
+  "min-h-[46px] flex-1 rounded-xl bg-ms-blue px-4 text-[16px] font-semibold text-white active:bg-ms-blue-deep disabled:bg-neutral-300 disabled:text-neutral-500 dark:bg-ms-marigold dark:text-ms-on-marigold dark:active:bg-ms-marigold-deep dark:disabled:bg-neutral-700 dark:disabled:text-neutral-500";
 const plainButton =
-  "min-h-[46px] flex-1 rounded-xl bg-neutral-100 px-4 text-[16px] font-medium text-[#0E7FA6] active:bg-neutral-200 disabled:opacity-50 dark:bg-white/10 dark:text-[#6AE6FF] dark:active:bg-white/20";
+  "min-h-[46px] flex-1 rounded-xl bg-neutral-100 px-4 text-[16px] font-medium text-ms-blue active:bg-neutral-200 disabled:opacity-50 dark:bg-white/10 dark:text-ms-marigold dark:active:bg-white/20";
 
 type Loaded = { requests: SignupRequest[]; configured: boolean; trialKey: TrialKeyHealth | null };
 const TRIAL_KEY_STATES: readonly unknown[] = ["unset", "ok", "key_rejected", "no_credit"];
@@ -149,14 +149,14 @@ export default function RequestsPanel({
         type="button"
         onClick={onBack}
         disabled={off}
-        className="flex min-h-[44px] items-center gap-1.5 self-start px-1 text-[16px] font-medium text-[#0E7FA6] disabled:opacity-50 dark:text-[#6AE6FF]"
+        className="flex min-h-[44px] items-center gap-1.5 self-start px-1 text-[16px] font-medium text-ms-blue disabled:opacity-50 dark:text-ms-marigold"
       >
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M15 5l-7 7 7 7" />
         </svg>
         Back
       </button>
-      <h2 id="requests-title" className="px-1 text-[26px] font-semibold tracking-tight">
+      <h2 id="requests-title" className="px-1 font-display text-[26px] font-normal">
         Requests
       </h2>
 
@@ -261,7 +261,7 @@ export default function RequestsPanel({
                       aria-label={`Re-open ${r.name}`}
                       onClick={() => void run(r.id, "reopen")}
                       disabled={writesOff}
-                      className="min-h-[44px] shrink-0 rounded-xl bg-neutral-100 px-4 text-[16px] font-medium text-[#0E7FA6] active:bg-neutral-200 disabled:opacity-50 dark:bg-white/10 dark:text-[#6AE6FF] dark:active:bg-white/20"
+                      className="min-h-[44px] shrink-0 rounded-xl bg-neutral-100 px-4 text-[16px] font-medium text-ms-blue active:bg-neutral-200 disabled:opacity-50 dark:bg-white/10 dark:text-ms-marigold dark:active:bg-white/20"
                     >
                       Re-open
                     </button>

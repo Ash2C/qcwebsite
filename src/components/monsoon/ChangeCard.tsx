@@ -95,7 +95,7 @@ export default function ChangeCard({
     const display = (v: string | null) => (v ? v : "(empty)");
     return (
       <div className={`${cardClass} flex min-w-0 flex-col gap-3 p-4`}>
-        <p className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Edit details</p>
+        <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">Edit details</p>
         <div className="flex min-w-0 flex-col">
           <p className="break-words text-[17px] font-semibold leading-snug">{p.targetName}</p>
           {p.target.type === "person" && p.company && (
@@ -130,7 +130,7 @@ export default function ChangeCard({
     const muted = "break-words text-[15px] text-neutral-500 dark:text-neutral-400";
     return (
       <div className={`${cardClass} flex min-w-0 flex-col gap-3 p-4`}>
-        <p className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">{heading}</p>
+        <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">{heading}</p>
         <div className="flex min-w-0 flex-col">
           <p className="break-words text-[17px] font-semibold leading-snug">{p.title}</p>
           {contact && <p className={muted}>{contact}</p>}
@@ -148,7 +148,7 @@ export default function ChangeCard({
 
   return (
     <div className={`${cardClass} flex min-w-0 flex-col gap-3 p-4`}>
-      <p className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+      <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
         {isNote ? "Add note" : p.kind === "set_priority" ? "Priority" : p.kind === "set_role" ? "Contact type" : p.kind === "set_next_action" ? "Next action" : "Move stage"}
       </p>
       <div className="flex min-w-0 flex-col">

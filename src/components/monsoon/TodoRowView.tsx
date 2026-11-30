@@ -73,7 +73,7 @@ export default function TodoRowView({
             <button
               type="button"
               onClick={onOpenContact}
-              className="min-h-[44px] break-words text-left font-medium text-[#0E7FA6] underline-offset-2 dark:text-[#6AE6FF]"
+              className="min-h-[44px] break-words text-left font-medium text-ms-blue underline-offset-2 dark:text-ms-marigold"
             >
               {todo.contact.name}
             </button>

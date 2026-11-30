@@ -7,7 +7,7 @@ import { stageLabel } from "./labels";
 import { card } from "./styles";
 
 const small =
-  "min-h-[40px] shrink-0 rounded-xl bg-neutral-100 px-3 text-[14px] font-semibold text-[#0E7FA6] active:bg-neutral-200 disabled:opacity-50 dark:bg-white/10 dark:text-[#6AE6FF] dark:active:bg-white/20";
+  "min-h-[40px] shrink-0 rounded-xl bg-neutral-100 px-3 text-[14px] font-semibold text-ms-blue active:bg-neutral-200 disabled:opacity-50 dark:bg-white/10 dark:text-ms-marigold dark:active:bg-white/20";
 
 /**
  * The contacts an Ask answer put in the left pane (desktop layout), in place of the search list:
@@ -33,9 +33,9 @@ export default function AskList({
 }) {
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center gap-2 rounded-2xl bg-[#0E7FA6]/10 py-1 pl-4 pr-1 dark:bg-[#6AE6FF]/10">
+      <div className="flex items-center gap-2 rounded-2xl bg-ms-blue/10 py-1 pl-4 pr-1 dark:bg-ms-marigold/10">
         <p role="status" className="min-w-0 flex-1 break-words text-[15px] font-medium text-neutral-900 dark:text-white">
-          <span className="font-semibold text-[#0E7FA6] dark:text-[#6AE6FF]">From Ask:</span>
+          <span className="font-semibold text-ms-blue dark:text-ms-marigold">From Ask:</span>
           {` ${title} · ${contacts.length}`}
         </p>
         <button
@@ -56,7 +56,7 @@ export default function AskList({
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span className="break-words text-[17px] font-semibold text-neutral-900 dark:text-white">{c.ref.name}</span>
-                  <span className="rounded-full bg-[#0E7FA6]/10 px-2 py-0.5 text-[12px] font-semibold text-[#0E7FA6] dark:bg-[#6AE6FF]/15 dark:text-[#6AE6FF]">
+                  <span className="rounded-full bg-ms-blue/10 px-2 py-0.5 text-[12px] font-semibold text-ms-blue dark:bg-ms-marigold/15 dark:text-ms-marigold">
                     {stageLabel(c.stage)}
                   </span>
                 </p>

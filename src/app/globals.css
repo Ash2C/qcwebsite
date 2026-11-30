@@ -58,18 +58,20 @@
 
 /* Monsoon loading mark (src/components/monsoon/MonsoonLoader.tsx): the three bars light left to right. */
 .monsoon-loader {
-  --ml-top: #3ccbea;
-  --ml-mid: #1ba3cc;
-  --ml-low: #0d6a8f;
-  --ml-fill: #ffffff;
+  --ml-top: #0c1a33;
+  --ml-mid: #0c1a33;
+  --ml-low: #0c1a33;
+  --ml-fill: #0c1a33;
+  --ml-bar: #f5b83d;
   --ml-cycle: 1.5s;
 }
 @media (prefers-color-scheme: dark) {
   .monsoon-loader {
-    --ml-top: #b4f5ff;
-    --ml-mid: #6ae6ff;
-    --ml-low: #2496c0;
-    --ml-fill: #0e1822;
+    --ml-top: #f5b83d;
+    --ml-mid: #f5b83d;
+    --ml-low: #f5b83d;
+    --ml-fill: #142848;
+    --ml-bar: #f5b83d;
   }
 }
 .monsoon-loader .ml-bar {

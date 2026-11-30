@@ -10,7 +10,10 @@ vi.mock("@/lib/monsoon/google", () => ({
   signupsConfigured: () => google.signupsConfigured(),
 }));
 // The font is fetched at build time; here it is only a class name.
-vi.mock("next/font/google", () => ({ Sora: () => ({ className: "sora" }) }));
+vi.mock("next/font/google", () => ({
+  Figtree: () => ({ className: "figtree" }),
+  Gloock: () => ({ variable: "gloock-var" }),
+}));
 import Home, * as page from "./page";
 
 beforeEach(() => {

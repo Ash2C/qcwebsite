@@ -50,7 +50,7 @@ export default function OfferedTodos({
 
   return (
     <section aria-labelledby="offered-todos-heading" className="flex flex-col gap-2">
-      <h3 id="offered-todos-heading" className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+      <h3 id="offered-todos-heading" className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
         To do
       </h3>
       {todos.length > 0 && (
@@ -82,7 +82,7 @@ export default function OfferedTodos({
           type="button"
           disabled={disabled}
           onClick={undo}
-          className="min-h-[44px] w-full rounded-xl bg-neutral-100 px-4 text-[16px] font-medium text-[#0E7FA6] disabled:opacity-50 dark:bg-white/10 dark:text-[#6AE6FF]"
+          className="min-h-[44px] w-full rounded-xl bg-neutral-100 px-4 text-[16px] font-medium text-ms-blue disabled:opacity-50 dark:bg-white/10 dark:text-ms-marigold"
         >
           Undo
         </button>

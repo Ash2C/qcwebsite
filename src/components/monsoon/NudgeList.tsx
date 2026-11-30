@@ -38,7 +38,7 @@ function Section({
   const action = "min-h-[44px] rounded-xl px-4 text-[16px] font-semibold";
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="px-1 text-sm font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">{heading}</h3>
+      <h3 className="px-1 text-sm font-semibold text-neutral-500 dark:text-neutral-400">{heading}</h3>
       <ul className={`${card} divide-y divide-black/5 overflow-hidden dark:divide-white/10`}>
         {rows.map((n) => (
           <li key={n.contact.memberId} className="flex flex-col gap-1 px-4 py-2">
@@ -46,7 +46,7 @@ function Section({
               <button
                 type="button"
                 onClick={() => onOpenContact(n.contact)}
-                className="min-h-[44px] break-words text-left font-semibold text-[#0E7FA6] underline-offset-2 dark:text-[#6AE6FF]"
+                className="min-h-[44px] break-words text-left font-semibold text-ms-blue underline-offset-2 dark:text-ms-marigold"
               >
                 {n.contact.name}
               </button>
@@ -57,7 +57,7 @@ function Section({
                 type="button"
                 aria-label={`Add a to-do for ${n.contact.name}`}
                 onClick={() => onAdd(n.contact)}
-                className={`${action} bg-[#0E7FA6] text-white active:bg-[#0D6A8F] dark:bg-[#6AE6FF] dark:text-[#04121A] dark:active:bg-[#3FB8D4]`}
+                className={`${action} bg-ms-blue text-white active:bg-ms-blue-deep dark:bg-ms-marigold dark:text-ms-on-marigold dark:active:bg-ms-marigold-deep`}
               >
                 Add
               </button>
@@ -66,7 +66,7 @@ function Section({
                 aria-label={`Not now for ${n.contact.name}`}
                 onClick={() => onSnooze(n.contact.memberId)}
                 disabled={snoozeDisabled}
-                className={`${action} disabled:opacity-50 bg-neutral-100 text-[#0E7FA6] active:bg-neutral-200 dark:bg-white/10 dark:text-[#6AE6FF] dark:active:bg-white/20`}
+                className={`${action} disabled:opacity-50 bg-neutral-100 text-ms-blue active:bg-neutral-200 dark:bg-white/10 dark:text-ms-marigold dark:active:bg-white/20`}
               >
                 Not now
               </button>
@@ -78,7 +78,7 @@ function Section({
         <button
           type="button"
           onClick={onShowAll}
-          className="min-h-[44px] self-start rounded-xl px-3 text-[16px] font-medium text-[#0E7FA6] dark:text-[#6AE6FF]"
+          className="min-h-[44px] self-start rounded-xl px-3 text-[16px] font-medium text-ms-blue dark:text-ms-marigold"
         >
           {`Show more (${more})`}
         </button>

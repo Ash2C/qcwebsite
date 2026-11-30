@@ -14,7 +14,7 @@ import { GONE } from "./todoWrites";
 import { useTodoActions } from "./useTodoActions";
 
 const LOAD_FAILED = "Could not load to-dos. Check signal.";
-const heading = "px-1 text-sm font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400";
+const heading = "px-1 text-sm font-semibold text-neutral-500 dark:text-neutral-400";
 
 type Form = { kind: "add" } | { kind: "edit"; id: string };
 type Phase = "loading" | "ready" | "failed" | "unsupported";
@@ -179,7 +179,7 @@ export default function ProfileTodos({
             setProblem(null);
             setForm({ kind: "add" });
           }}
-          className="min-h-[44px] rounded-xl px-3 text-[16px] font-semibold text-[#0E7FA6] active:bg-neutral-100 dark:text-[#6AE6FF] dark:active:bg-white/10"
+          className="min-h-[44px] rounded-xl px-3 text-[16px] font-semibold text-ms-blue active:bg-neutral-100 dark:text-ms-marigold dark:active:bg-white/10"
         >
           Add
         </button>
@@ -242,7 +242,7 @@ export default function ProfileTodos({
             type="button"
             aria-expanded={doneOpen}
             onClick={() => setDoneOpen(!doneOpen)}
-            className="flex min-h-[44px] items-center gap-2 px-1 text-left text-sm font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400"
+            className="flex min-h-[44px] items-center gap-2 px-1 text-left text-sm font-semibold text-neutral-500 dark:text-neutral-400"
           >
             <span aria-hidden="true">{doneOpen ? "▾" : "▸"}</span>
             Done (last 30 days)
@@ -260,7 +260,7 @@ export default function ProfileTodos({
                     aria-label={`Reopen: ${t.title}`}
                     onClick={() => void reopen(t)}
                     disabled={askBusy}
-                    className="min-h-[44px] shrink-0 rounded-xl px-3 text-[16px] font-medium text-[#0E7FA6] active:bg-neutral-100 disabled:opacity-50 dark:text-[#6AE6FF] dark:active:bg-white/10"
+                    className="min-h-[44px] shrink-0 rounded-xl px-3 text-[16px] font-medium text-ms-blue active:bg-neutral-100 disabled:opacity-50 dark:text-ms-marigold dark:active:bg-white/10"
                   >
                     Reopen
                   </button>

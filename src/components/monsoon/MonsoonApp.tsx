@@ -115,7 +115,7 @@ const ROOM_FOR_ASK: Record<AskFootprint, string> = {
 
 function Shell({ children, style }: { children: React.ReactNode; style?: React.CSSProperties }) {
   return (
-    <div style={style} className="min-h-dvh bg-[#f2f2f7] text-neutral-900 dark:bg-[#07090C] dark:text-white">
+    <div style={style} className="min-h-dvh bg-ms-paper text-neutral-900 dark:bg-ms-night dark:text-white">
       <UpdateBanner />
       {children}
     </div>
@@ -1039,7 +1039,7 @@ export default function MonsoonApp() {
         aria-label="Ask Monsoon"
         disabled={askBlocked}
         onClick={() => openAsk(voice.phone === false ? { focus: true } : undefined)}
-        className="pointer-events-auto flex min-h-[60px] w-[62%] max-w-[280px] items-center justify-center gap-2.5 rounded-full bg-[#0E7FA6] px-6 text-[19px] font-semibold text-white shadow-lg shadow-black/25 active:bg-[#0D6A8F] disabled:bg-neutral-400 disabled:text-white dark:bg-[#6AE6FF] dark:text-[#04121A] dark:active:bg-[#3FB8D4] dark:disabled:bg-neutral-700 dark:disabled:text-neutral-400"
+        className="pointer-events-auto flex min-h-[60px] w-[62%] max-w-[280px] items-center justify-center gap-2.5 rounded-full bg-ms-blue px-6 text-[19px] font-semibold text-white shadow-lg shadow-black/25 active:bg-ms-blue-deep disabled:bg-neutral-400 disabled:text-white dark:bg-ms-marigold dark:text-ms-on-marigold dark:active:bg-ms-marigold-deep dark:disabled:bg-neutral-700 dark:disabled:text-neutral-400"
       >
         <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
           <path d="M4 5.5h16v10.5H10.5L6 20v-4H4z" />
@@ -1221,7 +1221,7 @@ export default function MonsoonApp() {
                   className="-my-2 flex min-h-[44px] items-center gap-1 rounded-md pr-2 text-left text-[13px] disabled:opacity-40"
                 >
                   <span>{personName}</span>
-                  <span aria-hidden="true" className="text-[15px] leading-none text-[#0E7FA6] dark:text-[#6AE6FF]">
+                  <span aria-hidden="true" className="text-[15px] leading-none text-ms-blue dark:text-ms-marigold">
                     ›
                   </span>
                 </button>
@@ -1246,7 +1246,7 @@ export default function MonsoonApp() {
                       onClick={() => chooseEstate(e)}
                       className={`min-h-[40px] rounded-md px-2 text-[13px] disabled:opacity-40 ${
                         selected
-                          ? "font-semibold text-[#0E7FA6] underline underline-offset-4 dark:text-[#6AE6FF]"
+                          ? "font-semibold text-ms-blue underline underline-offset-4 dark:text-ms-marigold"
                           : "text-neutral-500 dark:text-neutral-400"
                       }`}
                     >
@@ -1281,7 +1281,7 @@ export default function MonsoonApp() {
               }}
               className={`min-h-[44px] rounded-lg px-2 text-[16px] font-semibold disabled:opacity-40 ${
                 mode === m
-                  ? "bg-white text-neutral-900 shadow-sm dark:bg-[#1F3A4A] dark:text-white"
+                  ? "bg-white text-neutral-900 shadow-sm dark:bg-ms-night-line dark:text-white"
                   : "text-neutral-600 dark:text-neutral-300"
               }`}
             >
@@ -1330,7 +1330,7 @@ export default function MonsoonApp() {
         ) : (
           <>
             <label
-              className={`flex min-h-[64px] cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[#0E7FA6]/50 bg-[#0E7FA6]/5 text-[19px] font-semibold text-[#0E7FA6] active:bg-[#0E7FA6]/10 dark:border-[#6AE6FF]/50 dark:bg-[#6AE6FF]/10 dark:text-[#6AE6FF] ${
+              className={`flex min-h-[64px] cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-ms-blue/50 bg-ms-blue/5 text-[19px] font-semibold text-ms-blue active:bg-ms-blue/10 dark:border-ms-marigold/50 dark:bg-ms-marigold/10 dark:text-ms-marigold ${
                 busy || askBusy ? "pointer-events-none opacity-50" : ""
               }`}
             >
@@ -1384,7 +1384,7 @@ export default function MonsoonApp() {
                     className={`flex min-h-[44px] w-full items-center justify-between gap-3 text-left text-[17px] font-medium leading-snug disabled:opacity-50 ${messageColour}`}
                   >
                     <span>{message.text}</span>
-                    <span className="flex shrink-0 items-center gap-1 text-[15px] text-[#0E7FA6] dark:text-[#6AE6FF]">
+                    <span className="flex shrink-0 items-center gap-1 text-[15px] text-ms-blue dark:text-ms-marigold">
                       Open contact
                       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M9 5l7 7-7 7" />
@@ -1460,7 +1460,7 @@ export default function MonsoonApp() {
               }
             />
 
-            <div className="sticky bottom-0 -mx-4 mt-auto bg-[#f2f2f7]/90 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur dark:bg-[#07090C]/90">
+            <div className="sticky bottom-0 -mx-4 mt-auto bg-ms-paper/90 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur dark:bg-ms-night/90">
               {waitingForChoice && (
                 <p className="pb-2 text-[14px] text-neutral-500 dark:text-neutral-400">{NEEDS_CHOICE_HINT}</p>
               )}

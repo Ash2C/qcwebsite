@@ -20,7 +20,7 @@ export default function DueDatePicker({
   const ids = useId();
   return (
     <div className="flex flex-col gap-2">
-      <span id={`${ids}-when`} className="px-1 text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+      <span id={`${ids}-when`} className="px-1 text-xs font-medium text-neutral-500 dark:text-neutral-400">
         When
       </span>
       <div role="group" aria-labelledby={`${ids}-when`} className="grid grid-cols-2 gap-2">
@@ -32,7 +32,7 @@ export default function DueDatePicker({
             onClick={() => onChoice(c.key)}
             className={`min-h-[44px] rounded-xl px-3 text-[16px] font-semibold ${
               choice === c.key
-                ? "bg-[#0E7FA6] text-white dark:bg-[#6AE6FF] dark:text-[#04121A]"
+                ? "bg-ms-blue text-white dark:bg-ms-marigold dark:text-ms-on-marigold"
                 : "bg-neutral-200/80 text-neutral-700 dark:bg-white/10 dark:text-neutral-200"
             }`}
           >

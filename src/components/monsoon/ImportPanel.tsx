@@ -116,7 +116,7 @@ const GROUPS: { key: RowClass; title: string }[] = [
 const CLASSES: readonly unknown[] = GROUPS.map((g) => g.key);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-const sectionTitle = "px-1 text-[13px] font-semibold uppercase tracking-wide text-neutral-600 dark:text-neutral-300";
+const sectionTitle = "px-1 text-[13px] font-semibold text-neutral-600 dark:text-neutral-300";
 const quiet = "px-1 text-[14px] leading-snug text-neutral-600 dark:text-neutral-400";
 const plain = "px-1 text-[16px] leading-snug text-neutral-900 dark:text-white";
 const bad = "px-1 text-[15px] font-medium text-red-600 dark:text-red-400";
@@ -704,14 +704,14 @@ export default function ImportPanel({
         type="button"
         onClick={back}
         disabled={reading || stopping}
-        className="flex min-h-[44px] items-center gap-1.5 self-start px-1 text-[16px] font-medium text-[#0E7FA6] disabled:opacity-50 dark:text-[#6AE6FF]"
+        className="flex min-h-[44px] items-center gap-1.5 self-start px-1 text-[16px] font-medium text-ms-blue disabled:opacity-50 dark:text-ms-marigold"
       >
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M15 5l-7 7 7 7" />
         </svg>
         Back
       </button>
-      <h2 id="import-title" className="px-1 text-[26px] font-semibold tracking-tight">
+      <h2 id="import-title" className="px-1 font-display text-[26px] font-normal">
         Import contacts
       </h2>
 
@@ -722,7 +722,7 @@ export default function ImportPanel({
           </p>
           <p className={quiet}>The contacts go into {estate.label}. Nothing is saved until you have seen a summary and confirmed.</p>
           <label
-            className={`flex min-h-[64px] cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[#0E7FA6]/50 bg-[#0E7FA6]/5 px-4 text-[19px] font-semibold text-[#0E7FA6] focus-within:ring-2 focus-within:ring-[#0E7FA6] active:bg-[#0E7FA6]/10 dark:border-[#6AE6FF]/50 dark:bg-[#6AE6FF]/10 dark:text-[#6AE6FF] dark:focus-within:ring-[#6AE6FF] ${
+            className={`flex min-h-[64px] cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-ms-blue/50 bg-ms-blue/5 px-4 text-[19px] font-semibold text-ms-blue focus-within:ring-2 focus-within:ring-ms-blue active:bg-ms-blue/10 dark:border-ms-marigold/50 dark:bg-ms-marigold/10 dark:text-ms-marigold dark:focus-within:ring-ms-marigold ${
               reading || askBusy ? "pointer-events-none opacity-50" : ""
             }`}
           >
@@ -885,7 +885,7 @@ export default function ImportPanel({
                 type="checkbox"
                 checked={job.includePossible}
                 onChange={(e) => patch({ includePossible: e.target.checked })}
-                className="h-6 w-6 shrink-0 accent-[#0E7FA6] dark:accent-[#6AE6FF]"
+                className="h-6 w-6 shrink-0 accent-ms-blue dark:accent-ms-marigold"
               />
               Import the possible matches as new people
             </label>
@@ -911,7 +911,7 @@ export default function ImportPanel({
             aria-valuenow={done}
             className="h-3 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-white/10"
           >
-            <div className="h-full rounded-full bg-[#0E7FA6] transition-[width] dark:bg-[#6AE6FF]" style={{ width: `${total === 0 ? 0 : Math.round((done / total) * 100)}%` }} />
+            <div className="h-full rounded-full bg-ms-blue transition-[width] dark:bg-ms-marigold" style={{ width: `${total === 0 ? 0 : Math.round((done / total) * 100)}%` }} />
           </div>
           <p role="status" className={`${plain} font-medium`}>{`${count(done)} of ${count(total)} saved`}</p>
           {progress.alsoTotal > 0 && <p className={quiet}>{`${count(progress.alsoDone)} of ${count(progress.alsoTotal)} already in Monsoon noted`}</p>}

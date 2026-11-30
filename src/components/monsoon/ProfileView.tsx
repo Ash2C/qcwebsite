@@ -39,10 +39,10 @@ function webHref(value: string): string | null {
   }
 }
 
-const linkClass = "text-[#0E7FA6] underline-offset-2 hover:underline dark:text-[#6AE6FF]";
-const sectionHeading = "px-1 text-sm font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400";
+const linkClass = "text-ms-blue underline-offset-2 hover:underline dark:text-ms-marigold";
+const sectionHeading = "px-1 text-sm font-semibold text-neutral-500 dark:text-neutral-400";
 const chip =
-  "break-words rounded-full bg-[#0E7FA6]/10 px-3 py-1 text-sm font-semibold text-[#0E7FA6] dark:bg-[#6AE6FF]/15 dark:text-[#6AE6FF]";
+  "break-words rounded-full bg-ms-blue/10 px-3 py-1 text-sm font-semibold text-ms-blue dark:bg-ms-marigold/15 dark:text-ms-marigold";
 
 const ADDRESS_BAD = /[\s@?&#<>"',;\u0000-\u001f\u007f]/;
 
@@ -168,7 +168,7 @@ type Phase = "loading" | "ready" | "missing" | "failed";
 function Detail({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex min-h-[44px] flex-col justify-center px-4 py-2">
-      <dt className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">{label}</dt>
+      <dt className="text-xs font-medium text-neutral-500 dark:text-neutral-400">{label}</dt>
       <dd className="break-words text-[17px] text-neutral-900 dark:text-white">{children}</dd>
     </div>
   );
@@ -285,7 +285,7 @@ export default function ProfileView({
       type="button"
       onClick={onBack}
       disabled={actionBusy}
-      className="-ml-2 min-h-[44px] self-start px-2 text-[17px] font-medium text-[#0E7FA6] disabled:opacity-50 dark:text-[#6AE6FF]"
+      className="-ml-2 min-h-[44px] self-start px-2 text-[17px] font-medium text-ms-blue disabled:opacity-50 dark:text-ms-marigold"
     >
       ‹ Contacts
     </button>
@@ -341,14 +341,14 @@ export default function ProfileView({
           <p role="alert" className="text-red-700 dark:text-red-300">
             Could not refresh. Check signal.
           </p>
-          <button type="button" onClick={reload} className="min-h-[44px] px-3 font-medium text-[#0E7FA6] dark:text-[#6AE6FF]">
+          <button type="button" onClick={reload} className="min-h-[44px] px-3 font-medium text-ms-blue dark:text-ms-marigold">
             Retry
           </button>
         </div>
       ) : null}
 
       <header className="flex flex-col gap-2 px-1">
-        <h2 className="break-words text-[28px] font-bold leading-tight text-neutral-900 dark:text-white">{p.name}</h2>
+        <h2 className="break-words font-display text-[28px] font-normal leading-tight text-neutral-900 dark:text-white">{p.name}</h2>
         {p.kind === "company" ? (
           <p className="text-[17px] text-neutral-600 dark:text-neutral-300">Company</p>
         ) : subtitle ? (
@@ -378,7 +378,7 @@ export default function ProfileView({
                   aria-label={`Type: ${roleLabel(estate, member.role)}. Change type`}
                   disabled={actionBusy}
                   onClick={() => setPicking((o) => (o === "role" ? null : "role"))}
-                  className={`${chip} flex min-h-[36px] items-center gap-1 ring-1 ring-[#0E7FA6]/50 disabled:opacity-50 dark:ring-[#6AE6FF]/50`}
+                  className={`${chip} flex min-h-[36px] items-center gap-1 ring-1 ring-ms-blue/50 disabled:opacity-50 dark:ring-ms-marigold/50`}
                 >
                   {roleLabel(estate, member.role)}
                   <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -395,7 +395,7 @@ export default function ProfileView({
                   aria-label={`Stage: ${p.stages?.find((s) => s.key === member.stage)?.label ?? stageLabel(member.stage)}. Change stage`}
                   disabled={actionBusy}
                   onClick={() => setPicking((o) => (o === "stage" ? null : "stage"))}
-                  className={`${chip} flex min-h-[36px] items-center gap-1 ring-1 ring-[#0E7FA6]/50 disabled:opacity-50 dark:ring-[#6AE6FF]/50`}
+                  className={`${chip} flex min-h-[36px] items-center gap-1 ring-1 ring-ms-blue/50 disabled:opacity-50 dark:ring-ms-marigold/50`}
                 >
                   {p.stages?.find((s) => s.key === member.stage)?.label ?? stageLabel(member.stage)}
                   <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -412,8 +412,8 @@ export default function ProfileView({
                   aria-label={`${priorityLabel(member.priority)}. Change priority`}
                   disabled={actionBusy}
                   onClick={() => setPicking((o) => (o === "priority" ? null : "priority"))}
-                  className={`${chip} flex min-h-[36px] items-center gap-1 ring-1 ring-[#0E7FA6]/50 disabled:opacity-50 dark:ring-[#6AE6FF]/50 ${
-                    member.priority === "high" ? "!bg-[#0E7FA6] !text-white dark:!bg-[#6AE6FF] dark:!text-[#04121A]" : ""
+                  className={`${chip} flex min-h-[36px] items-center gap-1 ring-1 ring-ms-blue/50 disabled:opacity-50 dark:ring-ms-marigold/50 ${
+                    member.priority === "high" ? "!bg-ms-blue !text-white dark:!bg-ms-marigold dark:!text-ms-on-marigold" : ""
                   }`}
                 >
                   {priorityLabel(member.priority)}
@@ -437,7 +437,7 @@ export default function ProfileView({
                   aria-label={`${companyName ?? "Company"} stage: ${p.stages?.find((s) => s.key === member.stage)?.label ?? stageLabel(member.stage)}. Change stage`}
                   disabled={actionBusy}
                   onClick={() => setPicking((o) => (o === "stage" ? null : "stage"))}
-                  className={`${chip} flex min-h-[36px] items-center gap-1 ring-1 ring-[#0E7FA6]/50 disabled:opacity-50 dark:ring-[#6AE6FF]/50`}
+                  className={`${chip} flex min-h-[36px] items-center gap-1 ring-1 ring-ms-blue/50 disabled:opacity-50 dark:ring-ms-marigold/50`}
                 >
                   {p.stages?.find((s) => s.key === member.stage)?.label ?? stageLabel(member.stage)}
                   <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">

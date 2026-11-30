@@ -64,7 +64,7 @@ const GROUPS: { bucket: TodoBucket; heading: string }[] = [
 ];
 
 // A row an Ask answer pointed at (desktop layout).
-const HIGHLIGHT = "bg-[#0E7FA6]/10 shadow-[inset_4px_0_0_#0E7FA6] dark:bg-[#6AE6FF]/10 dark:shadow-[inset_4px_0_0_#6AE6FF]";
+const HIGHLIGHT = "bg-ms-blue/10 shadow-[inset_4px_0_0_theme(colors.ms-blue)] dark:bg-ms-marigold/10 dark:shadow-[inset_4px_0_0_theme(colors.ms-marigold)]";
 
 const byDue = (a: Todo, b: Todo) => (a.dueDate ?? "").localeCompare(b.dueDate ?? "");
 
@@ -306,7 +306,7 @@ export default function TodoPanel({
     const prefilled = view.form?.kind === "add" ? view.form.contact : undefined;
     return (
       <div className="flex flex-col gap-4">
-        <h2 className="px-1 text-sm font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+        <h2 className="px-1 text-sm font-semibold text-neutral-500 dark:text-neutral-400">
           {editing ? "Edit to-do" : "New to-do"}
         </h2>
         <TodoForm
@@ -361,7 +361,7 @@ export default function TodoPanel({
             setNotice(null);
             setForm({ kind: "add" });
           }}
-          className="min-h-[44px] rounded-xl bg-[#0E7FA6] px-5 text-[16px] font-semibold text-white active:bg-[#0D6A8F] dark:bg-[#6AE6FF] dark:text-[#04121A] dark:active:bg-[#3FB8D4]"
+          className="min-h-[44px] rounded-xl bg-ms-blue px-5 text-[16px] font-semibold text-white active:bg-ms-blue-deep dark:bg-ms-marigold dark:text-ms-on-marigold dark:active:bg-ms-marigold-deep"
         >
           Add
         </button>
@@ -403,7 +403,7 @@ export default function TodoPanel({
           if (group.length === 0) return null;
           return (
             <section key={bucket} data-bucket={bucket} className={`flex flex-col gap-2 ${phase === "loading" && !fresh ? "opacity-60" : ""}`}>
-              <h3 className="px-1 text-sm font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">{heading}</h3>
+              <h3 className="px-1 text-sm font-semibold text-neutral-500 dark:text-neutral-400">{heading}</h3>
               <ul className={`${card} divide-y divide-black/5 overflow-hidden dark:divide-white/10`}>
                 {group.map((t) => {
                   const target = targetOf(t);
@@ -453,7 +453,7 @@ export default function TodoPanel({
             type="button"
             aria-expanded={doneOpen}
             onClick={() => setDoneOpen(!doneOpen)}
-            className="flex min-h-[44px] items-center gap-2 px-1 text-left text-sm font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400"
+            className="flex min-h-[44px] items-center gap-2 px-1 text-left text-sm font-semibold text-neutral-500 dark:text-neutral-400"
           >
             <span aria-hidden="true">{doneOpen ? "▾" : "▸"}</span>
             Done (last 30 days)
@@ -473,7 +473,7 @@ export default function TodoPanel({
                     aria-label={`Reopen: ${t.title}`}
                     onClick={() => void reopen(t)}
                     disabled={askBusy}
-                    className="min-h-[44px] shrink-0 rounded-xl px-3 text-[16px] font-medium text-[#0E7FA6] active:bg-neutral-100 disabled:opacity-50 dark:text-[#6AE6FF] dark:active:bg-white/10"
+                    className="min-h-[44px] shrink-0 rounded-xl px-3 text-[16px] font-medium text-ms-blue active:bg-neutral-100 disabled:opacity-50 dark:text-ms-marigold dark:active:bg-white/10"
                   >
                     Reopen
                   </button>

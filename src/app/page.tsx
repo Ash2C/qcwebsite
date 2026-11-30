@@ -24,7 +24,7 @@ export const metadata: Metadata = {
     url: "https://quantcloud.com",
     siteName: "Monsoon",
     type: "website",
-    images: [{ url: "/monsoon/brand/monsoon-logo-on-dark.png", width: 1200, height: 254, alt: "Monsoon" }],
+    images: [{ url: "/monsoon/brand/monsoon-logo-marigold-on-dark.png", width: 1200, height: 254, alt: "Monsoon" }],
   },
   twitter: { card: "summary", title: "Monsoon", description: "Make it rain. Monsoon is in private alpha." },
 };

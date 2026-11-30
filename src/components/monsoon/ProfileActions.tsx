@@ -349,7 +349,7 @@ export default function ProfileActions({
               aria-pressed={panel === b.key}
               disabled={busy}
               onClick={() => toggle(b.key)}
-              className={`${secondaryButton} !px-2 ${panel === b.key ? "ring-2 ring-[#0E7FA6] dark:ring-[#6AE6FF]" : ""}`}
+              className={`${secondaryButton} !px-2 ${panel === b.key ? "ring-2 ring-ms-blue dark:ring-ms-marigold" : ""}`}
             >
               {b.label}
             </button>
@@ -365,7 +365,7 @@ export default function ProfileActions({
       {researching && (
         <p
           role="status"
-          className="flex items-center gap-3 break-words rounded-2xl border-2 border-[#0E7FA6]/40 bg-white p-4 text-[17px] font-medium text-neutral-900 dark:border-[#6AE6FF]/40 dark:bg-[#0E1822] dark:text-white"
+          className="flex items-center gap-3 break-words rounded-2xl border-2 border-ms-blue/40 bg-white p-4 text-[17px] font-medium text-neutral-900 dark:border-ms-marigold/40 dark:bg-ms-night-soft dark:text-white"
         >
           <MonsoonLoader className="h-10 w-10 shrink-0" />
           {`Researching ${p.name}${p.company ? ` at ${p.company}` : ""}...`}
@@ -381,7 +381,7 @@ export default function ProfileActions({
               : "border-amber-600/50 bg-amber-50 text-amber-950 dark:border-[#8A6A1F] dark:bg-[#2B2210] dark:text-[#F3E2B8]"
           }`}
         >
-          <p className="text-[13px] font-semibold uppercase tracking-wide">
+          <p className="text-[13px] font-semibold">
             {researchNote.error ? "Research did not run" : "Research finished: nothing to add"}
           </p>
           <p className="break-words text-[17px] font-medium leading-snug">{researchNote.text}</p>
@@ -419,7 +419,7 @@ export default function ProfileActions({
       {stagePick?.open === "role" && stagePick.slot && p.memberOf === "self" && p.member
         ? createPortal(
             <div className={panelBox}>
-              <p className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Contact type</p>
+              <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">Contact type</p>
               <div className="flex flex-col gap-2">
                 {estate.roles.map((r) => {
                   const current = r.key === p.member?.role;
@@ -448,7 +448,7 @@ export default function ProfileActions({
       {stagePick?.open === "priority" && stagePick.slot && p.memberOf === "self" && p.member
         ? createPortal(
             <div className={panelBox}>
-              <p className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Priority</p>
+              <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">Priority</p>
               <div className="flex flex-col gap-2">
                 {PRIORITY_CHOICES.map((c) => {
                   const current = (p.member?.priority ?? null) === c.key;
@@ -477,7 +477,7 @@ export default function ProfileActions({
       {stagePick?.open === "stage" && stagePick.slot && canMove
         ? createPortal(
             <div className={panelBox}>
-              <p className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Move to</p>
+              <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">Move to</p>
               <div className="flex flex-col gap-2">
                 {p.stages.map((s) => {
                   const current = s.key === p.member?.stage;

@@ -81,7 +81,7 @@ export default function UndoBar({
         type="button"
         onClick={onUndo}
         disabled={disabled}
-        className="min-h-[44px] shrink-0 rounded-xl px-3 text-[16px] font-semibold text-[#6AE6FF] disabled:opacity-50 dark:text-[#0E7FA6]"
+        className="min-h-[44px] shrink-0 rounded-xl px-3 text-[16px] font-semibold text-ms-marigold disabled:opacity-50 dark:text-ms-blue"
       >
         Undo
       </button>
