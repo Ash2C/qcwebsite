@@ -7,14 +7,7 @@ import { loadAskContext, type AskContext, type UserPage, type Who } from "@/lib/
 import { readGranolaKeyForAsk, recordGranolaStatus } from "@/lib/monsoon/accounts/granola-key";
 import { getProfile } from "@/lib/monsoon/contacts";
 import type { Ref } from "@/lib/monsoon/ask/tools";
-import {
-  captionsFor,
-  MAX_SPOKEN_CHARS,
-  speak,
-  speechConfigured,
-  SPOKEN_DAILY_LIMIT,
-  type Caption,
-} from "@/lib/monsoon/ask/speech";
+import { captionsFor, MAX_SPOKEN_CHARS, speak, speechConfigured, SPOKEN_DAILY_LIMIT, type Caption, speechAllowedFor } from "@/lib/monsoon/ask/speech";
 import { readJson } from "@/lib/monsoon/body";
 import { resolveToday } from "@/lib/monsoon/today";
 import { todosReady } from "@/lib/monsoon/todos";
@@ -202,6 +195,8 @@ function aboutOf(page: UserPage): AboutUser {
 /** Audio when allowed and available, else captions timed by length. Never throws, never logs the answer. */
 async function spokenReply(account: Account, estateKey: string, answer: string, sound: boolean): Promise<{ audio: string | null; captions: Caption[] }> {
   const captionsOnly = () => ({ audio: null, captions: captionsFor(answer, null) });
+  // Audio is switched on per customer (SPEECH_CUSTOMERS): anyone else gets captions, and no slot is spent.
+  if (!speechAllowedFor(account.customer.code)) return captionsOnly();
   // Without the voice settings no synthesis is attempted, so no slot is spent.
   if (!sound || answer.length > MAX_SPOKEN_CHARS || !speechConfigured(process.env)) return captionsOnly();
   try {

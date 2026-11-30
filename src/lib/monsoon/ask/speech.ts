@@ -6,6 +6,18 @@ export const SPEECH_TIMEOUT_MS = 8_000;
 
 /** Spoken answers with audio, per person per 24 hours; beyond it the answer comes as captions only. */
 export const SPOKEN_DAILY_LIMIT = 150;
+/**
+ * The company codes whose spoken answers get audio. The speech service is paid for by one key held
+ * by the server, whoever asks, so for now only Quantcloud's own account uses it; everyone else gets
+ * the answer as captions. To turn audio back on for everyone, set this to null.
+ */
+export const SPEECH_CUSTOMERS: readonly string[] | null = ["quantcloud"];
+
+/** Whether this customer's spoken answers may be sent to the paid speech service. */
+export function speechAllowedFor(customerCode: string): boolean {
+  return SPEECH_CUSTOMERS === null || SPEECH_CUSTOMERS.includes(customerCode);
+}
+
 /** Longest answer sent to the paid speech service; a longer one gets captions only. */
 export const MAX_SPOKEN_CHARS = 700;
 

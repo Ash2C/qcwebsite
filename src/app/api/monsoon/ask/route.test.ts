@@ -664,6 +664,21 @@ describe("POST /api/monsoon/ask: spoken answers", () => {
   beforeEach(() => {
     vi.stubEnv("ELEVENLABS_API_KEY", "test-key");
     vi.stubEnv("MONSOON_VOICE_ID", "voice123");
+    // Audio is on only for the customers named in SPEECH_CUSTOMERS; these tests are for one of them.
+    (account.customer as { code: string }).code = "quantcloud";
+  });
+
+  it("another customer gets captions only: nothing reserved, nothing sent to the speech service", async () => {
+    (account.customer as { code: string }).code = "danger123";
+    const res = await POST(post(spokenBody()));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.audio).toBeNull();
+    expect(body.captions).toEqual([{ text: "Hi.", start: 0, end: expect.any(Number) }]);
+    expect(account.reserveSpeak).not.toHaveBeenCalled();
+    expect(speak).not.toHaveBeenCalled();
+    // The answer itself is still written for the ear.
+    expect(runAsk.mock.calls[0][0].spoken).toBe(true);
   });
 
   it.each([["ELEVENLABS_API_KEY"], ["MONSOON_VOICE_ID"]])("without %s: captions only, nothing reserved and no synthesis", async (name) => {

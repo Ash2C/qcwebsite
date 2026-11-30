@@ -158,3 +158,13 @@ describe("speak", () => {
     expect(r.audio).toBeNull();
   });
 });
+
+describe("who gets audio", () => {
+  it("is switched on for quantcloud only, for now", async () => {
+    const { SPEECH_CUSTOMERS, speechAllowedFor } = await import("./speech");
+    expect(SPEECH_CUSTOMERS).toEqual(["quantcloud"]);
+    expect(speechAllowedFor("quantcloud")).toBe(true);
+    expect(speechAllowedFor("danger123")).toBe(false);
+    expect(speechAllowedFor("")).toBe(false);
+  });
+});
