@@ -69,8 +69,9 @@ function blanksLast(a: string | number | null, b: string | number | null, dir: 1
  * `next`: the soonest dated next action first, then next actions with no date, then none.
  * `last`: the most recent last action first, then none. `stage`: in pipeline order.
  * `recent`: most recently touched or updated first. Rows off the pipeline come last; ties by name.
+ * `flip` runs `next`, `last` or `stage` the other way; blanks still come last. `recent` has one direction.
  */
-export function sortHits(hits: SiftHit[], sort: Sort): SiftHit[] {
+export function sortHits(hits: SiftHit[], sort: Sort, flip = false): SiftHit[] {
   const key = (h: SiftHit): [string | number | null, string | number | null] => {
     const w = h.work;
     if (!w) return [null, null];
@@ -79,7 +80,8 @@ export function sortHits(hits: SiftHit[], sort: Sort): SiftHit[] {
     if (sort === "stage") return [w.stageOrd, null];
     return [w.recentAt, null];
   };
-  const dir: 1 | -1 = sort === "next" || sort === "stage" ? 1 : -1;
+  const usual: 1 | -1 = sort === "next" || sort === "stage" ? 1 : -1;
+  const dir: 1 | -1 = flip && sort !== "recent" ? (usual === 1 ? -1 : 1) : usual;
   return [...hits].sort((a, b) => {
     const [a1, a2] = key(a);
     const [b1, b2] = key(b);
@@ -90,12 +92,14 @@ export function sortHits(hits: SiftHit[], sort: Sort): SiftHit[] {
 // `sortHits` for the pipeline's members, as SQL, so the list is cut after it is ordered: the same
 // keys, blanks last, ties by name and then id. A next action counts when it is not blank, as in toWork.
 const HAS_NEXT = "m.next_action ~ '\\S'";
-const ORDER_SQL: Record<Sort, string> = {
-  next: `(CASE WHEN ${HAS_NEXT} THEN m.next_action_date END) ASC NULLS LAST, (CASE WHEN ${HAS_NEXT} THEN 0 ELSE 1 END)`,
-  last: "la.at DESC NULLS LAST",
-  stage: "s.ord ASC",
-  recent: `${RECENT_AT_SQL} DESC NULLS LAST`,
-};
+function orderSql(sort: Sort, flip: boolean): string {
+  const up = flip ? "DESC" : "ASC";
+  const down = flip ? "ASC" : "DESC";
+  if (sort === "next") return `(CASE WHEN ${HAS_NEXT} THEN m.next_action_date END) ${up} NULLS LAST, (CASE WHEN ${HAS_NEXT} THEN 0 ELSE 1 END)`;
+  if (sort === "last") return `la.at ${down} NULLS LAST`;
+  if (sort === "stage") return `s.ord ${up}`;
+  return `${RECENT_AT_SQL} DESC NULLS LAST`;
+}
 const BY_NAME_SQL = "lower(COALESCE(p.name, o.name)), COALESCE(m.person_id, m.org_id)::text";
 
 /** Adds each hit's work from its pipeline member. One query for all of them. */
@@ -120,13 +124,13 @@ export function withWork(db: ClientBase, hits: ContactHit[], today: string, opts
 }
 
 /**
- * The pipeline's members (a person or a company each), optionally only the high-priority ones,
- * in the given order. At most 100 rows, the first 100 of that order however many there are;
+ * The pipeline's members (a person or a company each), optionally only the high-priority ones
+ * and only those in one stage, in the given order (`flip` reverses it). At most 100 rows, the first 100 of that order however many there are;
  * `total` counts all that matched.
  */
 export function listMembers(
   db: ClientBase,
-  o: { high: boolean; sort: Sort; today: string },
+  o: { high: boolean; sort: Sort; today: string; flip?: boolean; stage?: string },
   opts?: QueryOptions,
 ): Promise<{ contacts: SiftHit[]; total: number }> {
   return readOnly(
@@ -144,9 +148,10 @@ export function listMembers(
            LEFT JOIN orgs po ON po.id = p.org_id
            LEFT JOIN orgs o ON o.id = m.org_id
           WHERE ($1::boolean IS NOT TRUE OR m.priority = 'high')
-          ORDER BY ${ORDER_SQL[o.sort] ?? ORDER_SQL.recent}, ${BY_NAME_SQL}
+            AND ($2::text IS NULL OR m.stage = $2)
+          ORDER BY ${orderSql(o.sort, o.flip === true)}, ${BY_NAME_SQL}
           LIMIT ${LIST_MAX}`,
-        [o.high],
+        [o.high, o.stage ?? null],
       );
       const hits = r.rows.map((x): SiftHit => {
         const person = x.person_id !== null;
@@ -164,7 +169,22 @@ export function listMembers(
         };
       });
       // The page is already in order; sortHits settles ties exactly as it does everywhere else.
-      return { contacts: sortHits(hits, o.sort), total: Number(r.rows[0]?.total ?? 0) };
+      return { contacts: sortHits(hits, o.sort, o.flip), total: Number(r.rows[0]?.total ?? 0) };
+    },
+    opts,
+  );
+}
+
+/** One stage of the pipeline, as the Contacts tab's Stage filter lists it. */
+export type StageInfo = { key: string; label: string };
+
+/** The pipeline's stages, in pipeline order. */
+export function listStages(db: ClientBase, opts?: QueryOptions): Promise<StageInfo[]> {
+  return readOnly(
+    db,
+    async () => {
+      const r = await db.query("SELECT key, label FROM stages ORDER BY ord, key LIMIT 100");
+      return r.rows.map((x) => ({ key: String(x.key), label: String(x.label) }));
     },
     opts,
   );
@@ -207,12 +227,12 @@ export function listImports(db: ClientBase, opts?: QueryOptions): Promise<Import
 
 /**
  * The people who came in with one import (its label, compared exactly), each with the work of their
- * pipeline entry: their own, else their company's. Optionally only the high-priority ones, in the
- * given order. At most 100 rows; `total` counts all that matched.
+ * pipeline entry: their own, else their company's. Optionally only the high-priority ones and only
+ * those in one stage, in the given order (`flip` reverses it). At most 100 rows; `total` counts all that matched.
  */
 export function listImported(
   db: ClientBase,
-  o: { label: string; high: boolean; sort: Sort; today: string },
+  o: { label: string; high: boolean; sort: Sort; today: string; flip?: boolean; stage?: string },
   opts?: QueryOptions,
 ): Promise<{ contacts: SiftHit[]; total: number }> {
   if (o.label === "") return Promise.resolve({ contacts: [], total: 0 });
@@ -235,8 +255,9 @@ export function listImported(
               ORDER BY t.at DESC LIMIT 1
            ) la ON true
           WHERE p.source = $1 AND ($2::boolean IS NOT TRUE OR m.priority = 'high')
+            AND ($3::text IS NULL OR m.stage = $3)
           LIMIT ${IMPORTED_MAX}`,
-        [IMPORT_PREFIX + o.label, o.high],
+        [IMPORT_PREFIX + o.label, o.high, o.stage ?? null],
       );
       const hits = r.rows.map((x): SiftHit => {
         const memberKind = x.own_id !== null ? "person" : "company";
@@ -253,7 +274,7 @@ export function listImported(
           work: x.mid === null ? null : toWork(x, o.today),
         };
       });
-      return { contacts: sortHits(hits, o.sort).slice(0, LIST_MAX), total: hits.length };
+      return { contacts: sortHits(hits, o.sort, o.flip).slice(0, LIST_MAX), total: hits.length };
     },
     opts,
   );

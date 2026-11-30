@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { ContactHit } from "@/lib/monsoon/contacts";
 import type { ShownContact } from "@/lib/monsoon/ask/show";
-import type { ImportInfo, SiftHit, Sort } from "@/lib/monsoon/sift";
+import type { ImportInfo, SiftHit, Sort, StageInfo } from "@/lib/monsoon/sift";
 import AskList from "./AskList";
 import MonsoonLoader from "./MonsoonLoader";
-import { loadImportContacts, loadImports, searchContacts, type EstateInfo, type Todo } from "./api";
+import { loadImportContacts, loadImports, searchContacts, type EstateInfo, type Sift, type Todo } from "./api";
 import type { AskViewing } from "./AskPanel";
 import ProfileActions, { type ProfileDraft } from "./ProfileActions";
 import ProfileView, { roleLabel } from "./ProfileView";
@@ -17,6 +17,7 @@ export type ContactTarget = { memberId?: string; personId?: string; orgId?: stri
 /** `draft` is what was typed in the open profile (an edit form or a note); it belongs to that contact only. */
 /** `autoResearch` asks the open profile to start research once it has loaded; the profile reports it consumed. */
 /** `high` and `sort` are how the list is sifted; they stay as set while the app is open. */
+/** `flip` runs the chosen sort the other way; `stage` keeps only the contacts in that stage (absent or null for all). */
 /** `importLabel` is the bulk import whose contacts are listed instead of everyone; absent or null for none. */
 export type ContactsState = {
   query: string;
@@ -25,6 +26,8 @@ export type ContactsState = {
   autoResearch?: boolean;
   high?: boolean;
   sort?: Sort;
+  flip?: boolean;
+  stage?: string | null;
   importLabel?: string | null;
   /** Desktop layout: the contacts an Ask answer listed, shown in place of the search list; absent or null for none. */
   askList?: { title: string; contacts: ShownContact[] } | null;
@@ -51,6 +54,12 @@ const SORT_LABELS: { key: Sort; label: string }[] = [
   { key: "last", label: "Last action" },
   { key: "stage", label: "Stage" },
 ];
+// Which way each sort runs: as first chosen, and reversed.
+const SORT_WAYS: Record<Exclude<Sort, "recent">, [string, string]> = {
+  next: ["Soonest first", "Furthest out first"],
+  last: ["Most recent first", "Longest ago first"],
+  stage: ["First stage first", "Last stage first"],
+};
 const DUE_WORDS: Partial<Record<string, string>> = { overdue: "overdue", today: "today" };
 
 /** "5 Mar" this year, "5 Mar 2025" otherwise. Takes a YYYY-MM-DD day or an ISO time. */
@@ -124,11 +133,15 @@ export default function ContactsPanel({
   const [total, setTotal] = useState<number | null>(null);
   const high = state.high === true;
   const sort: Sort = state.sort ?? "recent";
-  const sifted = high || sort !== "recent";
+  const flip = state.flip === true && sort !== "recent";
+  const stage = state.stage || null;
+  const sifted = high || sort !== "recent" || stage !== null;
   const [phase, setPhase] = useState<Phase>("loading");
   const [tick, setTick] = useState(0);
   // The pipeline's bulk imports, for the Imports control; empty until known, and then there is no control.
   const [imports, setImports] = useState<ImportInfo[]>([]);
+  // The pipeline's stages, for the Stage filter; they arrive with the imports.
+  const [stages, setStages] = useState<StageInfo[]>([]);
   const importLabel = state.importLabel ?? null;
   // A fresh callback each render must not restart the search.
   const unauthorizedRef = useRef(onUnauthorized);
@@ -142,7 +155,7 @@ export default function ContactsPanel({
     shownEstate.current = estate.key;
     setHits([]);
     setPhase("loading");
-    onChange((s) => ({ ...withOpen(s, null), importLabel: null, askList: null }));
+    onChange((s) => ({ ...withOpen(s, null), importLabel: null, askList: null, stage: null }));
   });
 
   // The imports are asked for when the tab opens (and for another estate). A failure of any kind
@@ -150,10 +163,13 @@ export default function ContactsPanel({
   useEffect(() => {
     let live = true;
     setImports([]);
+    setStages([]);
     void (async () => {
       try {
         const res = await loadImports(estate.key);
-        if (live && res?.status === 200 && res.body && "imports" in res.body && Array.isArray(res.body.imports)) setImports(res.body.imports);
+        if (!live || res?.status !== 200 || !res.body) return;
+        if ("imports" in res.body && Array.isArray(res.body.imports)) setImports(res.body.imports);
+        if ("stages" in res.body && Array.isArray(res.body.stages)) setStages(res.body.stages);
       } catch {
         // no control
       }
@@ -175,11 +191,12 @@ export default function ContactsPanel({
     if (!listing) return;
     let live = true; // a response for an older query (or after leaving the list) is dropped
     setPhase("loading");
+    const sift: Sift = { high, sort, ...(flip ? { flip } : {}), ...(stage !== null ? { stage } : {}) };
     const run = () =>
       (importLabel !== null
-        ? loadImportContacts(estate.key, importLabel, { high, sort })
+        ? loadImportContacts(estate.key, importLabel, sift)
         : sifted
-          ? searchContacts(estate.key, term, { high, sort })
+          ? searchContacts(estate.key, term, sift)
           : searchContacts(estate.key, term)
       ).then(
         (res) => {
@@ -202,7 +219,11 @@ export default function ContactsPanel({
       clearTimeout(timer);
     };
     // reloadSignal: a change confirmed in Ask makes the rows (stage, next and last action) stale.
-  }, [estate.key, term, tick, listing, high, sort, sifted, reloadSignal, importLabel]);
+  }, [estate.key, term, tick, listing, high, sort, flip, stage, sifted, reloadSignal, importLabel]);
+
+  const stageName = stage === null ? null : (stages.find((s) => s.key === stage)?.label ?? stageLabel(stage));
+  // The empty list says what was asked for: "No high-priority contacts in Lead match ...".
+  const none = `No ${high ? "high-priority " : ""}contacts${stageName ? ` in ${stageName}` : ""}`;
 
   const rows = estateChanged ? [] : hits;
   if (state.open && !estateChanged) {
@@ -314,7 +335,8 @@ export default function ContactsPanel({
               key={o.key}
               type="button"
               aria-pressed={sort === o.key}
-              onClick={() => onChange((s) => ({ ...s, sort: o.key }))}
+              // The chosen sort tapped again runs the other way; another sort starts its usual way.
+              onClick={() => onChange((s) => ({ ...s, sort: o.key, flip: o.key !== "recent" && (s.sort ?? "recent") === o.key ? !s.flip : false }))}
               className={`min-h-[44px] rounded-lg px-1 text-[14px] font-semibold leading-tight ${
                 sort === o.key
                   ? "bg-white text-neutral-900 shadow-sm dark:bg-ms-night-line dark:text-white"
@@ -322,9 +344,39 @@ export default function ContactsPanel({
               }`}
             >
               {o.label}
+              {sort === o.key && o.key !== "recent" ? (
+                <span aria-hidden="true" className="ml-1 text-ms-blue dark:text-ms-marigold">
+                  {(o.key === "last") === flip ? "↑" : "↓"}
+                </span>
+              ) : null}
             </button>
           ))}
         </div>
+        {sort !== "recent" ? (
+          <p className="px-1 text-[14px] text-neutral-600 dark:text-neutral-400">{`${SORT_WAYS[sort][flip ? 1 : 0]}. Tap again to reverse.`}</p>
+        ) : null}
+        {stages.length > 0 || stage !== null ? (
+          <div className={card}>
+            <label htmlFor="contacts-stage" className={fieldLabel}>
+              Stage
+            </label>
+            <select
+              id="contacts-stage"
+              value={stage ?? ""}
+              onChange={(e) => onChange((s) => ({ ...s, stage: e.target.value === "" ? null : e.target.value }))}
+              className={`${fieldInput} appearance-none`}
+            >
+              <option value="">All stages</option>
+              {/* The stage being shown is always a choice, even before the stages have loaded. */}
+              {stage !== null && !stages.some((s) => s.key === stage) ? <option value={stage}>{stageName}</option> : null}
+              {stages.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
         {imports.length > 0 || importing ? (
           <div className={card}>
             <label htmlFor="contacts-import" className={fieldLabel}>
@@ -370,16 +422,12 @@ export default function ContactsPanel({
       ) : phase === "ready" && rows.length === 0 ? (
         <p className="px-1 text-neutral-500 dark:text-neutral-400">
           {importing
-            ? high
-              ? "No high-priority contacts in this import."
-              : "No contacts in this import."
-            : high
-            ? searching
-              ? `No high-priority contacts match "${q}".`
-              : "No high-priority contacts."
+            ? `${none} in this import.`
             : searching
-              ? `No contacts match "${q}".`
-              : "No contacts yet."}
+              ? `${none} match "${q}".`
+              : high || stage !== null
+                ? `${none}.`
+                : "No contacts yet."}
         </p>
       ) : (
         <ul className={`${card} divide-y divide-black/5 overflow-hidden dark:divide-white/10 ${phase === "loading" ? "opacity-60" : ""}`}>

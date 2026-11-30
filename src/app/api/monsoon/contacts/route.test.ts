@@ -11,11 +11,13 @@ vi.mock("@/lib/monsoon/contacts", () => ({
 const listMembers = vi.fn();
 const listImports = vi.fn();
 const listImported = vi.fn();
+const listStages = vi.fn();
 vi.mock("@/lib/monsoon/sift", async (original) => ({
   ...(await original<typeof import("@/lib/monsoon/sift")>()),
   listMembers: (...a: unknown[]) => listMembers(...a),
   listImports: (...a: unknown[]) => listImports(...a),
   listImported: (...a: unknown[]) => listImported(...a),
+  listStages: (...a: unknown[]) => listStages(...a),
 }));
 
 vi.mock("@/lib/monsoon/accounts/account", async () =>
@@ -36,6 +38,8 @@ const HITS = [{ kind: "person", name: "Mia Chen" }];
 // What the route answers for HITS: none of them is on the pipeline, so each row's work is blank.
 const SENT = { contacts: [{ kind: "person", name: "Mia Chen", work: null }], total: 1 };
 
+const STAGES = [{ key: "lead", label: "Lead" }, { key: "in_talks", label: "In talks" }];
+
 function get(query: string): Request {
   return new Request(`http://localhost/api/monsoon/contacts${query}`);
 }
@@ -49,6 +53,7 @@ beforeEach(() => {
   listMembers.mockReset();
   listImports.mockReset();
   listImported.mockReset();
+  listStages.mockReset().mockResolvedValue(STAGES);
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -138,12 +143,47 @@ describe("GET /api/monsoon/contacts", () => {
     expect(sorted.contacts.map((c: { name: string }) => c.name)).toEqual(["Bob", "Cy", "Ann"]);
   });
 
+  it("lists one stage, and reverses a sort, when asked", async () => {
+    listMembers.mockResolvedValue({ contacts: [], total: 0 });
+    listImported.mockResolvedValue({ contacts: [], total: 0 });
+    const today = new Date().toISOString().slice(0, 10);
+    // A stage alone is enough to list the pipeline instead of the recent contacts.
+    await GET(get(`?estate=traxo&stage=in_talks&today=${today}`));
+    expect(listMembers).toHaveBeenLastCalledWith(fakeDb, { high: false, sort: "recent", stage: "in_talks", today });
+    expect(recentContacts).not.toHaveBeenCalled();
+    await GET(get(`?estate=traxo&sort=last&flip=1&high=1&stage=%20lead%20&today=${today}`));
+    expect(listMembers).toHaveBeenLastCalledWith(fakeDb, { high: true, sort: "last", flip: true, stage: "lead", today });
+    // Recent has one direction; a blank stage is no stage.
+    await GET(get(`?estate=traxo&flip=1&stage=%20&today=${today}`));
+    expect(recentContacts).toHaveBeenCalledTimes(1);
+    await GET(get(`?estate=traxo&stage=${"s".repeat(200)}&today=${today}`));
+    expect(listMembers.mock.calls.at(-1)?.[1].stage).toBe("s".repeat(60));
+    await GET(get(`?estate=traxo&import=A&sort=stage&flip=1&stage=lead&today=${today}`));
+    expect(listImported).toHaveBeenLastCalledWith(fakeDb, { label: "A", high: false, sort: "stage", flip: true, stage: "lead", today });
+  });
+
+  it("a search keeps only the asked stage, and reverses a sort when asked", async () => {
+    const hit = (name: string, stage: string | null, lastAt: string | null) => ({
+      kind: "person", name, personId: name, orgId: null,
+      member: stage ? { memberId: name, memberKind: "person", role: "r", stage } : null,
+      work: stage ? { priority: null, lastAt } : null,
+    });
+    const sift = await import("@/lib/monsoon/sift");
+    vi.spyOn(sift, "withWork").mockResolvedValue([hit("Ann", "lead", "2026-01-01"), hit("Bob", "in_talks", "2026-03-01"), hit("Cy", "lead", "2026-02-01"), hit("Dee", null, null)] as never);
+    const staged = await (await GET(get("?estate=traxo&q=mia&stage=lead"))).json();
+    expect(staged.contacts.map((c: { name: string }) => c.name)).toEqual(["Ann", "Cy"]);
+    expect(staged.total).toBe(2);
+    const flipped = await (await GET(get("?estate=traxo&q=mia&sort=last&flip=1"))).json();
+    expect(flipped.contacts.map((c: { name: string }) => c.name)).toEqual(["Ann", "Cy", "Bob", "Dee"]);
+  });
+
   it("lists the imports when imports=1 is asked", async () => {
     const IMPORTS = [{ label: "LinkedIn import, November 2026", count: 1980, at: "2026-11-25T10:00:00.000Z" }];
     listImports.mockResolvedValue(IMPORTS);
     const res = await GET(get("?estate=traxo&imports=1&q=mia&high=1"));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ imports: IMPORTS });
+    expect(await res.json()).toEqual({ imports: IMPORTS, stages: STAGES });
+    expect(listStages).toHaveBeenCalledWith(fakeDb);
     expect(listImports).toHaveBeenCalledWith(fakeDb);
     expect(withDb.mock.calls[0][0]).toBe("traxo");
     expect(searchContacts).not.toHaveBeenCalled();

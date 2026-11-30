@@ -99,6 +99,17 @@ describe.skipIf(!testDb.available)("the Imports filter (real Postgres)", () => {
     expect(total).toBe(1);
   });
 
+  it("keeps only one stage when asked, and reverses a sort when asked", async () => {
+    const LABEL = "LinkedIn import, October 2026";
+    const one = await listImported(db, { label: LABEL, high: false, sort: "recent", stage: "engaged", today: TODAY });
+    expect(one.contacts.map((c) => c.name)).toEqual(["Bea Park"]);
+    expect(one.total).toBe(1);
+    const first = await listImported(db, { label: LABEL, high: false, sort: "stage", stage: "uncontacted", today: TODAY });
+    expect(first.contacts.map((c) => c.name)).toEqual(["Abe Stone", "Cara Diaz"]);
+    const flipped = await listImported(db, { label: LABEL, high: false, sort: "stage", flip: true, today: TODAY });
+    expect(flipped.contacts.map((c) => c.name)).toEqual(["Bea Park", "Abe Stone", "Cara Diaz"]);
+  });
+
   it("answers at most 100 rows and counts them all", async () => {
     const rows = Array.from({ length: 130 }, (_, n) => ({ name: `Bulk ${String(n).padStart(3, "0")}` }));
     await bring("Big list", rows.slice(0, 100));

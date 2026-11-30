@@ -1,6 +1,6 @@
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { listMembers, type Sort } from "./sift";
+import { listMembers, listStages, type Sort } from "./sift";
 import { makeTestDb } from "./testing/db";
 
 const testDb = makeTestDb("sift_many");
@@ -11,8 +11,8 @@ const PEOPLE = 2150;
 // the top of a sort was added last, so a list cut before it is sorted would miss them.
 describe.skipIf(!testDb.available)("the Contacts list beyond 2,000 pipeline entries (real Postgres)", () => {
   let db: Client;
-  const top = async (sort: Sort, high = false) => {
-    const r = await listMembers(db, { high, sort, today: TODAY });
+  const top = async (sort: Sort, high = false, more: { flip?: boolean; stage?: string } = {}) => {
+    const r = await listMembers(db, { high, sort, today: TODAY, ...more });
     return { names: r.contacts.slice(0, 5).map((c) => c.name), shown: r.contacts.length, total: r.total };
   };
 
@@ -86,6 +86,39 @@ describe.skipIf(!testDb.available)("the Contacts list beyond 2,000 pipeline entr
 
   it("high priority only: counted and ordered the same way", async () => {
     expect(await top("recent", true)).toEqual({ names: ["P 2148", "P 0005"], shown: 2, total: 2 });
+  });
+
+  it("next, reversed: the furthest-out date first; undated and none still after the dated ones", async () => {
+    expect((await top("next", false, { flip: true })).names).toEqual(["P 2140", "P 2150", "P 2120", "P 0001", "P 0002"]);
+  });
+
+  it("last, reversed: the longest since an action first; those with none still last", async () => {
+    expect((await top("last", false, { flip: true })).names).toEqual(["P 2111", "P 2145", "P 0001", "P 0002", "P 0003"]);
+  });
+
+  it("stage, reversed: the last stage first, by name within a stage", async () => {
+    const r = await listMembers(db, { high: false, sort: "stage", flip: true, today: TODAY });
+    expect(r.contacts.slice(0, 2).map((c) => c.name)).toEqual(["P 0001", "P 0002"]);
+    expect(r.contacts.every((c) => c.member?.stage === "engaged")).toBe(true);
+    expect(r.total).toBe(PEOPLE + 1);
+  });
+
+  it("recent is not reversed", async () => {
+    expect((await top("recent", false, { flip: true })).names).toEqual((await top("recent")).names);
+  });
+
+  it("one stage only: counted and ordered like the whole list", async () => {
+    expect(await top("stage", false, { stage: "uncontacted" })).toEqual({ names: ["P 2102", "P 2149"], shown: 2, total: 2 });
+    expect((await top("recent", false, { stage: "uncontacted" })).names).toEqual(["P 2149", "P 2102"]);
+    expect(await top("recent", false, { stage: "contacted" })).toEqual({ names: ["P 2103"], shown: 1, total: 1 });
+    expect(await top("recent", true, { stage: "uncontacted" })).toEqual({ names: [], shown: 0, total: 0 });
+    expect(await top("recent", false, { stage: "' OR '1'='1" })).toEqual({ names: [], shown: 0, total: 0 });
+  });
+
+  it("lists the stages in pipeline order with their labels", async () => {
+    const stages = await listStages(db);
+    expect(stages.map((s) => s.key).slice(0, 3)).toEqual(["uncontacted", "contacted", "engaged"]);
+    for (const s of stages) expect(typeof s.label === "string" && s.label.length > 0).toBe(true);
   });
 
   it("answers quickly", async () => {

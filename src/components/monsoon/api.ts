@@ -7,7 +7,7 @@ import type { CaptureResult } from "@/lib/monsoon/capture";
 import type { OfferedTodo, RefineInput, RefineOutput } from "@/lib/monsoon/refine";
 import type { AskMessage, AskResult, Screen } from "@/lib/monsoon/ask/loop";
 import type { Profile } from "@/lib/monsoon/contacts";
-import type { ImportInfo, SiftHit, Sort } from "@/lib/monsoon/sift";
+import type { ImportInfo, SiftHit, Sort, StageInfo } from "@/lib/monsoon/sift";
 import type { RowClass } from "@/lib/monsoon/import/classify";
 import type { ImportContact, Mapping } from "@/lib/monsoon/import/mapping";
 import type { SaveOutcome } from "@/lib/monsoon/import/save";
@@ -273,15 +273,26 @@ function localDay(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/** How the Contacts list is filtered and ordered: `flip` reverses a sort other than recent; `stage` keeps one stage. */
+export type Sift = { high: boolean; sort: Sort; flip?: boolean; stage?: string };
+
+function siftParams(params: URLSearchParams, sift?: Sift): void {
+  if (sift?.high) params.set("high", "1");
+  if (sift && sift.sort !== "recent") {
+    params.set("sort", sift.sort);
+    if (sift.flip) params.set("flip", "1");
+  }
+  if (sift?.stage) params.set("stage", sift.stage);
+}
+
 /** The Contacts list: a search when `q` has text, else the pipeline; `sift` filters and orders it. */
 export async function searchContacts(
   estate: string,
   q: string,
-  sift?: { high: boolean; sort: Sort },
+  sift?: Sift,
 ): Promise<ApiResult<{ contacts: SiftHit[]; total?: number } | { error: string }>> {
   const params = new URLSearchParams({ estate, q, today: localDay() });
-  if (sift?.high) params.set("high", "1");
-  if (sift && sift.sort !== "recent") params.set("sort", sift.sort);
+  siftParams(params, sift);
   return parse(await request(`/api/monsoon/contacts?${params}`, { cache: "no-store" }, TIMEOUT_MS.quick));
 }
 
@@ -497,7 +508,7 @@ export function finishImport(body: { pipeline: string; importId: string; label: 
 }
 
 /** The pipeline's bulk imports, newest first, each with its label and how many people came in with it. */
-export async function loadImports(estate: string): Promise<ApiResult<{ imports: ImportInfo[] } | { error: string } | null>> {
+export async function loadImports(estate: string): Promise<ApiResult<{ imports: ImportInfo[]; stages?: StageInfo[] } | { error: string } | null>> {
   const params = new URLSearchParams({ estate, imports: "1" });
   return parse(await request(`/api/monsoon/contacts?${params}`, { cache: "no-store" }, TIMEOUT_MS.quick));
 }
@@ -506,11 +517,10 @@ export async function loadImports(estate: string): Promise<ApiResult<{ imports: 
 export async function loadImportContacts(
   estate: string,
   label: string,
-  sift?: { high: boolean; sort: Sort },
+  sift?: Sift,
 ): Promise<ApiResult<{ contacts: SiftHit[]; total?: number } | { error: string }>> {
   const params = new URLSearchParams({ estate, import: label, today: localDay() });
-  if (sift?.high) params.set("high", "1");
-  if (sift && sift.sort !== "recent") params.set("sort", sift.sort);
+  siftParams(params, sift);
   return parse(await request(`/api/monsoon/contacts?${params}`, { cache: "no-store" }, TIMEOUT_MS.quick));
 }
 

@@ -617,3 +617,122 @@ describe("the Ask list", () => {
     expect(screen.queryByRole("button", { name: "Back to all contacts" })).not.toBeInTheDocument();
   });
 });
+
+describe("ContactsPanel: reversing a sort and the stage filter", () => {
+  const STAGES = [
+    { key: "lead", label: "Lead" },
+    { key: "in_talks", label: "In talks" },
+  ];
+  const withStages = (stages: unknown = STAGES) => ({ status: 200, body: { imports: [], stages } }) as never;
+  const stagePicker = () => screen.queryByRole("combobox", { name: "Stage" });
+  const tap = async (name: string) => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await advance(0);
+  };
+
+  it("tapping the chosen sort again reverses it, and the list says which way it runs", async () => {
+    m.searchContacts.mockResolvedValue(hits(SELF));
+    render(<Harness />);
+    await advance(0);
+    expect(screen.queryByText(/Tap again to reverse/)).toBeNull();
+
+    await tap("Next action");
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "next" });
+    expect(screen.getByText("Soonest first. Tap again to reverse.")).toBeInTheDocument();
+    await tap("Next action");
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "next", flip: true });
+    expect(screen.getByText("Furthest out first. Tap again to reverse.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next action" })).toHaveAttribute("aria-pressed", "true");
+    await tap("Next action");
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "next" });
+
+    // Another sort starts in its own usual direction.
+    await tap("Next action");
+    await tap("Last action");
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "last" });
+    expect(screen.getByText("Most recent first. Tap again to reverse.")).toBeInTheDocument();
+    await tap("Last action");
+    expect(screen.getByText("Longest ago first. Tap again to reverse.")).toBeInTheDocument();
+    await tap("Stage");
+    expect(screen.getByText("First stage first. Tap again to reverse.")).toBeInTheDocument();
+    await tap("Stage");
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "stage", flip: true });
+    expect(screen.getByText("Last stage first. Tap again to reverse.")).toBeInTheDocument();
+
+    // Recent runs one way only.
+    await tap("Recent");
+    await tap("Recent");
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "");
+    expect(screen.queryByText(/Tap again to reverse/)).toBeNull();
+    expect(screen.getByRole("heading", { name: "Recent" })).toBeInTheDocument();
+  });
+
+  it("offers the pipeline's stages; choosing one lists only it, with the sort and the search", async () => {
+    m.searchContacts.mockResolvedValue(hits(SELF));
+    m.loadImports.mockResolvedValue(withStages());
+    render(<Harness />);
+    await advance(0);
+    const select = stagePicker() as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["All stages", "Lead", "In talks"]);
+    expect(select).toHaveValue("");
+
+    fireEvent.change(select, { target: { value: "in_talks" } });
+    await advance(0);
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "recent", stage: "in_talks" });
+    expect(stagePicker()).toHaveValue("in_talks");
+    expect(screen.queryByRole("heading", { name: "Recent" })).toBeNull();
+
+    await tap("Last action");
+    await tap("Last action");
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "last", flip: true, stage: "in_talks" });
+
+    m.searchContacts.mockResolvedValue(hits());
+    type("ja");
+    await advance(250);
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "ja", { high: false, sort: "last", flip: true, stage: "in_talks" });
+    expect(screen.getByText('No contacts in In talks match "ja".')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    await tap("High priority");
+    expect(screen.getByText("No high-priority contacts in In talks.")).toBeInTheDocument();
+
+    fireEvent.change(stagePicker() as HTMLSelectElement, { target: { value: "" } });
+    await advance(0);
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: true, sort: "last", flip: true });
+  });
+
+  it("the stage filter works on the import that is shown", async () => {
+    m.loadImports.mockResolvedValue({ status: 200, body: { imports: [{ label: "A", count: 3, at: null }], stages: STAGES } } as never);
+    m.loadImportContacts.mockResolvedValue({ status: 200, body: { contacts: [], total: 0 } } as never);
+    render(<Harness initial={{ ...EMPTY_CONTACTS, importLabel: "A" }} />);
+    await advance(0);
+    fireEvent.change(stagePicker() as HTMLSelectElement, { target: { value: "lead" } });
+    await advance(0);
+    expect(m.loadImportContacts).toHaveBeenLastCalledWith("traxo", "A", { high: false, sort: "recent", stage: "lead" });
+    expect(screen.getByText("No contacts in Lead in this import.")).toBeInTheDocument();
+  });
+
+  it("offers no stage control when the stages are not known", async () => {
+    m.searchContacts.mockResolvedValue(hits(SELF));
+    for (const body of [{ imports: [] }, { imports: [], stages: [] }, { imports: [], stages: "x" }]) {
+      m.loadImports.mockResolvedValue({ status: 200, body } as never);
+      const view = render(<Harness />);
+      await advance(0);
+      expect(stagePicker()).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("another estate has its own stages, and the stage chosen in the last one is dropped", async () => {
+    m.searchContacts.mockResolvedValue(hits(SELF));
+    m.loadImports.mockResolvedValue(withStages());
+    const { rerender } = render(<Harness initial={{ ...EMPTY_CONTACTS, stage: "lead", sort: "next", flip: true }} />);
+    await advance(0);
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "next", flip: true, stage: "lead" });
+    m.loadImports.mockResolvedValue(withStages([{ key: "won", label: "Won" }]));
+    rerender(<Harness estate={OTHER} initial={EMPTY_CONTACTS} />);
+    await advance(0);
+    expect(m.searchContacts).toHaveBeenLastCalledWith("zeroone", "", { high: false, sort: "next", flip: true });
+    expect(Array.from((stagePicker() as HTMLSelectElement).options).map((o) => o.textContent)).toEqual(["All stages", "Won"]);
+    expect(stagePicker()).toHaveValue("");
+  });
+});
