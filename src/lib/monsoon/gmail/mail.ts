@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 
 // Pure mail helpers: address parsing, plain-text extraction, draft MIME. No network here.
 
-const INTERNAL_DOMAIN = "@01.co";
 const BARE_ADDRESS = /^[^\s@<>,"()]+@[^\s@<>,"()]+$/;
 
 /** Lowercased bare addresses from an address header. Handles display names, quoted commas, groups. */
@@ -42,9 +41,10 @@ export function parseAddresses(header: string): string[] {
   return out;
 }
 
-/** True only for the exact 01.co domain (not subdomains, not look-alikes). */
-export function isInternal(addr: string): boolean {
-  return addr.trim().toLowerCase().endsWith(INTERNAL_DOMAIN);
+/** True only when the address is on exactly one of the domains (not subdomains, not look-alikes). */
+export function isInternal(addr: string, domains: readonly string[]): boolean {
+  const a = addr.trim().toLowerCase();
+  return domains.some((d) => a.endsWith(`@${d.toLowerCase()}`));
 }
 
 function decodeBase64Url(data: string): string {
@@ -131,19 +131,20 @@ export function buildDraftRaw(d: DraftInput): string {
     `Content-Type: multipart/alternative; boundary="${boundary}"`,
   ];
   const text = d.body.replace(/\r\n?/g, "\n").replace(/\n/g, "\r\n");
+  const b64 = (s: string): string => (Buffer.from(s, "utf8").toString("base64").match(/.{1,76}/g) ?? []).join("\r\n");
   const lines = [
     ...headers,
     "",
     `--${boundary}`,
     'Content-Type: text/plain; charset="UTF-8"',
-    "Content-Transfer-Encoding: 8bit",
+    "Content-Transfer-Encoding: base64",
     "",
-    text,
+    b64(text),
     `--${boundary}`,
     'Content-Type: text/html; charset="UTF-8"',
-    "Content-Transfer-Encoding: 8bit",
+    "Content-Transfer-Encoding: base64",
     "",
-    bodyToHtml(d.body),
+    b64(bodyToHtml(d.body)),
     `--${boundary}--`,
     "",
   ];

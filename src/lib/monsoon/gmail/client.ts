@@ -65,7 +65,8 @@ async function json(res: Response): Promise<Record<string, unknown>> {
 
 type CallOpts = { params?: Record<string, string>; query?: URLSearchParams; body?: unknown };
 
-async function call(
+/** Exported for client.test.ts only; nothing else imports it. */
+export async function call(
   token: string,
   template: string,
   opts: CallOpts,
@@ -95,20 +96,19 @@ async function call(
 
 export async function refreshAccessToken(
   refreshToken: string,
+  client: { id: string; secret: string },
   timeoutMs: number,
   fetchFn: typeof fetch = fetch,
 ): Promise<string> {
-  const clientId = process.env.GMAIL_OAUTH_CLIENT_ID;
-  const clientSecret = process.env.GMAIL_OAUTH_CLIENT_SECRET;
-  if (!clientId || !clientSecret) throw new GmailFailure("failed");
+  if (!client.id || !client.secret) throw new GmailFailure("failed");
   const res = await send(
     GMAIL_TOKEN_URL,
     {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
-        client_id: clientId,
-        client_secret: clientSecret,
+        client_id: client.id,
+        client_secret: client.secret,
         refresh_token: refreshToken,
         grant_type: "refresh_token",
       }).toString(),

@@ -1,11 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   GMAIL_CUSTOMER,
   GMAIL_ENDPOINTS,
-  GMAIL_MAILBOX,
+  GMAIL_MAILBOXES,
   GMAIL_OWNER_KEY,
   GMAIL_SCOPES,
   isGmailOwner,
+  mailboxFor,
+  oauthClientFor,
 } from "./owner";
 
 const who = (code: string, ownerKey: string) => ({ customer: { code }, person: { ownerKey } });
@@ -30,7 +32,6 @@ describe("gmail owner gate", () => {
   it("holds the owner literals", () => {
     expect(GMAIL_CUSTOMER).toBe("quantcloud");
     expect(GMAIL_OWNER_KEY).toBe("VF");
-    expect(GMAIL_MAILBOX).toBe("vincent@01.co");
   });
 
   it("asks for exactly the read and compose scopes", () => {
@@ -49,5 +50,47 @@ describe("gmail owner gate", () => {
       "users/me/threads/{id}",
       "users/me/drafts",
     ]);
+  });
+});
+
+describe("mailbox per pipeline", () => {
+  it("maps zeroone to vincent@01.co with the 01.co internal domain", () => {
+    expect(mailboxFor("zeroone")).toEqual({ pipelineKey: "zeroone", address: "vincent@01.co", internalDomains: ["01.co"] });
+    expect(mailboxFor("zeroone")?.address).toBe("vincent@01.co");
+  });
+  it("has no traxo mailbox until one is configured", () => {
+    expect(mailboxFor("traxo")).toBeUndefined();
+    expect(GMAIL_MAILBOXES.map((m) => m.pipelineKey)).toEqual(["zeroone"]);
+  });
+  it("matches the key exactly", () => {
+    expect(mailboxFor("ZeroOne")).toBeUndefined();
+    expect(mailboxFor("zeroone ")).toBeUndefined();
+    expect(mailboxFor("")).toBeUndefined();
+  });
+});
+
+describe("oauthClientFor", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const box = { pipelineKey: "zeroone", address: "vincent@01.co", internalDomains: ["01.co"] };
+  it("reads the pair for the pipeline key, uppercased", () => {
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_ID_ZEROONE", "cid");
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET_ZEROONE", "csecret");
+    expect(oauthClientFor(box)).toEqual({ id: "cid", secret: "csecret" });
+  });
+  it("returns null when either value is missing", () => {
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_ID_ZEROONE", "cid");
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET_ZEROONE", "");
+    expect(oauthClientFor(box)).toBeNull();
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_ID_ZEROONE", "");
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET_ZEROONE", "csecret");
+    expect(oauthClientFor(box)).toBeNull();
+  });
+  it("does not read another pipeline's pair or the old global names", () => {
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_ID", "g");
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "g");
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_ID_TRAXO", "t");
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET_TRAXO", "t");
+    expect(oauthClientFor(box)).toBeNull();
+    expect(oauthClientFor({ ...box, pipelineKey: "traxo" })).toEqual({ id: "t", secret: "t" });
   });
 });

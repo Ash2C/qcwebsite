@@ -118,17 +118,19 @@ UPDATE customers c
 
 INSERT INTO accounts_migrations (version) VALUES (3) ON CONFLICT DO NOTHING;
 
--- Version 4: the Gmail link. One row per person holds the encrypted refresh token and sync state.
+-- Version 4: the Gmail link. One row per person and pipeline holds the encrypted refresh token and sync state.
 -- Monsoon reads mail and saves drafts only; nothing here sends.
 CREATE TABLE IF NOT EXISTS gmail_link (
-  person_id UUID PRIMARY KEY REFERENCES people(id),
+  person_id UUID NOT NULL REFERENCES people(id),
+  pipeline_key TEXT NOT NULL,
   refresh_token_enc TEXT NULL,
   mailbox TEXT NOT NULL,
   history_id TEXT NULL,
   last_run_at TIMESTAMPTZ NULL,
   last_ok_at TIMESTAMPTZ NULL,
   last_error TEXT NULL CHECK (last_error IN ('token_rejected', 'busy', 'failed')),
-  set_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  set_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (person_id, pipeline_key)
 );
 ALTER TABLE gmail_link ENABLE ROW LEVEL SECURITY;
 ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,

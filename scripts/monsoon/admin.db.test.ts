@@ -249,18 +249,23 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     await client.query("UPDATE pipelines SET db_url_enc = 'k1.ddd.eee.fff', connected_at = now()");
 
     await client.query(
-      "INSERT INTO gmail_link (person_id, refresh_token_enc, mailbox) SELECT id, 'k1.ggg.hhh.iii', 'a@b.co' FROM people",
+      "INSERT INTO gmail_link (person_id, pipeline_key, refresh_token_enc, mailbox) SELECT id, 'zeroone', 'k1.ggg.hhh.iii', 'a@b.co' FROM people",
+    );
+    await client.query(
+      "INSERT INTO gmail_link (person_id, pipeline_key, refresh_token_enc, mailbox) SELECT id, 'traxo', 'k1.jjj.kkk.lll', 'c@d.co' FROM people",
     );
 
     expect(await run(["forget", "acme"])).toBe(0);
     expect(text()).not.toMatch(/k1\./);
     expect(text()).toContain("Gmail: cleared.");
     const g = await client.query(
-      "SELECT p.owner_key, g.refresh_token_enc FROM gmail_link g JOIN people p ON p.id = g.person_id ORDER BY p.owner_key",
+      "SELECT p.owner_key, g.pipeline_key, g.refresh_token_enc FROM gmail_link g JOIN people p ON p.id = g.person_id ORDER BY p.owner_key, g.pipeline_key",
     );
     expect(g.rows).toEqual([
-      { owner_key: "AN", refresh_token_enc: null },
-      { owner_key: "OZ", refresh_token_enc: "k1.ggg.hhh.iii" },
+      { owner_key: "AN", pipeline_key: "traxo", refresh_token_enc: null },
+      { owner_key: "AN", pipeline_key: "zeroone", refresh_token_enc: null },
+      { owner_key: "OZ", pipeline_key: "traxo", refresh_token_enc: "k1.jjj.kkk.lll" },
+      { owner_key: "OZ", pipeline_key: "zeroone", refresh_token_enc: "k1.ggg.hhh.iii" },
     ]);
     expect(text()).toMatch(/Claude key/);
     expect(text()).toMatch(/main/);

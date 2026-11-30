@@ -5,6 +5,7 @@ import {
   getMessage,
   getProfile,
   getThread,
+  call,
   gmailUrl,
   listHistory,
   listMessages,
@@ -167,35 +168,44 @@ describe("errors", () => {
   });
   it("maps network failure and abort to busy, with a message that is only the code", async () => {
     expect(await codeOf(getProfile("tok", 1000, throwing))).toBe("busy");
-    try {
-      await getProfile("tok", 1000, throwing);
-    } catch (e) {
-      expect((e as Error).message).toBe("busy");
-    }
+    await expect(getProfile("tok", 1000, throwing)).rejects.toThrow(/^busy$/);
   });
   it("maps a malformed success body to failed", async () => {
     const fn = (async () => new Response("not json", { status: 200 })) as unknown as typeof fetch;
     expect(await codeOf(getProfile("tok", 1000, fn))).toBe("failed");
   });
   it("never puts the response body in the error", async () => {
-    try {
-      await getProfile("tok", 1000, fake(400, { error: "leak-marker body" }).fn);
-    } catch (e) {
-      expect(JSON.stringify(e) + (e as Error).message).not.toMatch(/leak-marker|body/);
-    }
+    const err = await getProfile("tok", 1000, fake(400, { error: "leak-marker body" }).fn).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(GmailFailure);
+    expect(JSON.stringify(err) + (err as Error).message).not.toMatch(/leak-marker|body/);
+  });
+});
+
+describe("write guard", () => {
+  it("rejects a POST to anything but drafts, and a GET to drafts, without calling out", async () => {
+    const { fn, calls } = fake(200, {});
+    await expect(call("tok", "users/me/messages", { body: {} }, 1000, fn)).rejects.toMatchObject({ code: "failed" });
+    await expect(call("tok", "users/me/messages/{id}", { params: { id: "m1" }, body: {} }, 1000, fn)).rejects.toMatchObject({ code: "failed" });
+    await expect(call("tok", "users/me/drafts", {}, 1000, fn)).rejects.toMatchObject({ code: "failed" });
+    expect(calls).toHaveLength(0);
+  });
+  it("allows a POST to drafts", async () => {
+    const { fn, calls } = fake(200, { id: "d1" });
+    await call("tok", "users/me/drafts", { body: { message: {} } }, 1000, fn);
+    expect(calls[0].init.method).toBe("POST");
   });
 });
 
 describe("refreshAccessToken", () => {
-  beforeEach(() => {
-    vi.stubEnv("GMAIL_OAUTH_CLIENT_ID", "cid");
-    vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "csecret");
-  });
+  const oc = { id: "cid", secret: "csecret" };
   afterEach(() => vi.unstubAllEnvs());
 
   it("posts the refresh grant to the token URL and returns the access token", async () => {
     const { fn, calls } = fake(200, { access_token: "at", expires_in: 3599 });
-    expect(await refreshAccessToken("rt", 1000, fn)).toBe("at");
+    expect(await refreshAccessToken("rt", oc, 1000, fn)).toBe("at");
     expect(calls[0].url).toBe(GMAIL_TOKEN_URL);
     expect(calls[0].init.method).toBe("POST");
     expect(calls[0].init.redirect).toBe("error");
@@ -206,17 +216,26 @@ describe("refreshAccessToken", () => {
     expect(form.get("client_secret")).toBe("csecret");
   });
   it("maps invalid_grant to token_rejected", async () => {
-    await expect(refreshAccessToken("rt", 1000, fake(400, { error: "invalid_grant" }).fn)).rejects.toMatchObject({ code: "token_rejected" });
+    await expect(refreshAccessToken("rt", oc, 1000, fake(400, { error: "invalid_grant" }).fn)).rejects.toMatchObject({ code: "token_rejected" });
   });
   it("maps other failures", async () => {
-    await expect(refreshAccessToken("rt", 1000, fake(400, { error: "invalid_client" }).fn)).rejects.toMatchObject({ code: "failed" });
-    await expect(refreshAccessToken("rt", 1000, fake(503, {}).fn)).rejects.toMatchObject({ code: "busy" });
-    await expect(refreshAccessToken("rt", 1000, throwing)).rejects.toMatchObject({ code: "busy" });
+    await expect(refreshAccessToken("rt", oc, 1000, fake(400, { error: "invalid_client" }).fn)).rejects.toMatchObject({ code: "failed" });
+    await expect(refreshAccessToken("rt", oc, 1000, fake(503, {}).fn)).rejects.toMatchObject({ code: "busy" });
+    await expect(refreshAccessToken("rt", oc, 1000, throwing)).rejects.toMatchObject({ code: "busy" });
   });
-  it("fails without calling out when the OAuth client is not configured", async () => {
-    vi.stubEnv("GMAIL_OAUTH_CLIENT_ID", "");
+  it("posts the client it is given, not anything from the environment", async () => {
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_ID", "global-id");
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET", "global-secret");
     const { fn, calls } = fake(200, { access_token: "at" });
-    await expect(refreshAccessToken("rt", 1000, fn)).rejects.toMatchObject({ code: "failed" });
+    await refreshAccessToken("rt", { id: "other-id", secret: "other-secret" }, 1000, fn);
+    const form = new URLSearchParams(calls[0].init.body as string);
+    expect(form.get("client_id")).toBe("other-id");
+    expect(form.get("client_secret")).toBe("other-secret");
+  });
+  it("fails without calling out when the client is empty", async () => {
+    const { fn, calls } = fake(200, { access_token: "at" });
+    await expect(refreshAccessToken("rt", { id: "", secret: "s" }, 1000, fn)).rejects.toMatchObject({ code: "failed" });
+    await expect(refreshAccessToken("rt", { id: "i", secret: "" }, 1000, fn)).rejects.toMatchObject({ code: "failed" });
     expect(calls).toHaveLength(0);
   });
 });

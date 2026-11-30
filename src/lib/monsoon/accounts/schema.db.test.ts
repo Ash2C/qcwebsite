@@ -177,10 +177,26 @@ describe.skipIf(!db.available)("accounts schema", () => {
       [id],
     );
     await client.query("INSERT INTO activity (customer_id, action) VALUES ($1, 'gmail')", [id]);
-    await client.query("INSERT INTO gmail_link (person_id, mailbox, last_error) VALUES ($1, 'a@b.co', 'busy')", [p.rows[0].id]);
+    await client.query("INSERT INTO gmail_link (person_id, pipeline_key, mailbox, last_error) VALUES ($1, 'zeroone', 'a@b.co', 'busy')", [p.rows[0].id]);
     await expect(client.query("UPDATE gmail_link SET last_error = 'other'")).rejects.toMatchObject({ code: "23514" });
     const r = await client.query("SELECT refresh_token_enc, history_id FROM gmail_link");
     expect(r.rows[0]).toEqual({ refresh_token_enc: null, history_id: null });
+  });
+
+  it("version 4: one gmail_link per person and pipeline", async () => {
+    const id = await customer();
+    const p = await client.query(
+      "INSERT INTO people (customer_id, display_name, owner_key, passcode_hash) VALUES ($1, 'Ann', 'AN', 'h') RETURNING id",
+      [id],
+    );
+    const ins = (key: string | null) =>
+      client.query("INSERT INTO gmail_link (person_id, pipeline_key, mailbox) VALUES ($1, $2, 'a@b.co')", [p.rows[0].id, key]);
+    await ins("zeroone");
+    await ins("traxo");
+    await expect(ins("zeroone")).rejects.toMatchObject({ code: "23505" });
+    await expect(ins(null)).rejects.toMatchObject({ code: "23502" });
+    const r = await client.query("SELECT pipeline_key FROM gmail_link ORDER BY pipeline_key");
+    expect(r.rows.map((x) => x.pipeline_key)).toEqual(["traxo", "zeroone"]);
   });
 
   it("version 2 applies over a version 1 database", async () => {

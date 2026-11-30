@@ -2,7 +2,18 @@
 // a header or a database row may choose whose mailbox is read or where a draft is saved.
 export const GMAIL_CUSTOMER = "quantcloud";
 export const GMAIL_OWNER_KEY = "VF";
-export const GMAIL_MAILBOX = "vincent@01.co";
+
+// One mailbox per pipeline: mail from one mailbox must never reach another pipeline.
+// The traxo entry is added when its address is supplied.
+export type GmailMailbox = { pipelineKey: string; address: string; internalDomains: readonly string[] };
+export const GMAIL_MAILBOXES: readonly GmailMailbox[] = [
+  { pipelineKey: "zeroone", address: "vincent@01.co", internalDomains: ["01.co"] },
+];
+
+/** The mailbox for a pipeline key. Exact match, no case folding. */
+export function mailboxFor(pipelineKey: string): GmailMailbox | undefined {
+  return GMAIL_MAILBOXES.find((m) => m.pipelineKey === pipelineKey);
+}
 
 // Read mail, and save drafts. Nothing else is ever requested.
 export const GMAIL_SCOPES: readonly string[] = [
@@ -23,6 +34,18 @@ export const GMAIL_ENDPOINTS: readonly string[] = [
   "users/me/threads/{id}",
   "users/me/drafts",
 ];
+
+/**
+ * The OAuth client for a mailbox. Each mailbox has its own (a Workspace-internal client cannot
+ * sign in users of another Workspace). Env GMAIL_OAUTH_CLIENT_ID_<PIPELINEKEY> and
+ * GMAIL_OAUTH_CLIENT_SECRET_<PIPELINEKEY>; null when either is missing.
+ */
+export function oauthClientFor(mailbox: GmailMailbox): { id: string; secret: string } | null {
+  const suffix = mailbox.pipelineKey.toUpperCase();
+  const id = process.env[`GMAIL_OAUTH_CLIENT_ID_${suffix}`];
+  const secret = process.env[`GMAIL_OAUTH_CLIENT_SECRET_${suffix}`];
+  return id && secret ? { id, secret } : null;
+}
 
 /** True only for the quantcloud customer's VF person. Exact match, no case folding. */
 export function isGmailOwner(a: { customer: { code: string }; person: { ownerKey: string } }): boolean {
