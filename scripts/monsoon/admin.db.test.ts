@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { hashToken, verifyPasscode } from "@/lib/monsoon/accounts/crypto";
 import { makeAccountsTestDb, makeTestDb, testRoleName } from "@/lib/monsoon/testing/db";
 import { runAdmin } from "./admin-commands";
-import { buildConsentUrl, checkCallback } from "./gmail-oauth";
+import { buildConsentUrl, checkCallback, ConsentError } from "./gmail-oauth";
 
 const db = makeAccountsTestDb();
 const STAGES = JSON.stringify([
@@ -668,10 +668,37 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       expect(await links()).toEqual([]);
     });
 
-    it("connect: refuses a non-https server", async () => {
+    it("connect: refuses a non-https server, before consent, creating no setup link", async () => {
       const deps = connectDeps();
       expect(await run(["gmail", "connect", "zeroone", "--server", "http://evil.test"], deps)).toBe(1);
+      expect(text()).toBe("Error: the server address must be https");
       expect(deps.gmailConsent).not.toHaveBeenCalled();
+      expect(deps.post).not.toHaveBeenCalled();
+      expect(await links()).toEqual([]);
+    });
+
+    it("connect: an http MONSOON_PUBLIC_URL is refused; with none set the default is https://quantcloud.com", async () => {
+      const refused = connectDeps();
+      expect(await run(["gmail", "connect", "zeroone"], { ...refused, env: { MONSOON_PUBLIC_URL: "http://monsoon.example.test" } })).toBe(1);
+      expect(refused.gmailConsent).not.toHaveBeenCalled();
+      expect(await links()).toEqual([]);
+      const dflt = connectDeps();
+      expect(await run(["gmail", "connect", "zeroone"], dflt)).toBe(0);
+      expect((dflt.post.mock.calls[0] as unknown as [string])[0]).toBe("https://quantcloud.com/api/monsoon/gmail/connect");
+    });
+
+    it("connect: the server address is normalised to its origin", async () => {
+      const deps = connectDeps();
+      expect(await run(["gmail", "connect", "zeroone", "--server", `${SERVER}/some/path/?x=1`], deps)).toBe(0);
+      expect((deps.post.mock.calls[0] as unknown as [string])[0]).toBe(`${SERVER}/api/monsoon/gmail/connect`);
+    });
+
+    it("connect: a consent failure prints its safe message and creates no link", async () => {
+      const deps = { gmailConsent: vi.fn(async () => { throw new ConsentError("consent timed out"); }), post: vi.fn(async () => ok) };
+      expect(await run(connectArgs, deps)).toBe(1);
+      expect(text()).toBe("Error: consent timed out");
+      expect(deps.post).not.toHaveBeenCalled();
+      expect(await links()).toEqual([]);
     });
 
     it("status never shows a token; disconnect twice gives both messages", async () => {

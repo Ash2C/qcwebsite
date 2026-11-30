@@ -8,6 +8,14 @@ import { GMAIL_SCOPES, GMAIL_TOKEN_URL, type GmailMailbox } from "../../src/lib/
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const CONSENT_TIMEOUT_MS = 5 * 60_000;
 
+/** An error whose message is safe to print: it never carries a code, token or response body. */
+export class ConsentError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConsentError";
+  }
+}
+
 export function newPkce(): { verifier: string; challenge: string } {
   const verifier = randomBytes(32).toString("base64url");
   return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
@@ -64,11 +72,14 @@ async function exchange(
       grant_type: "authorization_code",
       code_verifier: verifier,
     }).toString(),
+    redirect: "error",
     signal: AbortSignal.timeout(15_000),
+  }).catch(() => {
+    throw new ConsentError("token exchange failed (no response)");
   });
-  if (!res.ok) throw new Error(`token exchange failed (status ${res.status})`);
-  const body = (await res.json()) as { refresh_token?: unknown };
-  if (typeof body.refresh_token !== "string" || !body.refresh_token) throw new Error("Google returned no refresh token");
+  if (!res.ok) throw new ConsentError(`token exchange failed (status ${res.status})`);
+  const body = (await res.json().catch(() => ({}))) as { refresh_token?: unknown };
+  if (typeof body.refresh_token !== "string" || !body.refresh_token) throw new ConsentError("Google returned no refresh token");
   return { refreshToken: body.refresh_token };
 }
 
@@ -94,7 +105,7 @@ export async function gmailConsent(
       server.closeAllConnections();
       fn();
     };
-    const timer = setTimeout(() => finish(() => reject(new Error("consent timed out"))), io.timeoutMs ?? CONSENT_TIMEOUT_MS);
+    const timer = setTimeout(() => finish(() => reject(new ConsentError("consent timed out"))), io.timeoutMs ?? CONSENT_TIMEOUT_MS);
 
     server.on("request", (req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -104,10 +115,10 @@ export async function gmailConsent(
       }
       const result = checkCallback(url.searchParams, state);
       res.writeHead("error" in result ? 400 : 200, { "Content-Type": "text/plain" });
-      res.end("error" in result ? "Not connected. You can close this tab." : "Connected. You can close this tab.");
+      res.end("error" in result ? "Not connected. Return to the terminal." : "Received. Return to the terminal.");
       if ("error" in result) {
         // A stray or forged request must not end the flow; only a real refusal does.
-        if (result.error === "consent was refused") finish(() => reject(new Error(result.error)));
+        if (result.error === "consent was refused") finish(() => reject(new ConsentError("consent was refused")));
         return;
       }
       if (used) return;
@@ -115,11 +126,11 @@ export async function gmailConsent(
       const redirectUri = `http://127.0.0.1:${(server.address() as AddressInfo).port}/callback`;
       exchange(result.code, verifier, redirectUri, client, fetchFn).then(
         (t) => finish(() => resolve(t)),
-        (e) => finish(() => reject(e)),
+        (e) => finish(() => reject(e instanceof ConsentError ? e : new ConsentError("token exchange failed"))),
       );
     });
 
-    server.on("error", (e) => finish(() => reject(e)));
+    server.on("error", () => finish(() => reject(new ConsentError("could not start the local listener"))));
     server.listen(0, "127.0.0.1", () => {
       const port = (server.address() as AddressInfo).port;
       const redirectUri = `http://127.0.0.1:${port}/callback`;

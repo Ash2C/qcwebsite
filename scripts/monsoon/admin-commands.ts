@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { ClientBase } from "pg";
 import { POOLER_HOST, PROJECT_REF } from "../../src/lib/monsoon/accounts/address";
 import { generatePasscode, hashPasscode, hashToken, newToken } from "../../src/lib/monsoon/accounts/crypto";
+import { ConsentError } from "./gmail-oauth";
 import { clearToken, findOwner } from "../../src/lib/monsoon/gmail/link";
 import { GMAIL_MAILBOXES, mailboxFor, oauthClientFor, type GmailMailbox } from "../../src/lib/monsoon/gmail/owner";
 import { generateSetupScript, loginAndPoliciesScript, type SetupVocabulary } from "../../src/lib/monsoon/accounts/setup-script";
@@ -161,7 +162,7 @@ function parseEnvFile(text: string): Map<string, string> {
 }
 
 function errorLine(err: unknown): string {
-  if (err instanceof Fail) return `Error: ${err.message}`;
+  if (err instanceof Fail || err instanceof ConsentError) return `Error: ${err.message}`;
   // Never echo driver messages: they can carry connection details.
   const code = (err as { code?: string } | null)?.code;
   const name = err instanceof Error ? err.name : "Error";
@@ -215,7 +216,7 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
       u = null;
     }
     if (!u || (u.protocol !== "https:" && u.hostname !== "localhost" && u.hostname !== "127.0.0.1")) return fail("the server address must be https");
-    return raw.replace(/\/+$/, "");
+    return u.origin;
   };
   const publicBase = () => (env.MONSOON_PUBLIC_URL || "https://quantcloud.com").replace(/\/+$/, "");
 
