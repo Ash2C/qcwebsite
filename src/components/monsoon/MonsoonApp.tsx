@@ -40,6 +40,9 @@ import DesktopHeader, { type Mode } from "./DesktopHeader";
 import DesktopShell from "./DesktopShell";
 import { keepOrStartImport } from "./importStart";
 import { useWide } from "./useWide";
+import type { Screen } from "@/lib/monsoon/ask/loop";
+import type { ShownContact, TodoDue, View } from "@/lib/monsoon/ask/show";
+import { refTarget } from "./AskPanel";
 import { card, fieldInput, fieldLabel, primaryButton, primaryLink, secondaryButton } from "./styles";
 
 const STORAGE_KEY = "monsoon.estate";
@@ -287,6 +290,7 @@ export default function MonsoonApp() {
       setSendRequest(null);
       setContacts(EMPTY_CONTACTS);
       setTodos(EMPTY_TODOS);
+      setTodoFocus(null);
       // The user's page is about one CRM too: its work fields and notes do not carry over.
       setUserOpen(false);
       setUserDraft(EMPTY_USER_DRAFT);
@@ -342,12 +346,88 @@ export default function MonsoonApp() {
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [todoKey, phase, profileReload]);
+  // --- The left pane follows the conversation (desktop layout only) -----------------------------
+  // What an Ask answer pointed at on the To do tab: rows to highlight, and a bucket to scroll to.
+  const [todoFocus, setTodoFocus] = useState<{ bucket: TodoDue | null; ids: string[]; nonce: number } | null>(null);
+  // The latest of everything applyView reads: it runs from inside a send that began on an older render.
+  const paneRef = useRef({ wide, estateKey: estate?.key, mode, contacts, todos, keyOpen });
+  paneRef.current = { wide, estateKey: estate?.key, mode, contacts, todos, keyOpen };
+
+  /** Whether putting this view in the left pane now would lose something the user has typed. */
+  function wouldLoseTyping(view: View): boolean {
+    const now = paneRef.current;
+    // A key pasted on the Claude key page is held only by that page.
+    if (now.keyOpen) return true;
+    if (view.kind === "todos") return now.todos.estate === now.estateKey && now.todos.form !== null;
+    if (!now.contacts.draft) return false;
+    // The profile already open is not left by opening it again.
+    return !(view.kind === "contact" && now.contacts.open !== null && targetKey(now.contacts.open) === targetKey(refTarget(view.ref)));
+  }
+
+  /**
+   * Puts what an answer showed in the left pane, once. `held` when that would lose unsaved typing
+   * (the chat then offers Show); `dropped` when the screen is no longer the CRM, or the layout, the
+   * answer was for.
+   */
+  function applyView(view: View, forEstate: string, force = false): "applied" | "held" | "dropped" {
+    const now = paneRef.current;
+    if (!now.wide || now.estateKey !== forEstate) return "dropped";
+    if (!force && wouldLoseTyping(view)) return "held";
+    setKeyOpen(false);
+    setUserOpen(false);
+    if (view.kind === "contacts") {
+      setContacts((c) => ({ ...withOpen(c, null), askList: { title: view.title, contacts: view.contacts } }));
+      setMode("contacts");
+    } else if (view.kind === "contact") {
+      setContacts((c) => withOpen(c, refTarget(view.ref)));
+      setMode("contacts");
+    } else {
+      // A profile left open behind the To do tab is closed, unless it holds unsaved typing.
+      setContacts((c) => (c.open !== null && !c.draft ? withOpen(c, null) : c));
+      if (force) setTodos((t) => (t.form ? { ...t, form: null } : t));
+      setTodoFocus((f) => ({ bucket: view.bucket, ids: view.todoIds, nonce: (f?.nonce ?? 0) + 1 }));
+      setMode("todo");
+    }
+    return "applied";
+  }
+
+  /** Show on a held view: asks before discarding what is typed, then applies it. */
+  function showHeldView(turnId: string) {
+    const turn = ask.turns.find((t) => t.id === turnId);
+    const key = paneRef.current.estateKey;
+    if (!turn?.view || turn.viewState !== "held" || !key) return;
+    if (wouldLoseTyping(turn.view) && !window.confirm("Discard your unsaved edits and show this?")) return;
+    if (applyView(turn.view, key, true) !== "applied") return;
+    setAsk((a) => ({ ...a, turns: a.turns.map((t) => (t.id === turnId ? { ...t, viewState: "applied" as const } : t)) }));
+  }
+
+  /** What the left pane shows, sent with each question so "these" and "this list" mean something. */
+  function currentScreen(): Screen {
+    const now = paneRef.current;
+    const list = now.mode === "contacts" && now.contacts.open === null ? now.contacts.askList : null;
+    return {
+      tab: now.mode,
+      ...(list ? { listTitle: list.title, listMemberIds: list.contacts.map((c) => c.ref.memberId) } : {}),
+    };
+  }
+
+  /** Add to-do on a row of the Ask list: the add form, with that contact filled in. */
+  function addTodoFor(c: ShownContact) {
+    const key = paneRef.current.estateKey;
+    if (!key) return;
+    const target = c.ref.personId ? { personId: c.ref.personId } : { memberId: c.ref.memberId };
+    setTodos((t) => ({ ...(t.estate === key ? t : EMPTY_TODOS), estate: key, form: { kind: "add", contact: { target, name: c.ref.name } } }));
+    setMode("todo");
+  }
+
   const askHook = useAsk({
     estate: estate ?? null,
     state: ask,
     onChange: setAsk,
     viewing: prepared ?? viewing,
     onUnauthorized: () => setPhase("locked"),
+    // Only the desktop layout says so; the phone sends none of this and is offered no show tools.
+    ...(wide ? { surface: "desktop" as const, screen: currentScreen, onView: applyView } : {}),
   });
   // Ask is busy while a question is out or a change card is being confirmed.
   const askBusy = askHook.asking || ask.turns.some((t) => t.cards?.some((c) => c.state === "working"));
@@ -979,6 +1059,7 @@ export default function MonsoonApp() {
       send={sendRequest ?? undefined}
       // Once sent it is dropped, so a panel mounted again (a layout change) does not send it twice.
       onSendTaken={() => setSendRequest(null)}
+      onShowView={showHeldView}
       blocked={askBlocked}
       speakHint={speakHint}
       // What is underneath is read again at once: the open profile and the To do list.
@@ -1210,6 +1291,7 @@ export default function MonsoonApp() {
             onOpenContact={openContact}
             onPrepare={prepare}
             reloadSignal={profileReload}
+            focus={wide && todoFocus ? todoFocus : undefined}
           />
         ) : mode === "contacts" && estate ? (
           <ContactsPanel
@@ -1222,6 +1304,7 @@ export default function MonsoonApp() {
             onViewing={setViewing}
             onPrepare={prepare}
             reloadSignal={profileReload}
+            onAddTodo={wide && estate.todos ? addTodoFor : undefined}
           />
         ) : batch && estate ? (
           <BatchReview

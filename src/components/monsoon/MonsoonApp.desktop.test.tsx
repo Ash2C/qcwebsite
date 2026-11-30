@@ -286,3 +286,177 @@ describe("the desktop layout", () => {
     });
   });
 });
+
+describe("the left pane follows the conversation", () => {
+  const JANE_REF = { memberId: "m1", name: "Jane Tan", company: "Acme Capital", kind: "person" as const, personId: "p1" };
+  const RAVI_REF = { memberId: "22222222-2222-4222-8222-222222222222", name: "Ravi Patel", company: "Lumen AM", kind: "person" as const };
+  const M1 = "11111111-1111-4111-8111-111111111111";
+  const LIST_VIEW = {
+    kind: "contacts",
+    note: "Showed 2 contacts in Contacts on the left",
+    label: "2 contacts · Quiet investors",
+    title: "Quiet investors",
+    contacts: [
+      { ref: { ...JANE_REF, memberId: M1 }, stage: "lead", lastActionAt: null, reason: "Asked for the deck" },
+      { ref: RAVI_REF, stage: "lead", lastActionAt: null, reason: null },
+    ],
+  };
+  const withView = (text: string, view: unknown) => ({ status: 200, body: { answer: text, refs: [], proposals: [], view } }) as never;
+  const HIT = { kind: "person", personId: "p1", orgId: "o1", name: "Jane Tan", title: "Partner", company: "Acme Capital", email: null, member: null, memberOf: null };
+  const PROFILE = {
+    kind: "person", personId: "p1", orgId: "o1", name: "Jane Tan", title: "Partner", company: "Acme Capital",
+    email: null, phone: null, linkedin: null, country: null, website: null, notes: null,
+    member: { memberId: "m1", memberKind: "person", role: "lp_prospect", stage: "lead", owner: null, priority: null, nextAction: null, nextActionDate: null, due: "later", notes: null },
+    memberOf: "self", timelineOf: null, timeline: [], timelineTotal: 0, people: [],
+    stages: [{ key: "lead", label: "Lead", terminal: false }, { key: "won", label: "Won", terminal: true }],
+  };
+  const tabPressed = (name: string) => within(header()).getByRole("button", { name }).getAttribute("aria-pressed") === "true";
+  async function askIt(user: ReturnType<typeof userEvent.setup>, text = "Who has gone quiet?") {
+    await user.type(askBox(), `${text}{Enter}`);
+  }
+
+  it("a contacts view opens Contacts with the Ask list, and the chat shows the note", async () => {
+    const user = userEvent.setup();
+    m.askCrm.mockResolvedValue(withView("Two investors have gone quiet.", LIST_VIEW));
+    render(<MonsoonApp />);
+    await ready();
+    await askIt(user);
+    expect(await within(left()).findByText("From Ask:")).toBeInTheDocument();
+    expect(within(left()).getByRole("status")).toHaveTextContent("From Ask: Quiet investors · 2");
+    expect(within(left()).getByText("Jane Tan")).toBeInTheDocument();
+    expect(within(left()).getByText("Ravi Patel")).toBeInTheDocument();
+    expect(tabPressed("Contacts")).toBe(true);
+    expect(within(pane()).getByTestId("action-note")).toHaveTextContent("Showed 2 contacts in Contacts on the left");
+    expect(m.searchContacts).not.toHaveBeenCalled();
+  });
+
+  it("the question carries surface and the screen", async () => {
+    const user = userEvent.setup();
+    m.askCrm.mockResolvedValueOnce(withView("Two.", LIST_VIEW)).mockResolvedValueOnce({ status: 200, body: { answer: "Only Ravi.", refs: [], proposals: [] } } as never);
+    render(<MonsoonApp />);
+    await ready();
+    await askIt(user);
+    await within(left()).findByText("From Ask:");
+    expect(m.askCrm.mock.calls[0][0]).toMatchObject({ surface: "desktop", screen: { tab: "capture" } });
+    await askIt(user, "Who of these has no to-do?");
+    await within(pane()).findByText("Only Ravi.");
+    expect(m.askCrm.mock.calls[1][0].screen).toEqual({ tab: "contacts", listTitle: "Quiet investors", listMemberIds: [M1, RAVI_REF.memberId] });
+  });
+
+  it("a contact view opens that profile; Back returns to the Ask list", async () => {
+    const user = userEvent.setup();
+    m.loadProfile.mockResolvedValue({ status: 200, body: { profile: PROFILE } } as never);
+    m.askCrm
+      .mockResolvedValueOnce(withView("Two.", LIST_VIEW))
+      .mockResolvedValueOnce(withView("Here is Jane.", { kind: "contact", note: "Opened Jane Tan on the left", label: "Jane Tan", ref: JANE_REF }));
+    render(<MonsoonApp />);
+    await ready();
+    await askIt(user);
+    await within(left()).findByText("From Ask:");
+    await askIt(user, "Open Jane");
+    expect(await within(left()).findByRole("heading", { name: "Jane Tan" })).toBeInTheDocument();
+    expect(m.loadProfile.mock.calls[0][1]).toEqual({ memberId: undefined, personId: "p1", orgId: undefined });
+    expect(within(pane()).getAllByTestId("action-note").at(-1)).toHaveTextContent("Opened Jane Tan on the left");
+    await user.click(within(left()).getByRole("button", { name: "‹ Contacts" }));
+    expect(await within(left()).findByText("From Ask:")).toBeInTheDocument();
+  });
+
+  it("a to-do view opens To do with the rows highlighted", async () => {
+    const user = userEvent.setup();
+    const row = (id: string, title: string) => ({ id, title, dueDate: null, firstDueDate: null, movedCount: 0, status: "open", outcome: null, closedAt: null, owner: null, mine: true, due: "undated", contact: null });
+    m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [row("t1", "Send deck"), row("t2", "Sort files")], done: [] } } as never);
+    m.askCrm.mockResolvedValue(withView("One stands out.", { kind: "todos", note: "Opened To do on the left", label: "To do", bucket: null, todoIds: ["t2"] }));
+    render(<MonsoonApp />);
+    await ready();
+    await askIt(user, "What should I do?");
+    const sort = (await within(left()).findByText("Sort files")).closest("li") as HTMLElement;
+    expect(sort).toHaveAttribute("data-highlight", "true");
+    expect(within(left()).getByText("Send deck").closest("li")).not.toHaveAttribute("data-highlight");
+    expect(tabPressed("To do")).toBe(true);
+    expect(within(pane()).getByTestId("action-note")).toHaveTextContent("Opened To do on the left");
+  });
+
+  it("a second contacts view replaces the first list", async () => {
+    const user = userEvent.setup();
+    const second = { ...LIST_VIEW, note: "Showed 1 contact in Contacts on the left", label: "1 contact · Warm", title: "Warm", contacts: [LIST_VIEW.contacts[1]] };
+    m.askCrm.mockResolvedValueOnce(withView("Two.", LIST_VIEW)).mockResolvedValueOnce(withView("One.", second));
+    render(<MonsoonApp />);
+    await ready();
+    await askIt(user);
+    await within(left()).findByText("From Ask:");
+    await askIt(user, "Who is warm?");
+    await waitFor(() => expect(within(left()).getByRole("status")).toHaveTextContent("From Ask: Warm · 1"));
+    expect(within(left()).queryByText("Jane Tan")).not.toBeInTheDocument();
+  });
+
+  it("with unsaved profile edits the view is held: nothing moves, the chat says Ready on the left, and Show asks before discarding", async () => {
+    const user = userEvent.setup();
+    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [HIT] } } as never);
+    m.loadProfile.mockResolvedValue({ status: 200, body: { profile: PROFILE } } as never);
+    m.askCrm.mockResolvedValue(withView("Two.", LIST_VIEW));
+    render(<MonsoonApp />);
+    await ready();
+    await user.click(within(header()).getByRole("button", { name: "Contacts" }));
+    await user.click(await within(left()).findByRole("button", { name: /Jane Tan/ }));
+    await user.click(await within(left()).findByRole("button", { name: "Add note" }));
+    await user.type(within(left()).getByPlaceholderText("Type or dictate a note"), "Half a note");
+
+    await askIt(user);
+    await within(pane()).findByText("Two.");
+    expect(within(left()).getByPlaceholderText("Type or dictate a note")).toHaveValue("Half a note");
+    expect(within(left()).queryByText("From Ask:")).not.toBeInTheDocument();
+    expect(within(pane()).getByTestId("action-note")).toHaveTextContent("Ready on the left: 2 contacts · Quiet investors");
+
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    await user.click(within(pane()).getByRole("button", { name: "Show" }));
+    expect(confirm).toHaveBeenCalledWith("Discard your unsaved edits and show this?");
+    expect(within(left()).getByPlaceholderText("Type or dictate a note")).toHaveValue("Half a note");
+
+    confirm.mockReturnValue(true);
+    await user.click(within(pane()).getByRole("button", { name: "Show" }));
+    expect(await within(left()).findByText("From Ask:")).toBeInTheDocument();
+    expect(within(pane()).getByTestId("action-note")).toHaveTextContent("Showed 2 contacts in Contacts on the left");
+    expect(within(pane()).queryByRole("button", { name: "Show" })).not.toBeInTheDocument();
+  });
+
+  it("the CRM cannot be switched while Ask is answering, so a view always matches the screen", async () => {
+    const user = userEvent.setup();
+    m.askCrm.mockReturnValue(new Promise(() => {}) as never);
+    render(<MonsoonApp />);
+    await ready();
+    await askIt(user);
+    await within(pane()).findByText("Looking...");
+    expect(within(header()).getByRole("combobox", { name: "CRM" })).toBeDisabled();
+  });
+
+  it("Add to-do on an Ask list row opens the add form for that contact", async () => {
+    const user = userEvent.setup();
+    m.askCrm.mockResolvedValue(withView("Two.", LIST_VIEW));
+    render(<MonsoonApp />);
+    await ready();
+    await askIt(user);
+    await user.click(await within(left()).findByRole("button", { name: "Add a to-do for Jane Tan" }));
+    expect(await within(left()).findByRole("heading", { name: "New to-do" })).toBeInTheDocument();
+    expect(within(left()).getByText("Jane Tan")).toBeInTheDocument();
+    expect(tabPressed("To do")).toBe(true);
+  });
+
+  it("on the phone layout nothing is sent and a view in the reply is ignored", async () => {
+    const user = userEvent.setup();
+    screenWidth.set(false);
+    m.askCrm.mockResolvedValue(withView("Two.", LIST_VIEW));
+    render(<MonsoonApp />);
+    await ready();
+    await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
+    await user.type(screen.getByRole("textbox", { name: "Your question" }), "Who has gone quiet?");
+    await user.click(screen.getByRole("button", { name: "Send question" }));
+    await screen.findByText("Two.");
+    const body = m.askCrm.mock.calls[0][0];
+    expect("surface" in body).toBe(false);
+    expect("screen" in body).toBe(false);
+    expect(screen.queryByTestId("action-note")).not.toBeInTheDocument();
+    expect(screen.queryByText("From Ask:")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Capture" })).toHaveAttribute("aria-pressed", "true");
+  });
+});
