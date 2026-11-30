@@ -22,7 +22,7 @@ afterEach(() => {
 describe("Monsoon alpha sign-up page (paused)", () => {
   it("shows the logo, the line, and the sign-in link", () => {
     render(<AlphaSignup />);
-    expect(screen.getByRole("img", { name: "Monsoon" })).toHaveAttribute("src", "/monsoon/brand/monsoon-logo-on-dark.svg");
+    expect(screen.getByRole("img", { name: "Monsoon" })).toHaveAttribute("src", "/monsoon/brand/monsoon-logo-marigold-on-dark.svg");
     expect(screen.getByRole("heading", { name: "Make it rain." })).toBeInTheDocument();
     expect(screen.getByText("Private alpha")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/monsoon");

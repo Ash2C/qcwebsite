@@ -16,10 +16,15 @@ function useRain(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
     if (!canvas || !ctx) return;
     const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    let drops: { x: number; y: number; l: number; v: number; a: number }[] = [];
+    // Each drop falls straight down to its own spot in the lower third, then spreads as a ripple
+    // (r > 0) and starts again from the top. Marigold, the brand's only accent.
+    const RING = 28;
+    const LEN = 13;
+    let drops: { x: number; y: number; floor: number; v: number; r: number }[] = [];
     let w = 0;
     let h = 0;
     let frame = 0;
+    const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
     const resize = () => {
       w = canvas.clientWidth;
@@ -27,31 +32,41 @@ function useRain(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
       canvas.width = w * dpr;
       canvas.height = h * dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const n = Math.round((w * h) / 9000);
+      const n = Math.round((w * h) / 20000);
       drops = Array.from({ length: n }, () => ({
-        x: Math.random() * w,
-        y: Math.random() * h,
-        l: 8 + Math.random() * 18,
-        v: 2 + Math.random() * 3.5,
-        a: 0.05 + Math.random() * 0.13,
+        x: rand(0, w),
+        y: rand(-h, h * 0.6),
+        floor: h * rand(0.66, 0.97),
+        v: rand(3, 5),
+        r: still ? rand(2, RING - 4) : 0,
       }));
     };
     const draw = () => {
       ctx.clearRect(0, 0, w, h);
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 1.5;
       for (const d of drops) {
-        ctx.strokeStyle = `rgba(106,230,255,${d.a})`;
-        ctx.beginPath();
-        ctx.moveTo(d.x, d.y);
-        ctx.lineTo(d.x - d.l * 0.18, d.y + d.l);
-        ctx.stroke();
-        if (!still) {
-          d.y += d.v;
-          d.x -= d.v * 0.18;
-          if (d.y > h) {
-            d.y = -d.l;
-            d.x = Math.random() * (w + 40);
+        if (d.r > 0) {
+          ctx.strokeStyle = `rgba(245,184,61,${(0.5 * (1 - d.r / RING)).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.ellipse(d.x, d.floor, d.r, d.r * 0.3, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          if (!still) {
+            d.r += 0.35;
+            if (d.r >= RING) {
+              d.r = 0;
+              d.x = rand(0, w);
+              d.y = rand(-h * 0.6, 0);
+              d.floor = h * rand(0.66, 0.97);
+            }
           }
+        } else {
+          ctx.strokeStyle = "rgba(245,184,61,0.3)";
+          ctx.beginPath();
+          ctx.moveTo(d.x, d.y);
+          ctx.lineTo(d.x, d.y + LEN);
+          ctx.stroke();
+          d.y += d.v;
+          if (d.y + LEN >= d.floor) d.r = 0.5;
         }
       }
       if (!still) frame = requestAnimationFrame(draw);
@@ -122,7 +137,7 @@ export default function AlphaSignup({
       <main className={styles.main}>
         <div className={styles.col}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className={styles.logo} src="/monsoon/brand/monsoon-logo-on-dark.svg" alt="Monsoon" width={240} height={44} />
+          <img className={styles.logo} src="/monsoon/brand/monsoon-logo-marigold-on-dark.svg" alt="Monsoon" width={179} height={38} />
           <h1 className={styles.line}>Make it rain.</h1>
           <p className={styles.sub}>Private alpha</p>
           {google ? (
