@@ -422,6 +422,17 @@ describe("email tools: only the Gmail owner, only the pipeline's own link", () =
     expect(loadLink.mock.calls.every((c) => c[2] === "traxo")).toBe(true);
   });
 
+  it.each([
+    ["another pipeline's key", { pipelineKey: "traxo" }],
+    ["another mailbox", { mailbox: "someone@traxo.example" }],
+  ])("gives the owner on zeroone no email tools when the link found has %s", async (_name, over) => {
+    signInOwner();
+    loadLink.mockImplementation(async () => ({ ...link("zeroone"), ...over }));
+    await POST(post(valid({ estate: "zeroone" })));
+    expect(loadLink).toHaveBeenCalled();
+    expect(gmailOf()).toBeUndefined();
+  });
+
   it("gives no email tools when the signed-in person is not the owner the accounts database names", async () => {
     signInOwner();
     findOwner.mockResolvedValue({ customerId: OWNER_CUSTOMER, personId: "p0000000-0000-4000-8000-0000000000cc" });

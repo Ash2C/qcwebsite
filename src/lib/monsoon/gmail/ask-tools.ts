@@ -60,7 +60,10 @@ const FAILURES: Record<GmailError, string> = {
   failed: "Gmail could not complete that request.",
 };
 
-const BARE_ADDRESS = /^[^\s@<>,"()]+@[^\s@<>,"()]+$/;
+// Strict: the contact address goes into the Gmail query, so no braces, colons or spaces.
+const CONTACT_ADDRESS = /^[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+$/;
+// Operators that would reach outside the normal mailbox (spam, trash, drafts, anywhere).
+const SCOPE_OPERATORS = /(^|\s)-?(in|is|label):\S*/gi;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const THREAD_ID = /^[0-9a-f]{1,32}$/i;
 
@@ -192,13 +195,17 @@ export function makeGmailAsk(deps: GmailAskDeps): GmailAsk {
 
   async function search(input: Record<string, unknown>, left: () => number): Promise<unknown> {
     const contact = requiredString(input, "contact_email").trim().toLowerCase();
-    if (!BARE_ADDRESS.test(contact) || !(await isContact(contact))) return { error: NOT_CONTACT };
-    // Grouping characters are dropped, so the extra words cannot escape the contact clause.
-    const extra = oneLine((optionalString(input, "query") ?? "").replace(/[{}()"]/g, " ")).slice(0, MAX_QUERY);
+    if (!CONTACT_ADDRESS.test(contact) || !(await isContact(contact))) return { error: NOT_CONTACT };
+    // Grouping characters are dropped, so the extra words cannot escape the contact clause, and
+    // in:/is:/label: are dropped, so they cannot reach spam, trash or drafts.
+    const extra = oneLine(
+      (optionalString(input, "query") ?? "").replace(/[{}()"]/g, " ").replace(SCOPE_OPERATORS, " "),
+    ).slice(0, MAX_QUERY);
     const after = gmailDate(optionalString(input, "from_date"));
     const before = gmailDate(optionalString(input, "to_date"));
     const q = [
       `{from:${contact} to:${contact} cc:${contact}}`,
+      "-in:drafts",
       extra ? `(${extra})` : "",
       after ? `after:${after}` : "",
       before ? `before:${before}` : "",
@@ -208,14 +215,34 @@ export function makeGmailAsk(deps: GmailAskDeps): GmailAsk {
 
     const token = await deps.token(left());
     const listed = await gmail.listMessages(token, q, undefined, left());
-    // Gmail lists newest first: the first id seen for a thread is its newest matching message.
-    const newest = new Map<string, string>();
+    // Gmail lists newest first: a thread's ids are in that order, the first its newest match.
+    const byThread = new Map<string, string[]>();
     for (const id of listed.ids) {
       const t = listed.threadIdsById[id];
-      if (t && !newest.has(t)) newest.set(t, id);
-      if (newest.size >= MAX_THREADS) break;
+      if (!t) continue;
+      if (!byThread.has(t)) {
+        if (byThread.size >= MAX_THREADS) continue;
+        byThread.set(t, []);
+      }
+      byThread.get(t)!.push(id);
     }
-    const messages = await Promise.all([...newest.values()].map((id) => gmail.getMessage(token, id, "full", left())));
+    const lists = [...byThread.values()];
+    const fetch = (id: string) => gmail.getMessage(token, id, "full", left());
+    const isDraft = (m: GmailMessage) => m.labelIds.includes("DRAFT");
+    // At most MAX_THREADS message fetches in all: one per thread, then spare ones past drafts.
+    let budget = MAX_THREADS - lists.length;
+    const first = await Promise.all(lists.map((ids) => fetch(ids[0])));
+    const messages: GmailMessage[] = [];
+    for (const [i, ids] of lists.entries()) {
+      // An unsaved draft is never shown as mail: move on to the thread's next message, or drop it.
+      let m = first[i];
+      let next = 1;
+      while (isDraft(m) && next < ids.length && budget > 0) {
+        budget -= 1;
+        m = await fetch(ids[next++]);
+      }
+      if (!isDraft(m)) messages.push(m);
+    }
     const threads = [];
     for (const m of messages) {
       const participants = participantsOf(m);

@@ -86,7 +86,7 @@ describe("makeGmailAsk", () => {
       });
       const q = s.gmail.listMessages.mock.calls[0][1] as string;
       expect(q).toContain("from:jane@acme.com");
-      expect(q.startsWith("{from:jane@acme.com to:jane@acme.com cc:jane@acme.com} (")).toBe(true);
+      expect(q.startsWith("{from:jane@acme.com to:jane@acme.com cc:jane@acme.com} -in:drafts (")).toBe(true);
       expect(q).not.toMatch(/\}.*\}/); // the extra words cannot close the contact clause
       expect(q).toContain("after:2026/11/01");
       expect(q).toContain("before:2026/11/30");
@@ -123,7 +123,51 @@ describe("makeGmailAsk", () => {
       expect(await s.run("search_email", { contact_email: "jane@acme.com" })).toEqual({ threads: [] });
     });
 
+    it("leaves drafts out of the query, and skips a draft listed first for a thread", async () => {
+      const draft = msg("d1", "aa01", { from: "vincent@01.co", to: "jane@acme.com" }, "unsaved draft text", ["DRAFT"]);
+      const all = [draft, ...janeThread];
+      const s = setup({
+        listMessages: vi.fn(async () => ({ ids: ["d1", "m2", "m1"], threadIdsById: { d1: "aa01", m1: "aa01", m2: "aa01" } })),
+        getMessage: vi.fn(async (_t: string, id: string) => all.find((m) => m.id === id)!),
+      });
+      const out = await s.run("search_email", { contact_email: "jane@acme.com" });
+      expect(s.gmail.listMessages.mock.calls[0][1]).toContain("-in:drafts");
+      expect(out).toEqual({ threads: [expect.objectContaining({ thread_id: "aa01", snippet: "Hi Jane" })] });
+      expect(JSON.stringify(out)).not.toContain("unsaved draft text");
+      expect(s.gmail.getMessage.mock.calls.map((c) => c[1])).toEqual(["d1", "m2"]);
+    });
+
+    it("drops a draft-led thread rather than go past 11 Gmail calls", async () => {
+      const ids = Array.from({ length: 20 }, (_, i) => `x${i}`);
+      // Ten threads; every thread's newest listed id is a draft, the second one is mail.
+      const threadIdsById = Object.fromEntries(ids.map((id, i) => [id, `c${i % 10}`]));
+      const s = setup({
+        listMessages: vi.fn(async () => ({ ids, threadIdsById })),
+        getMessage: vi.fn(async (_t: string, id: string) =>
+          msg(id, threadIdsById[id], { from: "jane@acme.com", to: "vincent@01.co" }, "t", Number(id.slice(1)) < 10 ? ["DRAFT"] : ["INBOX"]),
+        ),
+      });
+      expect(await s.run("search_email", { contact_email: "jane@acme.com" })).toEqual({ threads: [] });
+      expect(gmailCalls(s.gmail)).toBe(11);
+    });
+
+    it("refuses a contact address with query syntax in it, with no Gmail call", async () => {
+      const s = setup({}, {});
+      s.allowed.mockResolvedValue(new Set([...ALLOWED, "a@b}or{c"]));
+      expect(await s.run("search_email", { contact_email: "a@b}OR{c" })).toHaveProperty("error");
+      expect(await s.run("search_email", { contact_email: "jane@acme.com:x" })).toHaveProperty("error");
+      expect(gmailCalls(s.gmail)).toBe(0);
+    });
+
+    it("strips in:, is: and label: from the extra words", async () => {
+      const s = setup();
+      await s.run("search_email", { contact_email: "jane@acme.com", query: "deck IN:spam is:trash -in:trash Label:x in:anywhere terms" });
+      const q = s.gmail.listMessages.mock.calls[0][1] as string;
+      expect(q).toBe("{from:jane@acme.com to:jane@acme.com cc:jane@acme.com} -in:drafts (deck terms)");
+    });
+
     it("refuses a malformed date before calling Gmail", async () => {
+
       const s = setup();
       expect(await s.run("search_email", { contact_email: "jane@acme.com", from_date: "2026-02-31" })).toHaveProperty("error");
       expect(gmailCalls(s.gmail)).toBe(0);
