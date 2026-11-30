@@ -305,3 +305,39 @@ describe("useAsk on the desktop layout", () => {
     expect(onView).not.toHaveBeenCalled();
   });
 });
+
+describe("useAsk and a group of changes", () => {
+  const GROUP = { title: "Move 2 contacts to Engaged", proposals: [{ proposal: { kind: "move_stage", memberId: "m1" }, signature: "s1" }, { proposal: { kind: "move_stage", memberId: "m2" }, signature: "s2" }] };
+
+  it("stores a group on the answer turn as an open card with every contact ticked", async () => {
+    m.askCrm.mockResolvedValueOnce(answer("Two are on the card.", { bulk: GROUP }));
+    const { result } = setup({ turns: [], draft: "Move them" });
+    await act(async () => {
+      await result.current.ask.send();
+    });
+    const bulk = result.current.state.turns[1].bulk!;
+    expect(bulk).toMatchObject({ title: "Move 2 contacts to Engaged", state: "open" });
+    expect(bulk.items.map((i) => [i.signed.signature, i.checked])).toEqual([["s1", true], ["s2", true]]);
+    expect(bulk.id).toMatch(/[0-9a-f-]{36}/);
+  });
+
+  it("a reply without a group stores none", async () => {
+    m.askCrm.mockResolvedValueOnce(answer("Hi."));
+    const { result } = setup({ turns: [], draft: "Hello" });
+    await act(async () => {
+      await result.current.ask.send();
+    });
+    expect("bulk" in result.current.state.turns[1]).toBe(false);
+  });
+
+  it("nothing is asked while a group is being saved", async () => {
+    const saving = { id: "b", title: "x", state: "working" as const, items: [] };
+    const { result } = setup({ turns: [{ id: "a", role: "assistant", content: "Two.", bulk: saving }], draft: "Another question" });
+    let out!: AskOutcome;
+    await act(async () => {
+      out = await result.current.ask.send();
+    });
+    expect(out).toEqual({ ok: false, reason: "busy" });
+    expect(m.askCrm).not.toHaveBeenCalled();
+  });
+});

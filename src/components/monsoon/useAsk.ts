@@ -6,6 +6,7 @@ import type { View } from "@/lib/monsoon/ask/show";
 import type { Caption } from "@/lib/monsoon/ask/speech";
 import { claudeFailureText } from "./claudeFailure";
 import { askCrm, type EstateInfo } from "./api";
+import { bulkFromGroup } from "./BulkCard";
 import type { AskCard } from "./useCardConfirm";
 import type { AskState, AskTurn, AskViewing } from "./AskPanel";
 
@@ -97,7 +98,8 @@ export function useAsk(args: {
     lengthRef.current = state.turns.length;
   }, [state.turns.length]);
 
-  const working = state.turns.some((t) => t.cards?.some((c: AskCard) => c.state === "working"));
+  // A change being saved: one card, or a card for several contacts.
+  const working = state.turns.some((t) => t.cards?.some((c: AskCard) => c.state === "working") || t.bulk?.state === "working");
 
   /** text undefined sends the draft and empties it; a given text leaves the draft alone. */
   async function send(text?: string, opts?: { spoken?: boolean; sound?: boolean }): Promise<AskOutcome> {
@@ -151,7 +153,7 @@ ${prev.draft}`).slice(0, MAX_DRAFT),
         return { ok: false, reason: "unauthorized" };
       }
       if (res.status === 200 && res.body && "answer" in res.body) {
-        const { answer, refs, proposals, research, audio, captions, view } = res.body;
+        const { answer, refs, proposals, research, audio, captions, view, bulk } = res.body;
         const viewState = view && deskRef.current.onView ? deskRef.current.onView(view, estate.key) : "dropped";
         const cards: AskCard[] = (proposals ?? []).map((signed) => ({
           id: crypto.randomUUID(),
@@ -168,6 +170,7 @@ ${prev.draft}`).slice(0, MAX_DRAFT),
           ...(research ? { research } : {}),
           ...(opts?.spoken ? { spoken: true } : {}),
           ...(view && viewState !== "dropped" ? { view, viewState } : {}),
+          ...(bulk ? { bulk: bulkFromGroup(crypto.randomUUID(), bulk) } : {}),
         };
         onChange((prev) => ({ ...prev, turns: [...prev.turns, reply] }));
         return { ok: true, turn: reply, audio: audio ?? null, captions: captions ?? [] };

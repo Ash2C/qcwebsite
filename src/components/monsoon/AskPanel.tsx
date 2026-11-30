@@ -1,15 +1,17 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { SignedProposal } from "@/lib/monsoon/ask/proposal";
 import type { View } from "@/lib/monsoon/ask/show";
 import type { Ref, ResearchOffer } from "@/lib/monsoon/ask/tools";
 import MonsoonLoader from "./MonsoonLoader";
-import { sendAskFeedback, type EstateInfo } from "./api";
+import { actOnCrmBatch, sendAskFeedback, type EstateInfo } from "./api";
+import BulkCard, { isSaved, type AskBulk } from "./BulkCard";
 import ChangeCard, { describeChange } from "./ChangeCard";
 import type { ContactTarget } from "./ContactsPanel";
 import { card as cardClass, primaryButton, secondaryButton } from "./styles";
 import { MAX_DRAFT, type useAsk } from "./useAsk";
-import { useCardConfirm, type AskCard } from "./useCardConfirm";
+import { EXPIRED, SAVE_FAILURE, useCardConfirm, type AskCard } from "./useCardConfirm";
 import { useDictation } from "./useDictation";
 
 export { localDate } from "./useAsk";
@@ -26,6 +28,8 @@ export type AskTurn = {
   rating?: "up" | "down";
   /** The question was spoken and this answer came back for speaking. */
   spoken?: boolean;
+  /** One change prepared for several contacts, confirmed with one tap. */
+  bulk?: AskBulk;
   /** Desktop layout: what this answer put in the left pane. */
   view?: View;
   /** `applied`: the left pane shows it. `held`: showing it would have lost unsaved typing; it waits for Show. */
@@ -160,6 +164,8 @@ export default function AskPanel({
   starters,
   onSendTaken,
   onShowView,
+  onBulkDone,
+  onStageMoved,
 }: {
   /** The request logic, owned by the parent; built from the same estate, state and viewing. */
   ask: ReturnType<typeof useAsk>;
@@ -202,6 +208,10 @@ export default function AskPanel({
   onSendTaken?: () => void;
   /** Show on a held view (see AskTurn.viewState): the parent puts it in the left pane. */
   onShowView?: (turnId: string) => void;
+  /** A card for several contacts was confirmed: the proposals that were saved. */
+  onBulkDone?: (applied: SignedProposal[]) => void;
+  /** A single stage change was confirmed in Ask. */
+  onStageMoved?: (memberId: string, toStage: string) => void;
 }) {
   const standing = starters ?? SUGGESTIONS;
   // The microphone uses the browser's speech recognition, which hands over text only. Where the
@@ -225,7 +235,7 @@ export default function AskPanel({
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  const working = state.turns.some((t) => t.cards?.some((c) => c.state === "working"));
+  const working = state.turns.some((t) => t.cards?.some((c) => c.state === "working") || t.bulk?.state === "working");
   const busy = asking || working;
 
   useEffect(() => {
@@ -323,11 +333,85 @@ export default function AskPanel({
     patch: patchCard,
     generation: ask.generation,
     onUnauthorized,
-    onDone: (_card, message) => {
+    onDone: (card, message) => {
       addNote(`Change confirmed: ${message}`);
       onChanged?.();
+      const p = card.signed.proposal;
+      if (p.kind === "move_stage" && /^Done\./.test(message)) onStageMoved?.(p.memberId, p.toStage);
     },
   });
+
+  // --- A change for several contacts: one card, one Confirm ---------------------------------------
+  function patchBulk(id: string, fn: (b: AskBulk) => AskBulk) {
+    onChange((prev) => ({ ...prev, turns: prev.turns.map((t) => (t.bulk && t.bulk.id === id ? { ...t, bulk: fn(t.bulk) } : t)) }));
+  }
+  // The latest conversation, for a Confirm tapped on a render that is no longer the newest.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  function currentBulk(id: string): AskBulk | undefined {
+    return stateRef.current.turns.find((t) => t.bulk?.id === id)?.bulk;
+  }
+  const bulkInFlight = useRef(new Set<string>());
+
+  async function confirmBulk(id: string) {
+    const bulk = currentBulk(id);
+    // A ref guard stops a double tap; the card's state stops a second confirm.
+    if (!bulk || bulk.state !== "open" || bulkInFlight.current.has(id) || blocked) return;
+    const sent = bulk.items.map((item, index) => ({ item, index })).filter((x) => x.item.checked);
+    if (sent.length === 0) return;
+    bulkInFlight.current.add(id);
+    const gen = ask.generation();
+    patchBulk(id, (b) => ({ ...b, state: "working", message: undefined }));
+    const reopen = (message: string) => patchBulk(id, (b) => ({ ...b, state: "open", message }));
+    try {
+      const res = await actOnCrmBatch({
+        estate: estate.key,
+        batch: sent.map(({ item }) => ({ proposal: item.signed.proposal, signature: item.signed.signature })),
+      });
+      // The CRM changed or the conversation was cleared meanwhile: the card is gone.
+      if (gen !== ask.generation()) return;
+      if (res.status === 200 && res.body && "results" in res.body && Array.isArray(res.body.results) && res.body.results.length === sent.length) {
+        const results = res.body.results;
+        patchBulk(id, (b) => ({
+          ...b,
+          state: "done",
+          message: undefined,
+          items: b.items.map((item, index) => {
+            const at = sent.findIndex((x) => x.index === index);
+            return at === -1 ? item : { ...item, result: results[at] };
+          }),
+        }));
+        const applied = sent.filter((_, at) => isSaved(results[at].status)).map(({ item }) => item.signed);
+        addNote(`Changes confirmed: ${bulk.title}. ${applied.length} of ${sent.length} saved.`);
+        if (applied.length > 0) {
+          onChanged?.();
+          onBulkDone?.(applied);
+        }
+      } else if (res.status === 401) {
+        patchBulk(id, (b) => ({ ...b, state: "open" }));
+        onUnauthorized();
+      } else if (res.status === 403) {
+        patchBulk(id, (b) => ({ ...b, state: "failed", message: EXPIRED }));
+      } else {
+        reopen(SAVE_FAILURE);
+      }
+    } catch {
+      if (gen === ask.generation()) reopen(SAVE_FAILURE);
+    } finally {
+      bulkInFlight.current.delete(id);
+    }
+  }
+
+  function cancelBulk(id: string) {
+    const bulk = currentBulk(id);
+    if (!bulk || bulk.state !== "open" || bulkInFlight.current.has(id)) return;
+    patchBulk(id, (b) => ({ ...b, state: "cancelled", message: undefined }));
+    addNote(`Changes cancelled: ${bulk.title}`);
+  }
+
+  function toggleBulk(id: string, index: number) {
+    patchBulk(id, (b) => (b.state === "open" ? { ...b, items: b.items.map((item, i) => (i === index ? { ...item, checked: !item.checked } : item)) } : b));
+  }
 
   function cancel(c: AskCard) {
     if (currentState(c.id) !== "open" || isConfirming(c.id)) return;
@@ -437,6 +521,15 @@ export default function AskPanel({
                   Run research
                 </button>
               </div>
+            ) : null}
+            {t.bulk ? (
+              <BulkCard
+                bulk={t.bulk}
+                onToggle={(index) => toggleBulk(t.bulk!.id, index)}
+                onConfirm={() => void confirmBulk(t.bulk!.id)}
+                onCancel={() => cancelBulk(t.bulk!.id)}
+                blocked={blocked}
+              />
             ) : null}
             {t.cards?.map((c) => (
               <ChangeCard

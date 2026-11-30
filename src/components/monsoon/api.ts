@@ -225,6 +225,20 @@ export async function actOnCrm(body: {
   );
 }
 
+/** Confirms a change prepared for several contacts: each proposal is verified and applied on its own. */
+export async function actOnCrmBatch(body: {
+  estate: string;
+  batch: { proposal: SignedProposal["proposal"]; signature: string }[];
+}): Promise<ApiResult<{ results: { status: string; message: string }[] } | { error: string }>> {
+  return parse(
+    await request(
+      "/api/monsoon/act",
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+      TIMEOUT_MS.standard,
+    ),
+  );
+}
+
 export type ProposeBody = {
   estate: string;
   kind: "add_note" | "move_stage" | "set_next_action" | "set_priority" | "set_role" | "update_details";

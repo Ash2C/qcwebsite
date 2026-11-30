@@ -8,7 +8,7 @@ import RealAskPanel, { DESKTOP_STARTERS, DESKTOP_STARTERS_NO_TODOS, EMPTY_ASK, l
 import { useAsk } from "./useAsk";
 import * as api from "./api";
 
-vi.mock("./api", () => ({ askCrm: vi.fn(), actOnCrm: vi.fn(), sendAskFeedback: vi.fn() }));
+vi.mock("./api", () => ({ askCrm: vi.fn(), actOnCrm: vi.fn(), actOnCrmBatch: vi.fn(), sendAskFeedback: vi.fn() }));
 const m = vi.mocked(api);
 
 // The panel as the app mounts it: the request logic (useAsk) built from the same props, passed in.
@@ -1283,5 +1283,123 @@ describe("action notes", () => {
     unmount();
     render(<Notes initial={turns(undefined, true)} />);
     expect(screen.queryByTestId("action-note")).not.toBeInTheDocument();
+  });
+});
+
+describe("bulk card", () => {
+  const stage = (memberId: string, memberName: string) => ({
+    proposal: { kind: "move_stage", customer: "c", estate: "traxo", memberId, memberKind: "person", memberName, company: null, about: null, fromStage: "lead", toStage: "in_talks", expires: 1 },
+    signature: `sig-${memberId}`,
+  });
+  const GROUP = { title: "Move 2 contacts to In talks", proposals: [stage("m1", "Jane Tan"), stage("m2", "Ravi Patel")] };
+  const withBulk = () => ({ status: 200, body: { answer: "Two are on the card.", refs: [], proposals: [], bulk: GROUP } }) as never;
+  const results = (...statuses: string[]) => ({ status: 200, body: { results: statuses.map((s) => ({ status: s, message: `${s} message` })) } }) as never;
+
+  function Bulk({ onChanged, onBulkDone, blocked }: { onChanged?: () => void; onBulkDone?: (applied: unknown[]) => void; blocked?: boolean }) {
+    const [state, setState] = useState<AskState>(EMPTY_ASK);
+    return <AskPanel estate={ESTATE} state={state} onChange={setState} onUnauthorized={() => {}} onChanged={onChanged} onBulkDone={onBulkDone} blocked={blocked} />;
+  }
+  async function showCard(user: User) {
+    m.askCrm.mockResolvedValue(withBulk());
+    await ask(user, "Move them to in talks");
+    await screen.findByText("Move 2 contacts to In talks");
+  }
+
+  it("Confirm sends only the ticked proposals, once, and each row shows its result", async () => {
+    const user = userEvent.setup();
+    const onChanged = vi.fn();
+    const onBulkDone = vi.fn();
+    let release!: (v: never) => void;
+    m.actOnCrmBatch.mockImplementationOnce(() => new Promise((r) => (release = r as never)));
+    render(<Bulk onChanged={onChanged} onBulkDone={onBulkDone} />);
+    await showCard(user);
+    await user.click(screen.getByRole("checkbox", { name: "Ravi Patel" }));
+    const confirm = screen.getByRole("button", { name: "Confirm 1" });
+    await user.click(confirm);
+    await user.click(confirm);
+    expect(m.actOnCrmBatch).toHaveBeenCalledTimes(1);
+    expect(m.actOnCrmBatch).toHaveBeenCalledWith({ estate: "traxo", batch: [GROUP.proposals[0]] });
+    // While it saves, nothing else can be asked.
+    expect(screen.getByRole("button", { name: "Send question" })).toBeDisabled();
+    await act(async () => release(results("moved")));
+    expect(await screen.findByText("moved message")).toBeInTheDocument();
+    expect(screen.getByText("Left out.")).toBeInTheDocument();
+    expect(screen.getByText("1 of 1 saved")).toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(onBulkDone).toHaveBeenCalledWith([GROUP.proposals[0]]);
+  });
+
+  it("reports only what was saved, and nothing when none was", async () => {
+    const user = userEvent.setup();
+    const onChanged = vi.fn();
+    const onBulkDone = vi.fn();
+    m.actOnCrmBatch.mockResolvedValue(results("changed", "moved"));
+    render(<Bulk onChanged={onChanged} onBulkDone={onBulkDone} />);
+    await showCard(user);
+    await user.click(screen.getByRole("button", { name: "Confirm 2" }));
+    expect(await screen.findByText("1 of 2 saved")).toBeInTheDocument();
+    expect(onBulkDone).toHaveBeenCalledWith([GROUP.proposals[1]]);
+
+    cleanup();
+    onChanged.mockClear();
+    onBulkDone.mockClear();
+    m.actOnCrmBatch.mockResolvedValue(results("changed", "missing"));
+    render(<Bulk onChanged={onChanged} onBulkDone={onBulkDone} />);
+    await showCard(user);
+    await user.click(screen.getByRole("button", { name: "Confirm 2" }));
+    expect(await screen.findByText("0 of 2 saved")).toBeInTheDocument();
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(onBulkDone).not.toHaveBeenCalled();
+  });
+
+  it("a failed request leaves the card open with the same ticks and says so", async () => {
+    const user = userEvent.setup();
+    m.actOnCrmBatch.mockResolvedValue({ status: 500, body: { error: "x" } } as never);
+    render(<Bulk />);
+    await showCard(user);
+    await user.click(screen.getByRole("checkbox", { name: "Ravi Patel" }));
+    await user.click(screen.getByRole("button", { name: "Confirm 1" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save. Check signal and try again.");
+    expect(screen.getByRole("checkbox", { name: "Jane Tan" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Ravi Patel" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Confirm 1" })).toBeEnabled();
+  });
+
+  it("an expired batch marks the card failed", async () => {
+    const user = userEvent.setup();
+    m.actOnCrmBatch.mockResolvedValue({ status: 403, body: { error: "expired" } } as never);
+    render(<Bulk />);
+    await showCard(user);
+    await user.click(screen.getByRole("button", { name: "Confirm 2" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("This change has expired. Ask again.");
+    expect(screen.queryByRole("button", { name: /Confirm/ })).not.toBeInTheDocument();
+  });
+
+  it("Cancel sends nothing and the card says Cancelled", async () => {
+    const user = userEvent.setup();
+    render(<Bulk />);
+    await showCard(user);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("Cancelled.")).toBeInTheDocument();
+    expect(m.actOnCrmBatch).not.toHaveBeenCalled();
+  });
+
+  it("Confirm waits while the page is busy", async () => {
+    const user = userEvent.setup();
+    render(<Bulk blocked />);
+    m.askCrm.mockResolvedValue(withBulk());
+    // Blocked: the question cannot be sent from the box, so the card is put there directly.
+    cleanup();
+    function Seeded() {
+      const [state, setState] = useState<AskState>({
+        turns: [{ id: "a", role: "assistant", content: "Two.", bulk: { id: "b", title: GROUP.title, state: "open", items: GROUP.proposals.map((signed) => ({ signed: signed as never, checked: true })) } }],
+        draft: "",
+      });
+      return <AskPanel estate={ESTATE} state={state} onChange={setState} onUnauthorized={() => {}} blocked />;
+    }
+    render(<Seeded />);
+    expect(screen.getByRole("button", { name: "Confirm 2" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Confirm 2" }));
+    expect(m.actOnCrmBatch).not.toHaveBeenCalled();
   });
 });
