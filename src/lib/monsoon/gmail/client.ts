@@ -22,6 +22,8 @@ export type GmailMessage = {
   threadId: string;
   headers: Record<GmailHeaderName, string>;
   text: string;
+  /** Gmail label ids, e.g. "DRAFT", "SENT", "INBOX". */
+  labelIds: string[];
 };
 
 const HEADER_NAMES: GmailHeaderName[] = ["from", "to", "cc", "date", "subject", "message-id"];
@@ -191,7 +193,8 @@ function toMessage(raw: Record<string, unknown>, withText: boolean): GmailMessag
     const name = str(h.name).toLowerCase() as GmailHeaderName;
     if (HEADER_NAMES.includes(name) && !headers[name]) headers[name] = str(h.value);
   }
-  return { id: str(raw.id), threadId: str(raw.threadId), headers, text: withText ? plainText(raw.payload) : "" };
+  const labelIds = Array.isArray(raw.labelIds) ? raw.labelIds.filter((l): l is string => typeof l === "string") : [];
+  return { id: str(raw.id), threadId: str(raw.threadId), headers, text: withText ? plainText(raw.payload) : "", labelIds };
 }
 
 export async function getMessage(

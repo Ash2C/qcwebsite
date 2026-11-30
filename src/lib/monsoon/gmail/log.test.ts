@@ -11,6 +11,7 @@ function msg(h: Partial<GmailMessage["headers"]>, text = ""): GmailMessage {
     threadId: "t1",
     headers: { from: "", to: "", cc: "", date: "", subject: "", "message-id": "", ...h },
     text,
+    labelIds: [],
   };
 }
 

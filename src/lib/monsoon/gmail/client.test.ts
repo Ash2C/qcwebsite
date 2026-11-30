@@ -91,6 +91,7 @@ describe("Gmail calls", () => {
     const { fn, calls } = fake(200, {
       id: "m1",
       threadId: "t1",
+      labelIds: ["DRAFT", 7],
       payload: { headers: [{ name: "From", value: "a@x.io" }, { name: "Message-ID", value: "<m@x>" }, { name: "X-Other", value: "no" }] },
     });
     const m = await getMessage("tok", "m1", "metadata", 1000, fn);
@@ -99,6 +100,7 @@ describe("Gmail calls", () => {
       threadId: "t1",
       headers: { from: "a@x.io", to: "", cc: "", date: "", subject: "", "message-id": "<m@x>" },
       text: "",
+      labelIds: ["DRAFT"],
     });
     const u = new URL(calls[0].url);
     expect(u.pathname).toBe("/gmail/v1/users/me/messages/m1");
