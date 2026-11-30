@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "pg";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { hashToken, verifyPasscode } from "@/lib/monsoon/accounts/crypto";
 import { makeAccountsTestDb, makeTestDb, testRoleName } from "@/lib/monsoon/testing/db";
 import { runAdmin } from "./admin-commands";
+import { buildConsentUrl, checkCallback } from "./gmail-oauth";
 
 const db = makeAccountsTestDb();
 const STAGES = JSON.stringify([
@@ -605,6 +606,91 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     });
   });
 
+  describe("gmail", () => {
+    const TOKEN = "rt-secret-token-123";
+    const consent = (profileAddress: string) => ({
+      gmailConsent: vi.fn(async () => ({ refreshToken: TOKEN, accessToken: "at-1" })),
+      gmail: { getProfile: vi.fn(async () => ({ emailAddress: profileAddress, historyId: "1" })) },
+    });
+    const gmailRows = async () => (await client.query("SELECT pipeline_key, mailbox, refresh_token_enc FROM gmail_link")).rows;
+
+    beforeEach(async () => {
+      vi.stubEnv("MONSOON_MASTER_KEY", Buffer.alloc(32, 9).toString("base64"));
+      vi.stubEnv("GMAIL_OAUTH_CLIENT_ID_ZEROONE", "cid");
+      vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET_ZEROONE", "csecret");
+      await run(["customer", "add", "quantcloud", "Quantcloud"]);
+      await run(["person", "add", "quantcloud", "Vincent", "VF"]);
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it("refuses a different signed-in account and stores nothing", async () => {
+      expect(await run(["gmail", "connect", "zeroone"], consent("other@01.co"))).toBe(1);
+      expect(text()).toContain("Refused: signed in as another account.");
+      expect(await gmailRows()).toEqual([]);
+      expect(text()).not.toContain(TOKEN);
+    });
+
+    it("connects the configured address, saves the row and records activity", async () => {
+      expect(await run(["gmail", "connect", "zeroone"], consent("vincent@01.co"))).toBe(0);
+      expect(text()).toContain("Gmail connected: vincent@01.co -> zeroone.");
+      const rows = await gmailRows();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ pipeline_key: "zeroone", mailbox: "vincent@01.co" });
+      expect(rows[0].refresh_token_enc).not.toContain(TOKEN);
+      const a = await client.query("SELECT pipeline_key, action FROM activity WHERE action = 'gmail'");
+      expect(a.rows).toEqual([{ pipeline_key: "zeroone", action: "gmail" }]);
+    });
+
+    it("refuses a pipeline with no configured mailbox, before consent", async () => {
+      const deps = consent("vincent@01.co");
+      expect(await run(["gmail", "connect", "traxo"], deps)).toBe(1);
+      expect(text()).toContain("Refused: no mailbox configured for traxo.");
+      expect(deps.gmailConsent).not.toHaveBeenCalled();
+    });
+
+    it("refuses before consent when no OAuth client is configured", async () => {
+      vi.stubEnv("GMAIL_OAUTH_CLIENT_ID_ZEROONE", "");
+      const deps = consent("vincent@01.co");
+      expect(await run(["gmail", "connect", "zeroone"], deps)).toBe(1);
+      expect(text()).toContain("Refused: no OAuth client configured for zeroone.");
+      expect(deps.gmailConsent).not.toHaveBeenCalled();
+    });
+
+    it("status never shows the token; disconnect twice gives both messages", async () => {
+      await run(["gmail", "status"]);
+      expect(text()).toContain("zeroone | vincent@01.co | Not connected");
+      await run(["gmail", "connect", "zeroone"], consent("vincent@01.co"));
+      await run(["gmail", "status"]);
+      expect(text()).toContain("zeroone | vincent@01.co | Connected");
+      expect(text()).not.toContain(TOKEN);
+      expect(text()).not.toMatch(/k1\./);
+      expect(await run(["gmail", "disconnect", "zeroone"])).toBe(0);
+      expect(text()).toBe("Gmail disconnected.");
+      expect(await run(["gmail", "disconnect", "zeroone"])).toBe(0);
+      expect(text()).toBe("Gmail was not connected.");
+    });
+
+    it("sync validates --days and prints one line per report", async () => {
+      for (const bad of ["120", "0", "x", "1.5"]) expect(await run(["gmail", "sync", "--days", bad])).toBe(1);
+      expect(await run(["gmail", "sync", "--days"])).toBe(1);
+      const syncForOwner = vi.fn(async () => [
+        { pipelineKey: "zeroone", scanned: 5, logged: 2, skipped: 3, stoppedEarly: false },
+        { pipelineKey: "traxo", skipped: "busy" as const },
+        { pipelineKey: "x", scanned: 0, logged: 0, skipped: 0, stoppedEarly: true, error: "token_rejected" as const },
+      ]);
+      expect(await run(["gmail", "sync", "--days", "7"], { gmail: { syncForOwner } })).toBe(0);
+      expect(syncForOwner).toHaveBeenCalledWith({ lookbackDays: 7 });
+      expect(lines).toEqual([
+        "zeroone | scanned 5 | logged 2 | skipped 3",
+        "traxo | busy",
+        "x | scanned 0 | logged 0 | skipped 0 | stopped early | error token_rejected",
+      ]);
+      const none = vi.fn(async () => ({ skipped: "not_connected" as const }));
+      expect(await run(["gmail", "sync"], { gmail: { syncForOwner: none } })).toBe(0);
+      expect(text()).toBe("Gmail not connected.");
+    });
+  });
+
   it("unknown command prints usage and exits 1", async () => {
     expect(await run(["bogus"])).toBe(1);
     expect(text()).toMatch(/usage/i);
@@ -616,5 +702,30 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       expect(src).not.toContain("MONSOON_MASTER_KEY");
       expect(src).not.toMatch(/\bDELETE\b/i);
     }
+  });
+});
+
+describe("gmail consent helpers", () => {
+  it("builds a consent URL with both scopes, offline access, the hint, state and PKCE", () => {
+    const u = new URL(
+      buildConsentUrl({ clientId: "cid", redirectUri: "http://127.0.0.1:5555/callback", loginHint: "vincent@01.co", state: "st", codeChallenge: "ch" }),
+    );
+    expect(u.searchParams.get("scope")).toBe(
+      "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose",
+    );
+    expect(u.searchParams.get("access_type")).toBe("offline");
+    expect(u.searchParams.get("prompt")).toBe("consent");
+    expect(u.searchParams.get("login_hint")).toBe("vincent@01.co");
+    expect(u.searchParams.get("state")).toBe("st");
+    expect(u.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(u.searchParams.get("redirect_uri")).toBe("http://127.0.0.1:5555/callback");
+  });
+
+  it("accepts only a callback whose state matches and that carries a code", () => {
+    expect(checkCallback(new URLSearchParams("state=abc&code=c1"), "abc")).toEqual({ code: "c1" });
+    expect(checkCallback(new URLSearchParams("state=abd&code=c1"), "abc")).toHaveProperty("error");
+    expect(checkCallback(new URLSearchParams("code=c1"), "abc")).toHaveProperty("error");
+    expect(checkCallback(new URLSearchParams("state=abc&error=access_denied"), "abc")).toHaveProperty("error");
+    expect(checkCallback(new URLSearchParams("state=abc"), "abc")).toHaveProperty("error");
   });
 });

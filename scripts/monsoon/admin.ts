@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Client } from "pg";
 import { clientConfig } from "../../src/lib/monsoon/db";
 import { runAdmin } from "./admin-commands";
+import { gmailConsent } from "./gmail-oauth";
 
 function loadEnvFile(path: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -37,6 +38,10 @@ async function main(): Promise<number> {
   const caPath = join(dir, "supabase-ca-2021.crt");
   if (!process.env.MONSOON_DB_CA_CERT && existsSync(caPath)) process.env.MONSOON_DB_CA_CERT = readFileSync(caPath, "utf8");
 
+  // `gmail sync` reads the accounts database address from env. The secrets the Gmail commands need
+  // (the encryption key, GMAIL_OAUTH_CLIENT_*) come from the shell only; this file never loads them.
+  if (process.argv[2] === "gmail") process.env.MONSOON_ACCOUNTS_DATABASE_URL ??= url;
+
   const db = new Client(clientConfig(url));
   try {
     await db.connect();
@@ -49,6 +54,7 @@ async function main(): Promise<number> {
       db,
       out: (l) => console.log(l),
       env: process.env,
+      gmailConsent,
       connectOwner: async (ownerUrl) => {
         // The setup script runs in one statement; allow it longer than the app's 10 s query limit.
         const owner = new Client({ ...clientConfig(ownerUrl), query_timeout: 60_000 });

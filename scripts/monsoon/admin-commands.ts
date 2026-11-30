@@ -7,6 +7,10 @@ import { join } from "node:path";
 import type { ClientBase } from "pg";
 import { POOLER_HOST, PROJECT_REF } from "../../src/lib/monsoon/accounts/address";
 import { generatePasscode, hashPasscode, hashToken, newToken } from "../../src/lib/monsoon/accounts/crypto";
+import { getProfile } from "../../src/lib/monsoon/gmail/client";
+import { findOwner, clearToken, saveToken } from "../../src/lib/monsoon/gmail/link";
+import { GMAIL_MAILBOXES, mailboxFor, oauthClientFor, type GmailMailbox } from "../../src/lib/monsoon/gmail/owner";
+import { syncForOwner } from "../../src/lib/monsoon/gmail/sync";
 import { generateSetupScript, loginAndPoliciesScript, type SetupVocabulary } from "../../src/lib/monsoon/accounts/setup-script";
 
 export type PostReply = { status: number; body: { ok?: boolean; error?: string; failure?: string } };
@@ -24,6 +28,10 @@ export interface AdminDeps {
   randomPassword?: () => string;
   /** Test-only: Postgres roles are cluster-wide, so tests give the login their own name. */
   appRole?: string;
+  /** Runs the local Google consent for a mailbox (real one: gmail-oauth.ts). */
+  gmailConsent?: (mailbox: GmailMailbox, client: { id: string; secret: string }) => Promise<{ refreshToken: string; accessToken: string }>;
+  /** Test seams for the Gmail commands; the real functions are the defaults. */
+  gmail?: { getProfile?: typeof getProfile; syncForOwner?: typeof syncForOwner };
 }
 
 const USAGE = [
@@ -40,6 +48,10 @@ const USAGE = [
   "  people <code>",
   "  suspend|resume <code>",
   "  forget <code>",
+  "  gmail connect <pipeline key>",
+  "  gmail status",
+  "  gmail disconnect <pipeline key>",
+  "  gmail sync [--days <1-90>]",
 ];
 
 const MAX_PEOPLE = 50;
@@ -522,6 +534,84 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
           throw err;
         }
         return 0;
+      }
+      case "gmail": {
+        const gmailDeps = deps.gmail ?? {};
+        if (sub === "status") {
+          parseArgs(argv.slice(2));
+          const owner = await findOwner(db);
+          for (const m of GMAIL_MAILBOXES) {
+            // Reads state columns only: the token is never selected, so it cannot be printed.
+            const r = owner
+              ? await db.query(
+                  "SELECT (refresh_token_enc IS NOT NULL) AS connected, last_run_at, last_ok_at, last_error FROM gmail_link WHERE person_id = $1 AND pipeline_key = $2",
+                  [owner.personId, m.pipelineKey],
+                )
+              : { rows: [] as Record<string, unknown>[] };
+            const row = r.rows[0] as { connected: boolean; last_run_at: Date | null; last_ok_at: Date | null; last_error: string | null } | undefined;
+            const when = (d: Date | null | undefined) => (d ? d.toISOString() : "never");
+            out(
+              `${m.pipelineKey} | ${m.address} | ${row?.connected ? "Connected" : "Not connected"} | last run ${when(row?.last_run_at)} | last OK ${when(row?.last_ok_at)} | last error ${row?.last_error ?? "none"}`,
+            );
+          }
+          return 0;
+        }
+        if (sub === "connect" || sub === "disconnect") {
+          const { pos } = parseArgs(argv.slice(2));
+          need(pos, 1);
+          if (pos.length > 1) fail("gmail " + sub + " takes one pipeline key");
+          const key = pos[0];
+          const mailbox = mailboxFor(key);
+          if (!mailbox) {
+            out(`Refused: no mailbox configured for ${key}.`);
+            return 1;
+          }
+          const owner = (await findOwner(db)) ?? fail("the Gmail owner (quantcloud / VF) is not set up");
+          if (sub === "disconnect") {
+            out((await clearToken(db, owner, key)) ? "Gmail disconnected." : "Gmail was not connected.");
+            return 0;
+          }
+          const client = oauthClientFor(mailbox!);
+          if (!client) {
+            out(`Refused: no OAuth client configured for ${key}.`);
+            return 1;
+          }
+          if (!deps.gmailConsent) return fail("gmail connect is not available here");
+          const { refreshToken, accessToken } = await deps.gmailConsent(mailbox!, client);
+          const profile = await (gmailDeps.getProfile ?? getProfile)(accessToken, 15_000);
+          if (profile.emailAddress !== mailbox!.address) {
+            out("Refused: signed in as another account.");
+            return 1;
+          }
+          await saveToken(db, owner, key, refreshToken);
+          await db.query("INSERT INTO activity (customer_id, person_id, pipeline_key, action) VALUES ($1, $2, $3, 'gmail')", [
+            owner.customerId,
+            owner.personId,
+            key,
+          ]);
+          out(`Gmail connected: ${mailbox!.address} -> ${key}.`);
+          return 0;
+        }
+        if (sub === "sync") {
+          const { flags } = parseArgs(argv.slice(2), ["--days"]);
+          const raw = flags.get("--days");
+          let days: number | undefined;
+          if (raw !== undefined) {
+            days = typeof raw === "string" && /^\d{1,3}$/.test(raw) ? Number(raw) : NaN;
+            if (!(days >= 1 && days <= 90)) fail("--days must be a whole number from 1 to 90");
+          }
+          const result = await (gmailDeps.syncForOwner ?? syncForOwner)(days !== undefined ? { lookbackDays: days } : {});
+          if (!Array.isArray(result)) {
+            out("Gmail not connected.");
+            return 0;
+          }
+          for (const r of result) {
+            if (r.skipped === "busy") out(`${r.pipelineKey} | busy`);
+            else out(`${r.pipelineKey} | scanned ${r.scanned} | logged ${r.logged} | skipped ${r.skipped}${r.stoppedEarly ? " | stopped early" : ""}${r.error ? ` | error ${r.error}` : ""}`);
+          }
+          return 0;
+        }
+        return usage(out);
       }
       default:
         return usage(out);
