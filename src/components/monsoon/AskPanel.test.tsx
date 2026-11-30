@@ -1241,3 +1241,47 @@ describe("desktop options", () => {
     expect(DESKTOP_STARTERS_NO_TODOS).toEqual(["Who should I follow up with this week?", "Summarise the pipeline", "Tell me about "]);
   });
 });
+
+describe("action notes", () => {
+  const VIEW = { kind: "todos" as const, note: "Opened To do · Overdue on the left", label: "To do · Overdue", bucket: "overdue" as const, todoIds: [] };
+  const turns = (viewState?: "applied" | "held", withView = true): AskTurn[] => [
+    { id: "u", role: "user", content: "What is overdue?" },
+    { id: "a", role: "assistant", content: "Three to-dos.", ...(withView ? { view: VIEW } : {}), ...(viewState ? { viewState } : {}) },
+  ];
+  function Notes({ initial, onShowView, blocked }: { initial: AskTurn[]; onShowView?: (id: string) => void; blocked?: boolean }) {
+    const [state, setState] = useState<AskState>({ turns: initial, draft: "" });
+    return <AskPanel estate={ESTATE} state={state} onChange={setState} onUnauthorized={() => {}} onShowView={onShowView} blocked={blocked} />;
+  }
+
+  it("an applied view shows its note above the answer", () => {
+    render(<Notes initial={turns("applied")} />);
+    const note = screen.getByTestId("action-note");
+    expect(note).toHaveTextContent("Opened To do · Overdue on the left");
+    const answerBubble = screen.getByText("Three to-dos.");
+    expect(note.compareDocumentPosition(answerBubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show" })).not.toBeInTheDocument();
+  });
+
+  it("a held view says Ready on the left with a Show button that reports the turn", async () => {
+    const user = userEvent.setup();
+    const onShowView = vi.fn();
+    render(<Notes initial={turns("held")} onShowView={onShowView} />);
+    expect(screen.getByTestId("action-note")).toHaveTextContent("Ready on the left: To do · Overdue");
+    expect(screen.queryByText("Opened To do · Overdue on the left")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show" }));
+    expect(onShowView).toHaveBeenCalledWith("a");
+  });
+
+  it("Show is disabled while blocked", () => {
+    render(<Notes initial={turns("held")} onShowView={() => {}} blocked />);
+    expect(screen.getByRole("button", { name: "Show" })).toBeDisabled();
+  });
+
+  it("a turn without a view, or with a view that was never applied or held, shows no note", () => {
+    const { unmount } = render(<Notes initial={turns(undefined, false)} />);
+    expect(screen.queryByTestId("action-note")).not.toBeInTheDocument();
+    unmount();
+    render(<Notes initial={turns(undefined, true)} />);
+    expect(screen.queryByTestId("action-note")).not.toBeInTheDocument();
+  });
+});

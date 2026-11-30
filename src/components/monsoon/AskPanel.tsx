@@ -159,6 +159,7 @@ export default function AskPanel({
   enterSends = false,
   starters,
   onSendTaken,
+  onShowView,
 }: {
   /** The request logic, owned by the parent; built from the same estate, state and viewing. */
   ask: ReturnType<typeof useAsk>;
@@ -199,6 +200,8 @@ export default function AskPanel({
   starters?: string[];
   /** The `send` request has been submitted: the parent can drop it. */
   onSendTaken?: () => void;
+  /** Show on a held view (see AskTurn.viewState): the parent puts it in the left pane. */
+  onShowView?: (turnId: string) => void;
 }) {
   const standing = starters ?? SUGGESTIONS;
   // The microphone uses the browser's speech recognition, which hands over text only. Where the
@@ -386,6 +389,26 @@ export default function AskPanel({
         )}
         {shown.map((t) => (
           <div key={t.id} className="flex flex-col gap-2">
+            {/* What this answer did in the left pane. Only a view that was applied says so; one that
+                is waiting (it would have lost unsaved typing) offers Show instead. */}
+            {t.role === "assistant" && t.view && t.viewState ? (
+              <p data-testid="action-note" className="flex items-center gap-1.5 px-1 text-[13px] font-medium text-[#0E7FA6] dark:text-[#6AE6FF]">
+                <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0">
+                  <path d="M9 6l6 6-6 6" />
+                </svg>
+                <span className="min-w-0 break-words">{t.viewState === "applied" ? t.view.note : `Ready on the left: ${t.view.label}`}</span>
+                {t.viewState === "held" ? (
+                  <button
+                    type="button"
+                    className={`${secondaryButton} !min-h-[36px] !w-auto shrink-0 px-3`}
+                    disabled={busy || blocked}
+                    onClick={() => onShowView?.(t.id)}
+                  >
+                    Show
+                  </button>
+                ) : null}
+              </p>
+            ) : null}
             <div
               className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-4 py-2.5 text-[17px] leading-snug ${
                 t.role === "user"
