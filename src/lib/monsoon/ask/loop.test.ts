@@ -548,8 +548,9 @@ describe("Granola meetings", () => {
     const s = setup([use("tu_1", "find_contacts", { query: "jane" }), text("Done.")]);
     await s.run();
     for (const req of s.calls) {
-      // Pinned from commit 36d6f89, the last one before the Granola connector.
-      expect(sha(JSON.stringify(req.tools))).toBe("c527c9608b3b15139b4b809c243eee18b2050254dda6e85617a0a1c2528a95a4");
+      // The tool list was re-pinned 2026-11-30 (list_pipeline gained priority, quiet_days and no_todo); the
+      // system prompt is still pinned from commit 36d6f89, the last one before the Granola connector.
+      expect(sha(JSON.stringify(req.tools))).toBe("f7aa532ccf3bcdbc58c151230975ab9b7a7f7dd8d7eff538a8a918de4f229823");
       expect(sha(req.system as string)).toBe("41a17365db06227e39ef44afe816d9049be7c1b08e59dd125a95785f1d51fe60");
       expect(req.system).toHaveLength(2836);
       expect(JSON.stringify(req)).not.toMatch(/granola|meeting/i);

@@ -338,6 +338,55 @@ describe.skipIf(!testDb.available)("Ask read queries (real Postgres)", () => {
     });
   });
 
+  describe("listPipeline: priority, quiet and no to-do", () => {
+    const mine = ["Hi Prio", "Low Prio", "Quiet Quinn", "Fresh Fred", "Never Ned"];
+    const ids: Record<string, string> = {};
+    const names = (rows: { name: string }[]) => rows.map((r) => r.name).filter((n) => mine.includes(n)).sort();
+
+    beforeEach(async () => {
+      for (const name of mine) ids[name] = await addMember({ person: await addPerson(name, null) }, { stage: "contacted" });
+      await db.query("UPDATE members SET priority = 'high' WHERE id = $1", [ids["Hi Prio"]]);
+      await db.query("UPDATE members SET priority = 'low' WHERE id = $1", [ids["Low Prio"]]);
+      await touch(ids["Quiet Quinn"], ago(40), "call", "Called");
+      await touch(ids["Fresh Fred"], ago(5), "note", "Met");
+      await touch(ids["Hi Prio"], ago(2), "email", "Emailed");
+      await touch(ids["Low Prio"], ago(2), "email", "Emailed");
+    });
+
+    it("filters by priority, and none means no priority set", async () => {
+      expect(names((await listPipeline(db, { priority: "high" }, TODAY)).rows)).toEqual(["Hi Prio"]);
+      expect(names((await listPipeline(db, { priority: "low" }, TODAY)).rows)).toEqual(["Low Prio"]);
+      expect(names((await listPipeline(db, { priority: "none" }, TODAY)).rows)).toEqual(["Fresh Fred", "Never Ned", "Quiet Quinn"]);
+    });
+
+    it("rows carry the priority", async () => {
+      const rows = (await listPipeline(db, { stage: "contacted" }, TODAY)).rows;
+      expect(rows.find((r) => r.name === "Hi Prio")?.priority).toBe("high");
+      expect(rows.find((r) => r.name === "Never Ned")?.priority).toBeNull();
+    });
+
+    it("quietDays keeps those not touched for that long, and those never touched", async () => {
+      expect(names((await listPipeline(db, { quietDays: 30 }, TODAY)).rows)).toEqual(["Never Ned", "Quiet Quinn"]);
+      expect(names((await listPipeline(db, { quietDays: 3 }, TODAY)).rows)).toEqual(["Fresh Fred", "Never Ned", "Quiet Quinn"]);
+      expect(names((await listPipeline(db, { quietDays: 60 }, TODAY)).rows)).toEqual(["Never Ned"]);
+    });
+
+    it("noTodo leaves out a member with an open to-do and keeps one whose only to-do is done", async () => {
+      await db.query("INSERT INTO todos (title, member_id, status, source) VALUES ('Open one', $1, 'open', 'app')", [ids["Quiet Quinn"]]);
+      await db.query("INSERT INTO todos (title, member_id, status, source, closed_at) VALUES ('Done one', $1, 'done', 'app', now())", [ids["Never Ned"]]);
+      const got = names((await listPipeline(db, { noTodo: true }, TODAY)).rows);
+      expect(got).toEqual(["Fresh Fred", "Hi Prio", "Low Prio", "Never Ned"]);
+    });
+
+    it("the filters combine, and total counts what is left", async () => {
+      const r = await listPipeline(db, { stage: "contacted", priority: "none", quietDays: 30 }, TODAY);
+      expect(names(r.rows)).toEqual(["Never Ned", "Quiet Quinn"]);
+      expect(r.total).toBe(r.rows.length);
+      const all = await listPipeline(db, { stage: "contacted", priority: "none" }, TODAY);
+      expect(names(all.rows)).toEqual(["Fresh Fred", "Never Ned", "Quiet Quinn"]);
+    });
+  });
+
   describe("listPipeline", () => {
     it("returns everyone in stage order with display names", async () => {
       const r = await listPipeline(db, {}, TODAY);

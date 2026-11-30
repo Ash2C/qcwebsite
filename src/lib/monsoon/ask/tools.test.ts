@@ -608,3 +608,30 @@ describe("propose_research", () => {
     expect((await runTool(ctx, "propose_research", {})).result).toEqual({ error: "No such contact." });
   });
 });
+
+describe("list_pipeline: priority, quiet and no to-do", () => {
+  const VIEWER = { ownerKey: "VF", solo: true, appOwnerKeys: ["VF"] };
+  beforeEach(() => q.listPipeline.mockResolvedValue({ rows: [], total: 0 }));
+  const filterOf = () => q.listPipeline.mock.calls[0][1];
+
+  it("refuses an unknown priority and a quiet_days out of range", async () => {
+    expect((await runTool(ctx, "list_pipeline", { priority: "urgent" })).result).toHaveProperty("error");
+    expect((await runTool(ctx, "list_pipeline", { quiet_days: 0 })).result).toEqual({ error: "quiet_days must be between 1 and 3650." });
+    expect((await runTool(ctx, "list_pipeline", { quiet_days: 4000 })).result).toEqual({ error: "quiet_days must be between 1 and 3650." });
+    expect(q.listPipeline).not.toHaveBeenCalled();
+  });
+
+  it("passes priority and quiet_days to the query", async () => {
+    await runTool(ctx, "list_pipeline", { quiet_days: 30, priority: "high" });
+    expect(filterOf()).toEqual({ priority: "high", quietDays: 30 });
+  });
+
+  it("no_todo needs a CRM with to-dos", async () => {
+    await runTool({ ...ctx, todos: { viewer: VIEWER } }, "list_pipeline", { no_todo: "yes" });
+    expect(filterOf()).toEqual({ noTodo: true });
+    q.listPipeline.mockClear();
+    const out = await runTool(ctx, "list_pipeline", { no_todo: "yes" });
+    expect(out.result).toEqual({ error: "This CRM has no to-dos." });
+    expect(q.listPipeline).not.toHaveBeenCalled();
+  });
+});

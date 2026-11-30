@@ -114,12 +114,15 @@ export const TOOLS: ToolDef[] = [
   ),
   tool(
     "list_pipeline",
-    "List pipeline members, at most 50, optionally filtered by stage key, role key, owner key or due bucket. Use it for questions about who is in a stage, role or due window.",
+    "List pipeline members, at most 50, optionally filtered by stage key, role key, owner key, due bucket, priority, how long they have been quiet, or having no open to-do. Each row carries its priority and last action. Use it for questions about who is in a stage, role or due window, and use priority, quiet_days and no_todo to find who needs attention.",
     {
       stage: { type: "string", description: "A stage key." },
       role: { type: "string", description: "A role key." },
       owner: { type: "string", description: "An owner key." },
       due: { type: "string", description: "A due bucket.", enum: DUE },
+      priority: { type: "string", description: "A priority; none means no priority set.", enum: ["high", "medium", "low", "none"] },
+      quiet_days: { type: "integer", description: "Only members with no logged contact in at least this many days (never contacted counts)." },
+      no_todo: { type: "string", description: "Pass yes for only members with no open to-do. Works only where the CRM has to-dos.", enum: ["yes"] },
     },
   ),
   tool("pipeline_summary", "Count pipeline members by stage, role and due bucket. Use it for how-many and overview questions.", {}),
@@ -445,6 +448,10 @@ async function dispatch(ctx: ToolContext, name: string, a: Record<string, string
       return read(r ?? { error: "No such person." });
     }
     case "list_pipeline": {
+      if (a.quiet_days !== undefined && ((a.quiet_days as number) < 1 || (a.quiet_days as number) > 3650)) {
+        return fail("quiet_days must be between 1 and 3650.");
+      }
+      if (a.no_todo === "yes" && !ctx.todos) return fail("This CRM has no to-dos.");
       const r = await listPipeline(
         db,
         {
@@ -452,6 +459,9 @@ async function dispatch(ctx: ToolContext, name: string, a: Record<string, string
           ...(a.role !== undefined ? { role: a.role as string } : {}),
           ...(a.owner !== undefined ? { owner: a.owner as string } : {}),
           ...(a.due !== undefined ? { due: a.due as "overdue" } : {}),
+          ...(a.priority !== undefined ? { priority: a.priority as "high" } : {}),
+          ...(a.quiet_days !== undefined ? { quietDays: a.quiet_days as number } : {}),
+          ...(a.no_todo === "yes" ? { noTodo: true } : {}),
         },
         today,
         opts,

@@ -29,10 +29,11 @@ beforeEach(() => {
 describe("the tool list", () => {
   it("is today's twelve tools, byte for byte, without a Granola key", () => {
     expect(toolsFor(false)).toBe(TOOLS);
-    // The list as it stood before the Granola connector (commit 36d6f89), as sent to the model.
+    // The list as sent to the model without a Granola key. Re-pinned 2026-11-30 on purpose: list_pipeline
+    // gained priority, quiet_days and no_todo (it was last pinned at commit 36d6f89, before the Granola connector).
     const sent = JSON.stringify(toolsFor(false));
-    expect(sent).toHaveLength(6443);
-    expect(createHash("sha256").update(sent).digest("hex")).toBe("c527c9608b3b15139b4b809c243eee18b2050254dda6e85617a0a1c2528a95a4");
+    expect(sent).toHaveLength(7026);
+    expect(createHash("sha256").update(sent).digest("hex")).toBe("f7aa532ccf3bcdbc58c151230975ab9b7a7f7dd8d7eff538a8a918de4f229823");
   });
 
   it("adds exactly the three meeting tools, after the twelve, with a key", () => {
