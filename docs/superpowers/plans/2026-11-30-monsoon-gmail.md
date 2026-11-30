@@ -274,7 +274,7 @@ Do **not** add `vercel.json` crons in this task; that is rollout step 6.
 
 ### Task 10: Rollout (each step needs Vincent's go-ahead)
 
-- [ ] **Step 1 (Vincent):** in a Google Cloud project owned by the 01.co organisation, enable the Gmail API, set the OAuth consent screen to **Internal**, create a **Desktop app** OAuth client. Put `GMAIL_OAUTH_CLIENT_ID` / `GMAIL_OAUTH_CLIENT_SECRET` in the local env and in Vercel. Add `CRON_SECRET` (random, 32+ characters) to Vercel.
+- [ ] **Step 1 (Vincent):** in a Google Cloud project owned by the 01.co organisation, enable the Gmail API, set the OAuth consent screen to **Internal**, create a **Desktop app** OAuth client. Put `GMAIL_OAUTH_CLIENT_ID_ZEROONE` / `GMAIL_OAUTH_CLIENT_SECRET_ZEROONE` in the local env and in Vercel. Repeat in the Traxo Google Workspace for the Traxo mailbox (`..._TRAXO`). Add `CRON_SECRET` (random, 32+ characters) to Vercel.
 - [ ] **Step 2:** `npm run monsoon:admin -- migrate` on the accounts database. Expected: `Schema applied (version 4).`
 - [ ] **Step 3 (Vincent consents):** `npm run monsoon:admin -- gmail connect zeroone`. Expected: `Gmail connected: vincent@01.co -> zeroone.` When the Traxo address is supplied: add its entry to `GMAIL_MAILBOXES` (commit), set up OAuth for its domain (see Step 1), then `gmail connect traxo`.
 - [ ] **Step 4:** push to main (Vercel deploys). No cron yet.

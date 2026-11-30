@@ -28,7 +28,8 @@ So two jobs:
   only the `zeroone` pipeline; a separate Traxo mailbox Vincent is setting up (address to come)
   feeds only the `traxo` pipeline. No mail from one mailbox ever reaches the other pipeline. Each
   mailbox is connected, synced, searched and drafted from separately. Vincent's words: "ONLY that
-  account activity shows up in Traxo CRM".
+  account activity shows up in Traxo CRM". The Traxo mailbox is on its own Google Workspace, so each
+  mailbox has its own Internal OAuth client in its own Workspace.
 - Ask can read only threads that involve at least one address matching a CRM contact in the
   pipeline Ask is open on, and only in that pipeline's mailbox; drafts are saved in that mailbox. The rest of the mailbox is out of reach. Drafting to someone not yet in
   Monsoon needs them added first.
