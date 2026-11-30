@@ -20,6 +20,8 @@ function link(over: Partial<GmailLink> = {}): GmailLink {
     lastRunAt: null,
     lastOkAt: null,
     lastError: null,
+    // Connected long before the fake mailbox's mail, so that mail is not backfill.
+    setAt: new Date(T0 - 365 * DAY_S * 1000),
     ...over,
   };
 }
@@ -49,6 +51,10 @@ type Opts = {
   lease?: boolean;
   targets?: (emails: string[]) => { memberId: string; personEmail: string }[];
   summary?: string | null;
+  /** Message ids whose touch already exists for every target. */
+  logged?: string[];
+  /** The address the token's Gmail profile reports. */
+  profileEmail?: string;
   connected?: string[];
   onGetMessage?: (id: string, format: string) => void;
   /** Oldest first; each id gets an internalDate one minute after the previous one. */
@@ -87,7 +93,7 @@ function harness(o: Opts = {}) {
       if (o.refreshThrows) throw o.refreshThrows;
       return "access";
     }),
-    getProfile: vi.fn(async () => ({ emailAddress: "vincent@01.co", historyId: "900" })),
+    getProfile: vi.fn(async () => ({ emailAddress: o.profileEmail ?? "Vincent@01.co", historyId: "900" })),
     listHistory: vi.fn(async () => {
       if (o.historyThrows) throw o.historyThrows;
       return { messageIds: o.historyIds ?? [], historyId: "900" };
@@ -137,6 +143,9 @@ function harness(o: Opts = {}) {
     findTargets: vi.fn(async (_db: unknown, emails: string[]) =>
       o.targets ? o.targets(emails) : emails.includes("jane@acme.com") ? [{ memberId: "mem-jane", personEmail: "jane@acme.com" }] : [],
     ),
+    loggedMembers: vi.fn(async (_db: unknown, memberIds: string[], messageId: string) =>
+      new Set(o.logged?.includes(messageId) ? memberIds : []),
+    ),
     writeTouch: vi.fn(async () => true),
   };
   const summarize = vi.fn(async (_c: unknown, _m: string, _e: unknown, _ms: number) => (o.summary === undefined ? "A short line" : o.summary));
@@ -173,12 +182,24 @@ describe("runSync", () => {
     expect(h.store.recordRun).toHaveBeenCalledWith({ accounts: true }, owner, "zeroone", { ok: true, historyId: "900" });
   });
 
-  it("passes backfill true when a lookback is given and lists with an after: query", async () => {
+  it("a lookback rewinds to now minus lookbackDays and lists with an after: query, skipping history", async () => {
     const h = harness({ messages: { a: external("a") } });
     await runSync(h.deps(link({ historyId: "500" })), { now: fixedNow, lookbackDays: 30 });
     expect(h.gmail.listHistory).not.toHaveBeenCalled();
-    expect(h.gmail.listMessages.mock.calls[0][1]).toBe(`after:${T0 / 1000 - 30 * DAY_S}`);
-    expect((h.log.writeTouch.mock.calls[0] as unknown as [unknown, unknown, { backfill: boolean }])[2].backfill).toBe(true);
+    expect(h.gmail.listMessages.mock.calls[0][1]).toBe(`after:${T0 / 1000 - 30 * DAY_S - 1}`);
+    // Mail received after the link was connected is not backfill, lookback or not.
+    expect((h.log.writeTouch.mock.calls[0] as unknown as [unknown, unknown, { backfill: boolean }])[2].backfill).toBe(false);
+  });
+
+  it("backfill is per message: mail received before set_at gets the same-day guard, mail after it does not", async () => {
+    const h = harness({ messages: { a: external("a"), b: external("b") } });
+    // a at FIRST_MS, b one minute later; connected between them.
+    await runSync(h.deps(link({ setAt: new Date(FIRST_MS + 30_000) })), { now: fixedNow });
+    const calls = h.log.writeTouch.mock.calls as unknown as [unknown, unknown, { messageId: string; backfill: boolean }][];
+    expect(calls.map((c) => [c[2].messageId, c[2].backfill])).toEqual([
+      ["a", true],
+      ["b", false],
+    ]);
   });
 
   it("first run with no history id looks back 90 days, not as backfill", async () => {
@@ -257,32 +278,97 @@ describe("runSync", () => {
     expect(h.gmail.listMessages.mock.calls[0][1]).toBe(`after:${Math.floor(mark.getTime() / 1000) - 1}`);
   });
 
-  it("a manual lookback ignores the watermark, starts from now minus lookbackDays, and leaves the cursor alone", async () => {
+  it("a manual lookback rewinds a newer watermark to now minus lookbackDays and saves that run's cursor", async () => {
     const h = harness({ listIds: ["a"] });
     await runSync(h.deps(link({ historyId: "500", syncAfter: new Date(T0 - 3_600_000) })), { now: fixedNow, lookbackDays: 7 });
     expect(h.gmail.listHistory).not.toHaveBeenCalled();
-    expect(h.gmail.listMessages.mock.calls[0][1]).toBe(`after:${T0 / 1000 - 7 * DAY_S}`);
-    // Drained, but the hourly job owns the cursor: nothing moves, last_ok_at included.
-    expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, keepCursor: true });
-  });
-
-  it("a backfill never moves a watermark 30 days back forward, drained or stopped early", async () => {
-    const mark = new Date(T0 - 30 * DAY_S * 1000);
-    const drained = harness({ listIds: ["a", "b"] });
-    await runSync(drained.deps(link({ syncAfter: mark })), { now: fixedNow, lookbackDays: 2 });
-    expect(drained.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, keepCursor: true });
-
-    const ids = Array.from({ length: 250 }, (_, i) => `b${i}`);
-    const stopped = harness({ listIds: ids });
-    const r = await runSync(stopped.deps(link({ syncAfter: mark })), { now: fixedNow, lookbackDays: 2 });
-    expect(r).toMatchObject({ scanned: 200, stoppedEarly: true });
-    expect(stopped.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, keepCursor: true });
-  });
-
-  it("a backfill on a link with no state yet takes the backfill's cursor", async () => {
-    const h = harness({ listIds: ["a"] });
-    await runSync(h.deps(), { now: fixedNow, lookbackDays: 7 });
+    expect(h.gmail.listMessages.mock.calls[0][1]).toBe(`after:${T0 / 1000 - 7 * DAY_S - 1}`);
     expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, historyId: "900", syncAfter: null });
+  });
+
+  it("a manual lookback never moves an older watermark forward", async () => {
+    const mark = new Date(T0 - 30 * DAY_S * 1000);
+    const h = harness({ listIds: ["a", "b"] });
+    await runSync(h.deps(link({ syncAfter: mark })), { now: fixedNow, lookbackDays: 2 });
+    expect(h.gmail.listMessages.mock.calls[0][1]).toBe(`after:${mark.getTime() / 1000 - 1}`);
+  });
+
+  it("a 7-day run, then --days 90 rewinds and later runs carry on until drained, then history mode", async () => {
+    // 300 messages spread over the last 89 days, oldest first.
+    const ids = Array.from({ length: 300 }, (_, i) => `r${String(i).padStart(3, "0")}`);
+    const step = Math.floor((89 * DAY_S * 1000) / 300);
+    const timeOf = (i: number) => T0 - 89 * DAY_S * 1000 + i * step;
+    const h = harness({ listIds: ids, timeOf });
+
+    // gmail sync --days 7 on a fresh link: only the last week, drained, history id saved.
+    const r1 = await runSync(h.deps(), { now: fixedNow, lookbackDays: 7 });
+    const week = ids.filter((_, i) => timeOf(i) > T0 - 7 * DAY_S * 1000);
+    expect(week.length).toBeGreaterThan(0);
+    expect(r1).toMatchObject({ scanned: week.length, stoppedEarly: false });
+    expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, historyId: "900", syncAfter: null });
+
+    // gmail sync --days 90: rewinds past the history id, takes the oldest 200, saves a watermark.
+    h.gmail.getMessage.mockClear();
+    h.store.recordRun.mockClear();
+    const r2 = await runSync(h.deps(link({ historyId: "900", lastOkAt: new Date(T0) })), { now: fixedNow, lookbackDays: 90 });
+    expect(h.gmail.listMessages.mock.calls.at(-1)?.[1]).toBe(`after:${T0 / 1000 - 90 * DAY_S - 1}`);
+    expect(r2).toMatchObject({ scanned: 200, stoppedEarly: true });
+    const mark = new Date(timeOf(199));
+    expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, syncAfter: mark });
+
+    // The next run (cron or a plain gmail sync) goes on from the watermark and drains it.
+    h.gmail.getMessage.mockClear();
+    h.gmail.listHistory.mockClear();
+    h.store.recordRun.mockClear();
+    const r3 = await runSync(h.deps(link({ historyId: "900", syncAfter: mark, lastOkAt: new Date(T0) })), { now: fixedNow });
+    expect(h.gmail.listHistory).not.toHaveBeenCalled();
+    expect(r3).toMatchObject({ scanned: 101, stoppedEarly: false }); // the boundary message again, then the rest
+    expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, historyId: "900", syncAfter: null });
+  });
+
+  it("refuses a link whose stored mailbox is not the configured address: nothing read or written", async () => {
+    const h = harness({ messages: { a: external("a") } });
+    const r = await runSync(h.deps(link({ mailbox: "someone@else.com" })), { now: fixedNow });
+    expect(r).toMatchObject({ error: "failed", scanned: 0, logged: 0 });
+    expect(h.gmail.refreshAccessToken).not.toHaveBeenCalled();
+    expect(h.withDb).not.toHaveBeenCalled();
+    expect(h.store.recordRun).toHaveBeenCalledWith(expect.anything(), owner, "zeroone", { ok: false, error: "failed" });
+  });
+
+  it("refuses a token whose Gmail profile is another address: nothing listed or written", async () => {
+    const h = harness({ messages: { a: external("a") }, profileEmail: "other@01.co" });
+    const r = await runSync(h.deps(), { now: fixedNow });
+    expect(r).toMatchObject({ error: "failed", scanned: 0, logged: 0 });
+    expect(h.gmail.listMessages).not.toHaveBeenCalled();
+    expect(h.gmail.listHistory).not.toHaveBeenCalled();
+    expect(h.gmail.getMessage).not.toHaveBeenCalled();
+    expect(h.withDb).not.toHaveBeenCalled();
+    expect(h.store.recordRun).toHaveBeenCalledWith(expect.anything(), owner, "zeroone", { ok: false, error: "failed" });
+    expect(h.events).toEqual(["acquire", "refresh", "record", "release"]);
+  });
+
+  it("a rerun over a message already logged for every target makes no full fetch and no summary call", async () => {
+    const h = harness({ messages: { a: external("a") }, logged: ["a"] });
+    const r = await runSync(h.deps(), { now: fixedNow });
+    expect(h.log.loggedMembers).toHaveBeenCalledWith(expect.anything(), ["mem-jane"], "a");
+    expect(h.summarize).not.toHaveBeenCalled();
+    expect(h.gmail.getMessage.mock.calls.filter((c) => c[2] === "full")).toHaveLength(0);
+    expect(h.log.writeTouch).not.toHaveBeenCalled();
+    expect(r).toMatchObject({ scanned: 1, logged: 0, skipped: 1 });
+  });
+
+  it("only the targets still missing the touch are written", async () => {
+    const h = harness({
+      messages: { a: external("a") },
+      targets: () => [
+        { memberId: "mem-jane", personEmail: "jane@acme.com" },
+        { memberId: "mem-org", personEmail: "jane@acme.com" },
+      ],
+    });
+    h.log.loggedMembers.mockImplementationOnce(async () => new Set(["mem-jane"]));
+    await runSync(h.deps(), { now: fixedNow });
+    expect(h.summarize).toHaveBeenCalledTimes(1);
+    expect(h.log.writeTouch.mock.calls.map((c) => (c as unknown as [unknown, { memberId: string }])[1].memberId)).toEqual(["mem-org"]);
   });
 
   it("history overflow then a time listing that runs out of time pins the window start; the next run lists from it again", async () => {

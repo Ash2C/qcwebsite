@@ -11,6 +11,7 @@ import {
   listMessages,
   refreshAccessToken,
   threadUrl,
+  draftsUrl,
 } from "./client";
 import { GMAIL_API_BASE, GMAIL_ENDPOINTS, GMAIL_TOKEN_URL } from "./owner";
 
@@ -244,8 +245,9 @@ describe("refreshAccessToken", () => {
   });
 });
 
-describe("threadUrl", () => {
-  it("links to the all-mail thread", () => {
-    expect(threadUrl("abc")).toBe("https://mail.google.com/mail/u/0/#all/abc");
+describe("threadUrl and draftsUrl", () => {
+  it("link to the mailbox by its url-encoded address, not account slot 0", () => {
+    expect(threadUrl("vincent@01.co", "abc")).toBe("https://mail.google.com/mail/u/vincent%4001.co/#all/abc");
+    expect(draftsUrl("vincent@01.co")).toBe("https://mail.google.com/mail/u/vincent%4001.co/#drafts");
   });
 });

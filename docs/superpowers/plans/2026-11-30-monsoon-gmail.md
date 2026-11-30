@@ -277,7 +277,7 @@ Do **not** add `vercel.json` crons in this task; that is rollout step 6.
 - [ ] **Step 1 (Vincent):** in a Google Cloud project owned by the 01.co organisation, enable the Gmail API, set the OAuth consent screen to **Internal**, create a **Desktop app** OAuth client. Put `GMAIL_OAUTH_CLIENT_ID_ZEROONE` / `GMAIL_OAUTH_CLIENT_SECRET_ZEROONE` in the local env and in Vercel. Repeat in the Traxo Google Workspace for the Traxo mailbox (`..._TRAXO`). Add `CRON_SECRET` (random, 32+ characters) to Vercel.
 - [ ] **Step 2:** `npm run monsoon:admin -- migrate` on the accounts database. Expected: `Schema applied (version 4).`
 - [ ] **Step 3 (Vincent consents):** `npm run monsoon:admin -- gmail connect zeroone`. Expected: `Gmail connected: vincent@01.co -> zeroone.` When the Traxo address is supplied: add its entry to `GMAIL_MAILBOXES` (commit), set up OAuth for its domain (see Step 1), then `gmail connect traxo`.
-- [ ] **Step 4:** push to main (Vercel deploys). No cron yet.
-- [ ] **Step 5:** `npm run monsoon:admin -- gmail sync --days 7`. Vincent checks the new touches in Monsoon. On his OK: `gmail sync --days 90`.
+- [ ] **Step 4:** push to main (Vercel deploys). No cron yet. (Must happen before Step 3: connect goes through the live server.)
+- [ ] **Step 5:** `npm run monsoon:admin -- gmail sync --days 7`, Vincent checks; then `gmail sync --days 90` and repeat `gmail sync` until it no longer reports stopped early (or let the hourly cron finish it).
 - [ ] **Step 6:** add `vercel.json` `{"crons":[{"path":"/api/monsoon/gmail/sync","schedule":"0 * * * *"}]}`, commit `chore(monsoon): hourly gmail sync cron`, push. If the Vercel plan refuses hourly, use the most frequent schedule it allows and tell Vincent. Confirm with `gmail status` an hour later.
 - [ ] **Step 7:** Vincent asks Ask, signed in as VF, to draft a follow-up to a contact and checks the draft in Gmail Drafts.

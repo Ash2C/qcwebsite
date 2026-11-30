@@ -60,7 +60,9 @@ describe.skipIf(!db.available)("the gmail link store", () => {
   it("round-trips a saved token and stores it encrypted", async () => {
     const owner = await seed();
     await saveToken(client, owner, "zeroone", TOKEN);
-    expect(await loadLink(client, owner, "zeroone")).toEqual({
+    const loaded = await loadLink(client, owner, "zeroone");
+    expect(loaded?.setAt).toBeInstanceOf(Date);
+    expect(loaded).toEqual({
       pipelineKey: "zeroone",
       refreshToken: TOKEN,
       mailbox: "vincent@01.co",
@@ -69,6 +71,7 @@ describe.skipIf(!db.available)("the gmail link store", () => {
       lastRunAt: null,
       lastOkAt: null,
       lastError: null,
+      setAt: loaded?.setAt,
     });
     const row = (await client.query("SELECT refresh_token_enc, mailbox FROM gmail_link")).rows[0];
     expect(row.refresh_token_enc).not.toContain("PLAINREFRESH");
@@ -151,18 +154,6 @@ describe.skipIf(!db.available)("the gmail link store", () => {
     await clearToken(client, owner, "zeroone");
     const row = (await client.query("SELECT sync_after FROM gmail_link")).rows[0];
     expect(row.sync_after).toBeNull();
-  });
-
-  it("recordRun with keepCursor leaves history, watermark and last_ok_at alone", async () => {
-    const owner = await seed();
-    await saveToken(client, owner, "zeroone", TOKEN);
-    const mark = new Date("2026-11-01T00:00:00Z");
-    await recordRun(client, owner, "zeroone", { ok: true, historyId: "7", syncAfter: mark });
-    await client.query("UPDATE gmail_link SET last_ok_at = '2026-11-02T00:00:00Z', last_error = 'busy'");
-    await recordRun(client, owner, "zeroone", { ok: true, historyId: "99", syncAfter: null, keepCursor: true });
-    const link = await loadLink(client, owner, "zeroone");
-    expect(link).toMatchObject({ historyId: "7", syncAfter: mark, lastError: null, lastOkAt: new Date("2026-11-02T00:00:00Z") });
-    expect(link?.lastRunAt).toBeInstanceOf(Date);
   });
 
   it("lease: a second acquire fails while held, succeeds after release and after expiry", async () => {

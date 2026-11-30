@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { testDb } from "../testing/db";
-import { findTargets, writeTouch } from "./log";
+import { findTargets, loggedMembers, writeTouch } from "./log";
 
 describe.skipIf(!testDb.available)("gmail matching and touch writing (real Postgres)", () => {
   let db: Client;
@@ -89,6 +89,26 @@ describe.skipIf(!testDb.available)("gmail matching and touch writing (real Postg
       await writeTouch(db, ann(), base({ backfill: true, at: new Date("2026-11-21T00:10:00Z"), messageId: "m2", summary: "s [gm:m2]" })),
     ).toBe(true);
     expect(await writeTouch(db, ann(), base({ backfill: false }))).toBe(true);
+  });
+
+  it("backfill ignores Gmail's own touches: two messages to one member on the same UTC day are both written", async () => {
+    expect(await writeTouch(db, ann(), base({ backfill: true, messageId: "g1", summary: "Email in: a (gmail:u) [gm:g1]" }))).toBe(true);
+    expect(
+      await writeTouch(
+        db,
+        ann(),
+        base({ backfill: true, at: new Date("2026-11-20T15:00:00Z"), messageId: "g2", summary: "Email out: b (gmail:u) [gm:g2]" }),
+      ),
+    ).toBe(true);
+    const r = await db.query("SELECT count(*)::int AS n FROM touches WHERE member_id = $1", [id.mAnn]);
+    expect(r.rows[0].n).toBe(2);
+  });
+
+  it("loggedMembers names only members that already have this message's marker", async () => {
+    await writeTouch(db, ann(), base({ messageId: "k1", summary: "s [gm:k1]" }));
+    expect(await loggedMembers(db, [id.mAnn, id.mOrg], "k1")).toEqual(new Set([id.mAnn]));
+    expect(await loggedMembers(db, [id.mAnn, id.mOrg], "k")).toEqual(new Set());
+    expect(await loggedMembers(db, [], "k1")).toEqual(new Set());
   });
 
   it("sets by_whom VF for out mail when the owner exists, NULL otherwise", async () => {

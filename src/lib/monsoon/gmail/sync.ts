@@ -21,7 +21,7 @@ import {
   type GmailLinkError,
   type GmailOwner,
 } from "./link";
-import { classify, findTargets, touchSummary, writeTouch } from "./log";
+import { classify, findTargets, loggedMembers, touchSummary, writeTouch } from "./log";
 import { mailboxFor, oauthClientFor, type GmailMailbox } from "./owner";
 import { SUMMARY_MODEL, summarizeEmail } from "./summarize";
 
@@ -74,7 +74,7 @@ export type SyncDeps = {
     releaseLease: typeof releaseLease;
     withAccountsDb: typeof withAccountsDb;
   };
-  log: { findTargets: typeof findTargets; writeTouch: typeof writeTouch };
+  log: { findTargets: typeof findTargets; loggedMembers: typeof loggedMembers; writeTouch: typeof writeTouch };
   account: Pick<Account, "withDb" | "anthropic">;
   owner: GmailOwner;
   link: GmailLink;
@@ -102,14 +102,19 @@ async function safeRecord(
   }
 }
 
+/**
+ * lookbackDays (manual `gmail sync --days N`) rewinds the time watermark to now - N days, never
+ * forward; the run, and every later one, then goes on from there until drained.
+ */
 type SyncOpts = { lookbackDays?: number; now: () => number; deadline?: number };
 
 /** Syncs ONE link: its mailbox, into its own pipeline only. */
 export async function runSync(deps: SyncDeps, opts: SyncOpts): Promise<SyncReport> {
   const { store, owner } = deps;
   const key = deps.link.pipelineKey;
-  // The mailbox must be this pipeline's own; anything else is a wiring bug and writes nothing.
-  if (deps.mailbox.pipelineKey !== key) {
+  // The mailbox must be this pipeline's own, and the link must have been connected for that address;
+  // anything else is a wiring bug and writes nothing.
+  if (deps.mailbox.pipelineKey !== key || deps.link.mailbox !== deps.mailbox.address) {
     await safeRecord(deps, key, { ok: false, error: "failed" });
     return { ...zero(key), error: "failed" };
   }
@@ -142,11 +147,15 @@ async function syncLeased(deps: SyncDeps, opts: SyncOpts): Promise<SyncReport> {
   const deadline = opts.deadline ?? start + BUDGET_MS;
   const left = () => deadline - now();
   const callMs = () => Math.max(MIN_CALL_MS, Math.min(CALL_MS, left()));
-  const backfill = opts.lookbackDays !== undefined;
-  // A manual backfill on a link that already has sync state never moves that state: the hourly
-  // job owns the cursor. Only a link with no state yet takes the backfill's cursor.
-  const keepCursor = backfill && (link.historyId !== null || link.syncAfter !== null);
   const report = zero(key);
+  // A rewind only ever moves the watermark back; overlap is safe because the insert is guarded.
+  let syncAfter = link.syncAfter;
+  if (opts.lookbackDays !== undefined) {
+    const target = new Date(start - opts.lookbackDays * DAY_S * 1000);
+    if (!syncAfter || syncAfter > target) syncAfter = target;
+  }
+  // Mail Gmail received before the link was connected is backfill: it gives way to a hand-logged touch.
+  const setAtMs = link.setAt.getTime();
 
   let token: string;
   try {
@@ -155,6 +164,21 @@ async function syncLeased(deps: SyncDeps, opts: SyncOpts): Promise<SyncReport> {
     const code = codeOf(err);
     await safeRecord(deps, key, { ok: false, error: linkError(code) });
     return { ...report, error: code };
+  }
+
+  // Read before any listing, so the history id saved at the end covers everything listed after it.
+  let profile: { emailAddress: string; historyId: string };
+  try {
+    profile = await gmail.getProfile(token, callMs());
+  } catch (err) {
+    const code = codeOf(err);
+    await safeRecord(deps, key, { ok: false, error: linkError(code) });
+    return { ...report, stoppedEarly: true, error: code };
+  }
+  // The token must belong to this pipeline's mailbox, or nothing is read.
+  if (profile.emailAddress.trim().toLowerCase() !== mailbox.address.toLowerCase()) {
+    await safeRecord(deps, key, { ok: false, error: "failed" });
+    return { ...report, error: "failed" };
   }
 
   /** History mode: new ids oldest first, or null to switch to time mode (too many, or history expired). */
@@ -220,7 +244,6 @@ async function syncLeased(deps: SyncDeps, opts: SyncOpts): Promise<SyncReport> {
 
   /** Reads and logs; returns what to save: a history id when caught up, else the time watermark. */
   async function work(db: ClientBase): Promise<Save> {
-    const profile = await gmail.getProfile(token, callMs());
     const startS = Math.floor(start / 1000);
     // Where the history fallback starts: a little before the last good run, or two days back.
     const fallbackS = link.lastOkAt
@@ -231,9 +254,8 @@ async function syncLeased(deps: SyncDeps, opts: SyncOpts): Promise<SyncReport> {
 
     let afterS: number | null = null;
     let ids: string[] = [];
-    if (backfill) afterS = startS - (opts.lookbackDays ?? DEFAULT_LOOKBACK_DAYS) * DAY_S;
     // after: is second-granular: one second of overlap, and the guarded insert skips repeats.
-    else if (link.syncAfter) afterS = Math.floor(link.syncAfter.getTime() / 1000) - 1;
+    if (syncAfter) afterS = Math.floor(syncAfter.getTime() / 1000) - 1;
     else if (link.historyId) {
       const fromHistory = await historyIds(link.historyId);
       if (fromHistory) ids = fromHistory;
@@ -290,7 +312,10 @@ async function syncLeased(deps: SyncDeps, opts: SyncOpts): Promise<SyncReport> {
     // classify skips drafts, spam, trash and a forged From of the mailbox.
     const c = classify(meta, mailbox);
     const targets = c ? await log.findTargets(db, c.external) : [];
-    if (!c || targets.length === 0) {
+    // A rerun over mail already logged for every target makes no full fetch and no summary call.
+    const done = c && targets.length > 0 ? await log.loggedMembers(db, targets.map((t) => t.memberId), meta.id) : new Set<string>();
+    const pending = targets.filter((t) => !done.has(t.memberId));
+    if (!c || pending.length === 0) {
       report.skipped++;
       return;
     }
@@ -307,6 +332,7 @@ async function syncLeased(deps: SyncDeps, opts: SyncOpts): Promise<SyncReport> {
       ? await deps.summarize(client, SUMMARY_MODEL_FOR_JOB, { subject: full.headers.subject, text: full.text }, callMs())
       : null;
     const summary = touchSummary({
+      mailbox: mailbox.address,
       direction: c.direction,
       subject: meta.headers.subject,
       line,
@@ -315,8 +341,9 @@ async function syncLeased(deps: SyncDeps, opts: SyncOpts): Promise<SyncReport> {
     });
     const parsed = new Date(meta.headers.date);
     const at = Number.isNaN(parsed.getTime()) ? new Date(now()) : parsed;
+    const backfill = (meta.internalDate || at.getTime()) < setAtMs;
     let wrote = 0;
-    for (const t of targets) {
+    for (const t of pending) {
       if (await log.writeTouch(db, t, { at, direction: c.direction, summary, messageId: meta.id, backfill })) wrote++;
     }
     report.logged += wrote;
@@ -332,7 +359,7 @@ async function syncLeased(deps: SyncDeps, opts: SyncOpts): Promise<SyncReport> {
     await safeRecord(deps, key, { ok: false, error: linkError(code) });
     return { ...report, stoppedEarly: true, error: code };
   }
-  await safeRecord(deps, key, keepCursor ? { ok: true, keepCursor: true } : { ok: true, ...save });
+  await safeRecord(deps, key, { ok: true, ...save });
   return report;
 }
 
@@ -407,7 +434,7 @@ export async function syncForOwner(
         {
           gmail: { refreshAccessToken, getProfile, listHistory, listMessages, getMessage },
           store,
-          log: { findTargets, writeTouch },
+          log: { findTargets, loggedMembers, writeTouch },
           account,
           owner,
           link,

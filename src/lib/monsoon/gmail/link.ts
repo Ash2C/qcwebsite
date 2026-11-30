@@ -16,9 +16,12 @@ export type GmailLink = {
   lastRunAt: Date | null;
   lastOkAt: Date | null;
   lastError: string | null;
+  /** When this token was connected. Mail Gmail received before it is backfill. */
+  setAt: Date;
 };
 
-const COLUMNS = "pipeline_key, refresh_token_enc, mailbox, history_id, sync_after, last_run_at, last_ok_at, last_error";
+const COLUMNS =
+  "pipeline_key, refresh_token_enc, mailbox, history_id, sync_after, last_run_at, last_ok_at, last_error, set_at";
 
 // Per person and pipeline, so a ciphertext copied to another row will not decrypt.
 const field = (owner: GmailOwner, pipelineKey: string) => `gmail:${owner.personId}:${pipelineKey}`;
@@ -34,6 +37,7 @@ function toLink(owner: GmailOwner, r: Record<string, unknown>): GmailLink {
     lastRunAt: (r.last_run_at as Date | null) ?? null,
     lastOkAt: (r.last_ok_at as Date | null) ?? null,
     lastError: (r.last_error as string | null) ?? null,
+    setAt: r.set_at as Date,
   };
 }
 
@@ -94,18 +98,15 @@ export async function recordRun(
   db: ClientBase,
   owner: GmailOwner,
   pipelineKey: string,
-  r: { historyId?: string; ok: boolean; error?: GmailLinkError; syncAfter?: Date | null; keepCursor?: boolean },
+  r: { historyId?: string; ok: boolean; error?: GmailLinkError; syncAfter?: Date | null },
 ): Promise<void> {
   // syncAfter: undefined leaves the watermark as it is, null clears it, a Date sets it (ok runs only).
-  // keepCursor: an ok run that must not move the sync state (a manual backfill on a link that already
-  // has one): only last_run_at and last_error change; history_id, sync_after and last_ok_at stay.
-  const advance = r.ok && !r.keepCursor;
   await db.query(
     `UPDATE gmail_link
         SET last_run_at = now(),
-            last_ok_at = CASE WHEN $8::boolean THEN now() ELSE last_ok_at END,
-            history_id = CASE WHEN $8::boolean AND $4::text IS NOT NULL THEN $4::text ELSE history_id END,
-            sync_after = CASE WHEN $8::boolean AND $6::boolean THEN $7::timestamptz ELSE sync_after END,
+            last_ok_at = CASE WHEN $3::boolean THEN now() ELSE last_ok_at END,
+            history_id = CASE WHEN $3::boolean AND $4::text IS NOT NULL THEN $4::text ELSE history_id END,
+            sync_after = CASE WHEN $3::boolean AND $6::boolean THEN $7::timestamptz ELSE sync_after END,
             last_error = CASE WHEN $3::boolean THEN NULL ELSE $5::text END
       WHERE person_id = $1 AND pipeline_key = $2`,
     [
@@ -116,7 +117,6 @@ export async function recordRun(
       r.ok ? null : (r.error ?? "failed"),
       r.syncAfter !== undefined,
       r.syncAfter ?? null,
-      advance,
     ],
   );
 }

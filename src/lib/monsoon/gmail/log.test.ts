@@ -59,11 +59,12 @@ describe("classify", () => {
 
 describe("touchSummary", () => {
   it("formats subject, line, thread url and marker", () => {
-    const s = touchSummary({ direction: "in", subject: "Hello", line: "Wants a call", threadId: "t1", messageId: "m1" });
-    expect(s).toBe("Email in: Hello - Wants a call (gmail:https://mail.google.com/mail/u/0/#all/t1) [gm:m1]");
+    const s = touchSummary({ mailbox: "vincent@01.co", direction: "in", subject: "Hello", line: "Wants a call", threadId: "t1", messageId: "m1" });
+    expect(s).toBe("Email in: Hello - Wants a call (gmail:https://mail.google.com/mail/u/vincent%4001.co/#all/t1) [gm:m1]");
   });
   it("caps at 500 characters and keeps the marker", () => {
     const s = touchSummary({
+      mailbox: "vincent@01.co",
       direction: "out",
       subject: "x".repeat(2000),
       line: "y".repeat(500),
@@ -74,11 +75,11 @@ describe("touchSummary", () => {
     expect(s.endsWith("[gm:abc123]")).toBe(true);
   });
   it("strips CR and LF", () => {
-    const s = touchSummary({ direction: "in", subject: "a\r\nb", line: "c\nd", threadId: "t", messageId: "m" });
+    const s = touchSummary({ mailbox: "vincent@01.co", direction: "in", subject: "a\r\nb", line: "c\nd", threadId: "t", messageId: "m" });
     expect(s).not.toMatch(/[\r\n]/);
   });
   it("neutralises marker text in the subject and line", () => {
-    const s = touchSummary({ direction: "in", subject: "Re: [GM:abc] hi", line: "see [gm:zzz]", threadId: "t", messageId: "real" });
+    const s = touchSummary({ mailbox: "vincent@01.co", direction: "in", subject: "Re: [GM:abc] hi", line: "see [gm:zzz]", threadId: "t", messageId: "real" });
     expect(s.split("[gm:")).toHaveLength(2);
     expect(s.endsWith("[gm:real]")).toBe(true);
   });

@@ -192,7 +192,7 @@ describe("makeGmailAsk", () => {
           { from: "Jane <jane@acme.com>", to: "vincent@01.co", date: "Mon, 30 Nov 2026 09:00:00 +0000", text: "Hello Vincent" },
           { from: "vincent@01.co", to: "jane@acme.com", date: "Mon, 30 Nov 2026 09:00:00 +0000", text: "Hi Jane" },
         ],
-        link: "https://mail.google.com/mail/u/0/#all/aa01",
+        link: "https://mail.google.com/mail/u/vincent%4001.co/#all/aa01",
       });
     });
 
@@ -207,6 +207,18 @@ describe("makeGmailAsk", () => {
       expect(texts[1]).toBe("b".repeat(9_000));
       expect(texts[0]).toBe("a".repeat(3_000));
       expect(out.clipped).toBe(true);
+    });
+
+    it("leaves out spam and trash messages", async () => {
+      const withJunk = [
+        ...janeThread,
+        msg("m7", "aa01", { from: "jane@acme.com", to: "vincent@01.co" }, "spam text", ["SPAM"]),
+        msg("m8", "aa01", { from: "jane@acme.com", to: "vincent@01.co" }, "trash text", ["TRASH"]),
+      ];
+      const s = setup({ getThread: vi.fn(async () => withJunk) });
+      const out = await s.run("read_email_thread", { thread_id: "aa01" });
+      expect(out.messages as unknown[]).toHaveLength(2);
+      expect(JSON.stringify(out)).not.toMatch(/spam text|trash text/);
     });
 
     it("leaves out draft messages", async () => {
@@ -248,7 +260,7 @@ describe("makeGmailAsk", () => {
     it("saves one draft from the mailbox, and says only that it was saved", async () => {
       const s = setup();
       const out = await s.run("create_email_draft", { ...valid, cc: "pk@01.co, bob@north.io", subject: "Catch\r\nBcc: evil@x.com" });
-      expect(out).toEqual({ result: "Draft saved in Gmail", link: "https://mail.google.com/mail/u/0/#drafts" });
+      expect(out).toEqual({ result: "Draft saved in Gmail", link: "https://mail.google.com/mail/u/vincent%4001.co/#drafts" });
       expect(s.gmail.createDraft).toHaveBeenCalledTimes(1);
       const [, raw, threadId] = s.gmail.createDraft.mock.calls[0] as unknown as [string, string, string | undefined];
       expect(threadId).toBeUndefined();
@@ -263,12 +275,31 @@ describe("makeGmailAsk", () => {
     it("replies in a contact's thread with In-Reply-To and References from its last message", async () => {
       const s = setup();
       const out = await s.run("create_email_draft", { ...valid, reply_to_thread_id: "aa01" });
-      expect(out).toEqual({ result: "Draft saved in Gmail", link: "https://mail.google.com/mail/u/0/#all/aa01" });
+      expect(out).toEqual({ result: "Draft saved in Gmail", link: "https://mail.google.com/mail/u/vincent%4001.co/#all/aa01" });
       const [, raw, threadId] = s.gmail.createDraft.mock.calls[0] as unknown as [string, string, string | undefined];
       expect(threadId).toBe("aa01");
       const mime = Buffer.from(raw, "base64url").toString("utf8");
       expect(mime).toContain("In-Reply-To: <m2@mail>\r\n");
       expect(mime).toContain("References: <m2@mail>\r\n");
+    });
+
+    it("a reply takes Re: <thread subject> unless the subject already starts with Re: or equals the thread's", async () => {
+      const subjectOf = async (subject: string, thread = janeThread) => {
+        const s = setup({ getThread: vi.fn(async () => thread) });
+        await s.run("create_email_draft", { ...valid, subject, reply_to_thread_id: "aa01" });
+        const raw = (s.gmail.createDraft.mock.calls[0] as unknown as [string, string])[1];
+        return /^Subject: (.*)\r$/m.exec(Buffer.from(raw, "base64url").toString("utf8"))?.[1];
+      };
+      expect(await subjectOf("Catch up")).toBe("Re: Subject aa01");
+      expect(await subjectOf("RE: my own words")).toBe("RE: my own words");
+      expect(await subjectOf("Subject aa01")).toBe("Subject aa01");
+      const reThread = janeThread.map((m) => ({ ...m, headers: { ...m.headers, subject: "Re: Intro" } }));
+      expect(await subjectOf("Catch up", reThread)).toBe("Re: Intro");
+      // A new draft (no thread) keeps the model's subject.
+      const s = setup();
+      await s.run("create_email_draft", valid);
+      const raw = (s.gmail.createDraft.mock.calls[0] as unknown as [string, string])[1];
+      expect(Buffer.from(raw, "base64url").toString("utf8")).toContain("Subject: Catch up\r\n");
     });
 
     it("refuses to reply in a thread that does not involve a contact", async () => {

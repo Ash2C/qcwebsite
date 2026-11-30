@@ -258,6 +258,15 @@ export async function createDraft(
   return { draftId, messageId };
 }
 
-export function threadUrl(threadId: string): string {
-  return `https://mail.google.com/mail/u/0/#all/${threadId}`;
+/** The mailbox's own Gmail web view, by address, so a browser signed in to several opens the right one. */
+export function mailboxUrl(mailbox: string): string {
+  return `https://mail.google.com/mail/u/${encodeURIComponent(mailbox)}/`;
+}
+
+export function threadUrl(mailbox: string, threadId: string): string {
+  return `${mailboxUrl(mailbox)}#all/${threadId}`;
+}
+
+export function draftsUrl(mailbox: string): string {
+  return `${mailboxUrl(mailbox)}#drafts`;
 }

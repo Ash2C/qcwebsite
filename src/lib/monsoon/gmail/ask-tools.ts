@@ -4,7 +4,7 @@
 import type { ClientBase } from "pg";
 import type { ToolDef } from "../ask/tools";
 import { readOnly } from "../ask/queries";
-import { GmailFailure, threadUrl, type GmailError, type GmailMessage } from "./client";
+import { GmailFailure, draftsUrl, threadUrl, type GmailError, type GmailMessage } from "./client";
 import type { createDraft, getMessage, getThread, listMessages } from "./client";
 import { buildDraftRaw, isInternal, parseAddresses } from "./mail";
 import type { GmailMailbox } from "./owner";
@@ -42,7 +42,6 @@ const MAX_SUBJECT = 300;
 const MAX_BODY = 20_000;
 const MAX_RECIPIENTS = 10;
 const MIN_CALL_MS = 500;
-const DRAFTS_URL = "https://mail.google.com/mail/u/0/#drafts";
 
 const DRAFT_SAVED = "Draft saved in Gmail";
 const NOT_CONTACT = "That address is not a contact in this CRM.";
@@ -65,6 +64,9 @@ const CONTACT_ADDRESS = /^[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+$/;
 // Operators that would reach outside the normal mailbox (spam, trash, drafts, anywhere).
 const SCOPE_OPERATORS = /(^|\s)-?(in|is|label):\S*/gi;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const REPLY_PREFIX = /^re:/i;
+// Messages a thread read never shows.
+const HIDDEN_LABELS = ["DRAFT", "SPAM", "TRASH"];
 const THREAD_ID = /^[0-9a-f]{1,32}$/i;
 
 export const GMAIL_TOOL_NAMES = ["search_email", "read_email_thread", "create_email_draft"] as const;
@@ -158,6 +160,12 @@ const participantsOf = (m: GmailMessage): string[] => [
 const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
 const dateOf = (m: GmailMessage): string =>
   m.headers.date || (m.internalDate ? new Date(m.internalDate).toISOString() : "");
+
+/** A reply keeps the thread's subject: "Re: <thread subject>" unless the model already wrote a Re: or that subject. */
+function replySubject(given: string, thread: string): string {
+  if (!thread || REPLY_PREFIX.test(given) || given === thread) return given;
+  return (REPLY_PREFIX.test(thread) ? thread : `Re: ${thread}`).slice(0, MAX_SUBJECT);
+}
 
 export function makeGmailAsk(deps: GmailAskDeps): GmailAsk {
   const { gmail, mailbox } = deps;
@@ -262,8 +270,10 @@ export function makeGmailAsk(deps: GmailAskDeps): GmailAsk {
   /** The thread, only when it involves a contact; otherwise a refusal with no content. */
   async function checkedThread(threadId: string, left: () => number, token: string): Promise<GmailMessage[]> {
     if (!THREAD_ID.test(threadId)) throw new ToolRefusal(BAD_THREAD);
-    // Drafts are left out: an unsent draft must never read as mail that went out.
-    const messages = (await gmail.getThread(token, threadId, left())).filter((m) => !m.labelIds.includes("DRAFT"));
+    // Drafts are left out (an unsent draft must never read as mail that went out), and so are spam and trash.
+    const messages = (await gmail.getThread(token, threadId, left())).filter(
+      (m) => !m.labelIds.some((l) => HIDDEN_LABELS.includes(l)),
+    );
     if (!(await involvesContact(messages))) throw new ToolRefusal(NOT_INVOLVED);
     return messages;
   }
@@ -284,14 +294,14 @@ export function makeGmailAsk(deps: GmailAskDeps): GmailAsk {
       subject: messages[0]?.headers.subject ?? "",
       messages: messages.map((m, i) => ({ from: m.headers.from, to: m.headers.to, date: dateOf(m), text: texts[i] })),
       ...(budget <= 0 ? { clipped: true } : {}),
-      link: threadUrl(threadId),
+      link: threadUrl(mailbox.address, threadId),
     };
   }
 
   async function draft(input: Record<string, unknown>, left: () => number): Promise<unknown> {
     const to = addressList(requiredString(input, "to"));
     const cc = addressList(optionalString(input, "cc") ?? "");
-    const subject = oneLine(requiredString(input, "subject")).slice(0, MAX_SUBJECT);
+    let subject = oneLine(requiredString(input, "subject")).slice(0, MAX_SUBJECT);
     const body = requiredString(input, "body");
     if (body.length > MAX_BODY) return { error: "The email text is too long." };
     const replyTo = optionalString(input, "reply_to_thread_id")?.trim();
@@ -305,6 +315,7 @@ export function makeGmailAsk(deps: GmailAskDeps): GmailAsk {
     if (replyTo !== undefined) {
       const messages = await checkedThread(replyTo, left, token);
       inReplyTo = messages.at(-1)?.headers["message-id"] || undefined;
+      subject = replySubject(subject, oneLine(messages[0]?.headers.subject ?? ""));
     }
     const raw = buildDraftRaw({
       from: mailbox.address,
@@ -315,7 +326,7 @@ export function makeGmailAsk(deps: GmailAskDeps): GmailAsk {
       ...(inReplyTo ? { inReplyTo, references: inReplyTo } : {}),
     });
     await gmail.createDraft(token, raw, replyTo, left());
-    return { result: DRAFT_SAVED, link: replyTo ? threadUrl(replyTo) : DRAFTS_URL };
+    return { result: DRAFT_SAVED, link: replyTo ? threadUrl(mailbox.address, replyTo) : draftsUrl(mailbox.address) };
   }
 
   return { tools: TOOLS, promptLines, run };

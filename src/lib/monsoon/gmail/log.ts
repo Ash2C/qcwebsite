@@ -35,6 +35,8 @@ const MAX_SUMMARY = 500;
 const oneLine = (s: string): string => s.replace(/[\r\n]+/g, " ").replace(/\[gm:/gi, "(gm:").trim();
 
 export function touchSummary(a: {
+  /** The mailbox address, so the link opens that account in a browser signed in to several. */
+  mailbox: string;
   direction: "in" | "out";
   subject: string;
   line: string | null;
@@ -42,7 +44,7 @@ export function touchSummary(a: {
   messageId: string;
 }): string {
   const prefix = `Email ${a.direction}: `;
-  const suffix = ` (gmail:${threadUrl(a.threadId)}) [gm:${a.messageId}]`;
+  const suffix = ` (gmail:${threadUrl(a.mailbox, a.threadId)}) [gm:${a.messageId}]`;
   const subject = oneLine(a.subject) || "(no subject)";
   const line = a.line ? oneLine(a.line) : "";
   const body = line ? `${subject} - ${line}` : subject;
@@ -81,7 +83,22 @@ export async function findTargets(db: ClientBase, emails: string[]): Promise<Log
   return out;
 }
 
-/** One guarded insert. True when a row was written; false when this email is already logged. */
+/** Which of these members already have this message's touch, so a rerun skips them before any summary call. */
+export async function loggedMembers(db: ClientBase, memberIds: string[], messageId: string): Promise<Set<string>> {
+  if (memberIds.length === 0) return new Set();
+  const r = await db.query<{ member_id: string }>(
+    `SELECT DISTINCT member_id FROM touches
+      WHERE member_id = ANY($1::uuid[]) AND position('[gm:' || $2::text || ']' in summary) > 0`,
+    [memberIds, messageId],
+  );
+  return new Set(r.rows.map((row) => row.member_id));
+}
+
+/**
+ * One guarded insert. True when a row was written; false when this email is already logged.
+ * `backfill` (mail from before the link was connected) also skips a member that already has a
+ * hand-logged `email` touch on the same UTC day; Gmail's own touches do not count for that.
+ */
 export async function writeTouch(
   db: ClientBase,
   t: LogTarget,
@@ -99,6 +116,7 @@ export async function writeTouch(
         AND NOT ($7::boolean AND EXISTS (
               SELECT 1 FROM touches y
                WHERE y.member_id = $1::uuid AND y.kind = 'email'
+                 AND position('[gm:' in y.summary) = 0
                  AND (y.at AT TIME ZONE 'UTC')::date = ($2::timestamptz AT TIME ZONE 'UTC')::date))`,
     [t.memberId, a.at, a.direction, GMAIL_OWNER_KEY, a.summary, a.messageId, a.backfill],
   );
