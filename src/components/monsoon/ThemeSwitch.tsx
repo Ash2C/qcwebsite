@@ -4,10 +4,16 @@ import { useEffect, useState } from "react";
 import { applyTheme, chooseTheme, deviceTheme, storedTheme, type Theme } from "./theme";
 
 /**
- * The light / dark switch in the desktop header. It shows the theme on screen now: the stored
- * choice, or the device's when nothing is stored. Pressing it stores the other one.
+ * The light / dark switch, in the desktop header and at the top of the phone layout. It shows the
+ * theme on screen now: the stored choice, or the device's when nothing is stored. Pressing it
+ * stores the other one.
  */
-export default function ThemeSwitch() {
+export default function ThemeSwitch({
+  size = "h-10 w-10",
+}: {
+  /** The button's box: 40px in the desktop header, 44px (a thumb) on the phone. */
+  size?: string;
+}) {
   // null until mounted: the server cannot know the device or the stored choice.
   const [theme, setTheme] = useState<Theme | null>(null);
 
@@ -40,7 +46,7 @@ export default function ThemeSwitch() {
       title={dark ? "Switch to light" : "Switch to dark"}
       disabled={theme === null}
       onClick={flip}
-      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-neutral-700 active:bg-neutral-200 disabled:opacity-40 dark:text-neutral-200 dark:active:bg-white/10"
+      className={`flex ${size} shrink-0 items-center justify-center rounded-xl text-neutral-700 active:bg-neutral-200 disabled:opacity-40 dark:text-neutral-200 dark:active:bg-white/10`}
     >
       <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         {dark ? (

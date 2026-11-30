@@ -9,6 +9,7 @@ import UserPanel, { EMPTY_USER_DRAFT, type UserDraft } from "./UserPanel";
 import type { ImportJob, ImportJobChange } from "./ImportPanel";
 import MonsoonLoader from "./MonsoonLoader";
 import MonsoonLogo from "./MonsoonLogo";
+import ThemeSwitch from "./ThemeSwitch";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CardFields, CardKind } from "@/lib/monsoon/extract";
 import type { CardMatch } from "@/lib/monsoon/match";
@@ -1194,17 +1195,21 @@ export default function MonsoonApp() {
       <main
         className={mainClass}
       >
-        {/* The phone's own top: logo and Claude chip, name and CRMs, the mode switch. On the desktop
+        {/* The phone's own top: logo, light / dark switch and Claude chip, name and CRMs, the mode switch. On the desktop
             layout the header bar carries all three. */}
         {!wide && (
           <>
         <div className="flex items-center justify-between gap-3 pt-2">
           <MonsoonLogo className="h-8 px-1" />
-          <ClaudeChip
-            status={claude}
-            disabled={busy || batchRunning || askBusy || profileBusy}
-            onClick={() => setKeyOpen(true)}
-          />
+          {/* The light / dark switch is 44px, the chip's own height, so the row is no taller for it. */}
+          <div className="flex items-center gap-1">
+            <ThemeSwitch size="h-11 w-11" />
+            <ClaudeChip
+              status={claude}
+              disabled={busy || batchRunning || askBusy || profileBusy}
+              onClick={() => setKeyOpen(true)}
+            />
+          </div>
         </div>
         {/* The person's name and, only for an account with more than one estate, the estates as small
             text beside it: the one in use is marked, a tap on another switches. One estate needs no chooser. */}
