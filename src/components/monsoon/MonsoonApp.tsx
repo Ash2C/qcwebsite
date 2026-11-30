@@ -350,15 +350,24 @@ export default function MonsoonApp() {
   // What an Ask answer pointed at on the To do tab: rows to highlight, and a bucket to scroll to.
   const [todoFocus, setTodoFocus] = useState<{ bucket: TodoDue | null; ids: string[]; nonce: number } | null>(null);
   // The latest of everything applyView reads: it runs from inside a send that began on an older render.
-  const paneRef = useRef({ wide, estateKey: estate?.key, mode, contacts, todos, keyOpen });
-  paneRef.current = { wide, estateKey: estate?.key, mode, contacts, todos, keyOpen };
+  const paneRef = useRef({ wide, estateKey: estate?.key, mode, contacts, todos, keyOpen, userOpen });
+  paneRef.current = { wide, estateKey: estate?.key, mode, contacts, todos, keyOpen, userOpen };
+  // A highlight is shown once: it goes when the user leaves the To do tab (or opens a page over it),
+  // so coming back later shows the plain list and scrolls nowhere.
+  useEffect(() => {
+    if (mode !== "todo" || keyOpen || userOpen) setTodoFocus(null);
+  }, [mode, keyOpen, userOpen]);
 
   /** Whether putting this view in the left pane now would lose something the user has typed. */
   function wouldLoseTyping(view: View): boolean {
     const now = paneRef.current;
-    // A key pasted on the Claude key page is held only by that page.
-    if (now.keyOpen) return true;
-    if (view.kind === "todos") return now.todos.estate === now.estateKey && now.todos.form !== null;
+    // A key pasted on the Claude key page, or on Your page (the Granola key), is held only by that page.
+    if (now.keyOpen || now.userOpen) return true;
+    // An open To do form holds what is typed in it only while it is on screen: any view would take it
+    // off screen (another tab) or replace it (the list).
+    const formOpen = now.todos.estate === now.estateKey && now.todos.form !== null;
+    if (formOpen && (view.kind === "todos" || now.mode === "todo")) return true;
+    if (view.kind === "todos") return false;
     if (!now.contacts.draft) return false;
     // The profile already open is not left by opening it again.
     return !(view.kind === "contact" && now.contacts.open !== null && targetKey(now.contacts.open) === targetKey(refTarget(view.ref)));
@@ -468,6 +477,7 @@ export default function MonsoonApp() {
           setUserOpen(false);
           setUserDraft(EMPTY_USER_DRAFT);
           setImportJob(null);
+          setTodoFocus(null);
           // Nor their Ask conversation (its answers can restate their page), draft or open contact.
           setAsk(EMPTY_ASK);
           setAskOpen(false);

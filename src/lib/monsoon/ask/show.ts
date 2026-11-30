@@ -143,11 +143,12 @@ async function showContacts(ctx: ToolContext, input: Record<string, unknown>, ti
 }
 
 async function showContact(ctx: ToolContext, input: Record<string, unknown>): Promise<ToolOutcome> {
-  const target: Target = {
-    ...(typeof input.member_id === "string" && input.member_id.trim() !== "" ? { memberId: input.member_id.trim() } : {}),
-    ...(typeof input.person_id === "string" && input.person_id.trim() !== "" ? { personId: input.person_id.trim() } : {}),
-  };
-  if (target.memberId === undefined && target.personId === undefined) return fail("Give a member_id or a person_id.");
+  const memberId = typeof input.member_id === "string" && input.member_id.trim() !== "" ? input.member_id.trim() : undefined;
+  const personId = typeof input.person_id === "string" && input.person_id.trim() !== "" ? input.person_id.trim() : undefined;
+  if (memberId === undefined && personId === undefined) return fail("Give a member_id or a person_id.");
+  // One id decides who is opened. A member id wins; a person id beside it is not checked against it,
+  // so it is not used: the note and the profile that opens must be the same contact.
+  const target: Target = memberId !== undefined ? { memberId } : { personId };
   const found = await resolve(ctx.db, target);
   if (!found.ok) return fail(found.reason);
   const m = found.member;

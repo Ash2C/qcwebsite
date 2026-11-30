@@ -459,4 +459,50 @@ describe("the left pane follows the conversation", () => {
     expect(screen.queryByText("From Ask:")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Capture" })).toHaveAttribute("aria-pressed", "true");
   });
+
+  describe("review fixes", () => {
+    it("a to-do being typed is not lost when a contacts view arrives: the view is held", async () => {
+      const user = userEvent.setup();
+      m.askCrm.mockResolvedValue(withView("Two.", LIST_VIEW));
+      render(<MonsoonApp />);
+      await ready();
+      await user.click(within(header()).getByRole("button", { name: "To do" }));
+      await user.click(await within(left()).findByRole("button", { name: "Add" }));
+      await user.type(within(left()).getByLabelText("What"), "Call the bank");
+      await askIt(user);
+      await within(pane()).findByText("Two.");
+      expect(within(left()).getByLabelText("What")).toHaveValue("Call the bank");
+      expect(tabPressed("To do")).toBe(true);
+      expect(within(pane()).getByTestId("action-note")).toHaveTextContent("Ready on the left: 2 contacts · Quiet investors");
+    });
+
+    it("with Your page open the view is held, so nothing typed there is lost", async () => {
+      const user = userEvent.setup();
+      m.askCrm.mockResolvedValue(withView("Two.", LIST_VIEW));
+      render(<MonsoonApp />);
+      await ready();
+      await user.click(within(header()).getByRole("button", { name: "Dana Lee" }));
+      await user.click(screen.getByRole("menuitem", { name: "Your page" }));
+      await waitFor(() => expect(m.loadUserPage).toHaveBeenCalled());
+      await askIt(user);
+      await within(pane()).findByText("Two.");
+      expect(within(left()).queryByText("From Ask:")).not.toBeInTheDocument();
+      expect(tabPressed("Contacts")).toBe(false);
+      expect(within(pane()).getByTestId("action-note")).toHaveTextContent("Ready on the left: 2 contacts · Quiet investors");
+    });
+
+    it("a to-do highlight is shown once: leaving To do and coming back shows the plain list", async () => {
+      const user = userEvent.setup();
+      const row = (id: string, title: string) => ({ id, title, dueDate: null, firstDueDate: null, movedCount: 0, status: "open", outcome: null, closedAt: null, owner: null, mine: true, due: "undated", contact: null });
+      m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [row("t1", "Send deck"), row("t2", "Sort files")], done: [] } } as never);
+      m.askCrm.mockResolvedValue(withView("One stands out.", { kind: "todos", note: "Opened To do on the left", label: "To do", bucket: null, todoIds: ["t2"] }));
+      render(<MonsoonApp />);
+      await ready();
+      await askIt(user, "What should I do?");
+      expect((await within(left()).findByText("Sort files")).closest("li")).toHaveAttribute("data-highlight", "true");
+      await user.click(within(header()).getByRole("button", { name: "Capture" }));
+      await user.click(within(header()).getByRole("button", { name: "To do" }));
+      expect((await within(left()).findByText("Sort files")).closest("li")).not.toHaveAttribute("data-highlight");
+    });
+  });
 });

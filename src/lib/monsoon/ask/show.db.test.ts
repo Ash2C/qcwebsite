@@ -110,6 +110,13 @@ describe.skipIf(!testDb.available)("show tools (real Postgres)", () => {
       ref: { memberId: id.mRaf, name: "Mia Chen", company: "Raffles Family Office", kind: "company", personId: id.mia },
     });
 
+    // A member id decides; a person id given beside it that belongs to someone else is ignored,
+    // so the note and the profile that opens are always the same contact.
+    const both = await runShowTool(ctx, "show_contact", { member_id: id.mSam, person_id: id.mia });
+    if (both.view?.kind !== "contact") throw new Error("no view");
+    expect(both.view.note).toBe("Opened Sam Ortiz on the left");
+    expect(both.view.ref).toEqual({ memberId: id.mSam, name: "Sam Ortiz", company: "Raffles Family Office", kind: "person" });
+
     const none = await runShowTool(ctx, "show_contact", { member_id: UNKNOWN });
     expect(none.view).toBeUndefined();
     expect(none.result).toHaveProperty("error");
