@@ -1,7 +1,17 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Client } from "pg";
 import { makeAccountsTestDb } from "../testing/db";
-import { clearToken, findOwner, listLinks, loadLink, recordRun, saveToken, type GmailOwner } from "./link";
+import {
+  acquireLease,
+  clearToken,
+  findOwner,
+  listLinks,
+  loadLink,
+  recordRun,
+  releaseLease,
+  saveToken,
+  type GmailOwner,
+} from "./link";
 
 const db = makeAccountsTestDb();
 const TOKEN = "1//0gPLAINREFRESHTOKEN-abcdef";
@@ -141,6 +151,30 @@ describe.skipIf(!db.available)("the gmail link store", () => {
     await clearToken(client, owner, "zeroone");
     const row = (await client.query("SELECT sync_after FROM gmail_link")).rows[0];
     expect(row.sync_after).toBeNull();
+  });
+
+  it("recordRun with keepCursor leaves history, watermark and last_ok_at alone", async () => {
+    const owner = await seed();
+    await saveToken(client, owner, "zeroone", TOKEN);
+    const mark = new Date("2026-11-01T00:00:00Z");
+    await recordRun(client, owner, "zeroone", { ok: true, historyId: "7", syncAfter: mark });
+    await client.query("UPDATE gmail_link SET last_ok_at = '2026-11-02T00:00:00Z', last_error = 'busy'");
+    await recordRun(client, owner, "zeroone", { ok: true, historyId: "99", syncAfter: null, keepCursor: true });
+    const link = await loadLink(client, owner, "zeroone");
+    expect(link).toMatchObject({ historyId: "7", syncAfter: mark, lastError: null, lastOkAt: new Date("2026-11-02T00:00:00Z") });
+    expect(link?.lastRunAt).toBeInstanceOf(Date);
+  });
+
+  it("lease: a second acquire fails while held, succeeds after release and after expiry", async () => {
+    const owner = await seed();
+    await saveToken(client, owner, "zeroone", TOKEN);
+    expect(await acquireLease(client, owner, "zeroone", 120_000)).toBe(true);
+    expect(await acquireLease(client, owner, "zeroone", 120_000)).toBe(false);
+    await releaseLease(client, owner, "zeroone");
+    expect(await acquireLease(client, owner, "zeroone", 120_000)).toBe(true);
+    await client.query("UPDATE gmail_link SET lease_until = now() - interval '1 second'");
+    expect(await acquireLease(client, owner, "zeroone", 120_000)).toBe(true);
+    expect(await acquireLease(client, owner, "traxo", 120_000)).toBe(false); // no row, no lease
   });
 
   it("listLinks returns only rows with a token", async () => {

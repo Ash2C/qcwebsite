@@ -45,7 +45,8 @@ type Opts = {
   historyIds?: string[];
   historyThrows?: GmailFailure;
   refreshThrows?: GmailFailure;
-  lock?: boolean;
+  /** False: another run holds the lease. */
+  lease?: boolean;
   targets?: (emails: string[]) => { memberId: string; personEmail: string }[];
   summary?: string | null;
   connected?: string[];
@@ -67,7 +68,6 @@ function harness(o: Opts = {}) {
   const db = {
     query: vi.fn(async (text: string) => {
       sql.push(text);
-      if (text.includes("pg_try_advisory_lock")) return { rows: [{ ok: o.lock ?? true }], rowCount: 1 };
       return { rows: [], rowCount: 1 };
     }),
   };
@@ -113,8 +113,24 @@ function harness(o: Opts = {}) {
       return format === "full" ? m : { ...m, text: "" };
     }),
   };
+  // The order of lease, Gmail and record calls, to check the lease brackets the run.
+  const events: string[] = [];
+  gmail.refreshAccessToken.mockImplementation(async () => {
+    events.push("refresh");
+    if (o.refreshThrows) throw o.refreshThrows;
+    return "access";
+  });
   const store = {
-    recordRun: vi.fn(async (_db: unknown, _o: GmailOwner, _k: string, _r: Record<string, unknown>) => undefined),
+    acquireLease: vi.fn(async (_db: unknown, _o: GmailOwner, _k: string, _ms: number) => {
+      events.push("acquire");
+      return o.lease ?? true;
+    }),
+    releaseLease: vi.fn(async (_db: unknown, _o: GmailOwner, _k: string) => {
+      events.push("release");
+    }),
+    recordRun: vi.fn(async (_db: unknown, _o: GmailOwner, _k: string, _r: Record<string, unknown>) => {
+      events.push("record");
+    }),
     withAccountsDb: vi.fn(async (fn: (db: unknown) => Promise<unknown>) => fn({ accounts: true })),
   };
   const log = {
@@ -136,7 +152,7 @@ function harness(o: Opts = {}) {
       oauthClient: { id: "cid", secret: "csec" },
       summarize,
     }) as unknown as SyncDeps;
-  return { deps, gmail, store, log, summarize, withDb, db, sql, account };
+  return { deps, gmail, store, log, summarize, withDb, db, sql, account, events };
 }
 
 const fixedNow = () => T0;
@@ -241,12 +257,80 @@ describe("runSync", () => {
     expect(h.gmail.listMessages.mock.calls[0][1]).toBe(`after:${Math.floor(mark.getTime() / 1000) - 1}`);
   });
 
-  it("a manual lookback ignores the watermark and starts from now minus lookbackDays", async () => {
+  it("a manual lookback ignores the watermark, starts from now minus lookbackDays, and leaves the cursor alone", async () => {
     const h = harness({ listIds: ["a"] });
     await runSync(h.deps(link({ historyId: "500", syncAfter: new Date(T0 - 3_600_000) })), { now: fixedNow, lookbackDays: 7 });
     expect(h.gmail.listHistory).not.toHaveBeenCalled();
     expect(h.gmail.listMessages.mock.calls[0][1]).toBe(`after:${T0 / 1000 - 7 * DAY_S}`);
+    // Drained, but the hourly job owns the cursor: nothing moves, last_ok_at included.
+    expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, keepCursor: true });
+  });
+
+  it("a backfill never moves a watermark 30 days back forward, drained or stopped early", async () => {
+    const mark = new Date(T0 - 30 * DAY_S * 1000);
+    const drained = harness({ listIds: ["a", "b"] });
+    await runSync(drained.deps(link({ syncAfter: mark })), { now: fixedNow, lookbackDays: 2 });
+    expect(drained.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, keepCursor: true });
+
+    const ids = Array.from({ length: 250 }, (_, i) => `b${i}`);
+    const stopped = harness({ listIds: ids });
+    const r = await runSync(stopped.deps(link({ syncAfter: mark })), { now: fixedNow, lookbackDays: 2 });
+    expect(r).toMatchObject({ scanned: 200, stoppedEarly: true });
+    expect(stopped.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, keepCursor: true });
+  });
+
+  it("a backfill on a link with no state yet takes the backfill's cursor", async () => {
+    const h = harness({ listIds: ["a"] });
+    await runSync(h.deps(), { now: fixedNow, lookbackDays: 7 });
     expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, historyId: "900", syncAfter: null });
+  });
+
+  it("history overflow then a time listing that runs out of time pins the window start; the next run lists from it again", async () => {
+    const ids = Array.from({ length: 250 }, (_, i) => `h${String(i).padStart(3, "0")}`);
+    const lastOk = new Date(FIRST_MS - 3_600_000);
+    const fallbackS = Math.floor(lastOk.getTime() / 1000) - 300;
+    let t = T0;
+    const h = harness({ listIds: ids, historyIds: ids });
+    h.gmail.listMessages.mockImplementationOnce(async () => {
+      t = T0 + 45_000; // the listing eats the budget
+      return { ids: ids.slice(-100).reverse(), threadIdsById: {}, nextPageToken: "100" };
+    });
+    const r = await runSync(h.deps(link({ historyId: "500", lastOkAt: lastOk })), { now: () => t });
+    expect(h.gmail.getMessage).not.toHaveBeenCalled();
+    expect(r).toMatchObject({ scanned: 0, stoppedEarly: true });
+    const save = h.store.recordRun.mock.calls[0][3] as { ok: boolean; syncAfter: Date; historyId?: string };
+    expect(save).toEqual({ ok: true, syncAfter: new Date((fallbackS + 1) * 1000) });
+
+    // Next run (last_ok_at has moved on): it lists from the original start, not the new last_ok_at.
+    h.gmail.listMessages.mockClear();
+    t = T0 + 3_600_000;
+    await runSync(h.deps(link({ historyId: "500", lastOkAt: new Date(T0), syncAfter: save.syncAfter })), { now: () => t });
+    expect(h.gmail.listHistory).toHaveBeenCalledTimes(1);
+    expect(h.gmail.listMessages.mock.calls[0][1]).toBe(`after:${fallbackS}`);
+  });
+
+  it("history mode with nothing handled pins the fallback start", async () => {
+    let t = T0;
+    const h = harness({ listIds: ["a"], historyIds: ["a"] });
+    h.gmail.listHistory.mockImplementationOnce(async () => {
+      t = T0 + 45_000;
+      return { messageIds: ["a"], historyId: "900" };
+    });
+    await runSync(h.deps(link({ historyId: "500" })), { now: () => t });
+    expect(h.gmail.getMessage).not.toHaveBeenCalled();
+    expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, syncAfter: new Date((T0 / 1000 - 2 * DAY_S + 1) * 1000) });
+  });
+
+  it("never records an ok run with nothing to save", async () => {
+    let t = T0;
+    const h = harness({ listIds: ["a"] });
+    h.gmail.listMessages.mockImplementationOnce(async () => {
+      t = T0 + 45_000;
+      return { ids: ["a"], threadIdsById: {}, nextPageToken: "1" };
+    });
+    await runSync(h.deps(), { now: () => t });
+    const save = h.store.recordRun.mock.calls[0][3] as Record<string, unknown>;
+    expect(save.historyId !== undefined || save.syncAfter instanceof Date).toBe(true);
   });
 
   it("history listing more than 200 new ids switches to time mode", async () => {
@@ -267,7 +351,8 @@ describe("runSync", () => {
       if (id === "a") t = T0 + 45_000;
     } });
     await runSync(h.deps(link({ historyId: "500" })), { now: () => t });
-    expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, syncAfter: new Date(FIRST_MS) });
+    // The oldest handled message less the five-minute margin.
+    expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, syncAfter: new Date(FIRST_MS - 300_000) });
   });
 
   it("more than 5,000 listed ids: the window is halved with before: and its end becomes the watermark", async () => {
@@ -298,7 +383,6 @@ describe("runSync", () => {
     expect(r).toMatchObject({ scanned: 100, stoppedEarly: false });
     expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: true, syncAfter: new Date(before * 1000) });
   });
-
 
   it("stops when 45 s have passed after the third message", async () => {
     let t = T0;
@@ -349,20 +433,30 @@ describe("runSync", () => {
     expect(r).toMatchObject({ scanned: 1, logged: 0, skipped: 1 });
   });
 
-  it("another run holds the lock: reports busy, fetches nothing, saves nothing", async () => {
-    const h = harness({ messages: { a: external("a") }, lock: false });
+  it("another run holds the lease: reports busy, reads nothing, records nothing, releases nothing", async () => {
+    const h = harness({ messages: { a: external("a") }, lease: false });
     const r = await runSync(h.deps(), { now: fixedNow });
     expect(r).toEqual({ pipelineKey: "zeroone", skipped: "busy" });
+    expect(h.gmail.refreshAccessToken).not.toHaveBeenCalled();
     expect(h.gmail.getMessage).not.toHaveBeenCalled();
+    expect(h.withDb).not.toHaveBeenCalled();
     expect(h.store.recordRun).not.toHaveBeenCalled();
-    expect(h.sql.some((s) => s.includes("pg_advisory_unlock"))).toBe(false);
+    expect(h.store.releaseLease).not.toHaveBeenCalled();
   });
 
-  it("takes the lock before any write and releases it afterwards", async () => {
+  it("takes a 120 s lease on this link before any Gmail call, records while holding it, then releases", async () => {
     const h = harness({ messages: { a: external("a") } });
     await runSync(h.deps(), { now: fixedNow });
-    expect(h.sql[0]).toContain("pg_try_advisory_lock");
-    expect(h.sql[h.sql.length - 1]).toContain("pg_advisory_unlock");
+    expect(h.store.acquireLease.mock.calls[0].slice(1)).toEqual([owner, "zeroone", 120_000]);
+    expect(h.store.releaseLease.mock.calls[0].slice(1)).toEqual([owner, "zeroone"]);
+    expect(h.events).toEqual(["acquire", "refresh", "record", "release"]);
+    expect(h.sql.some((q) => /advisory/i.test(q))).toBe(false);
+  });
+
+  it("releases the lease after a token rejection too", async () => {
+    const h = harness({ refreshThrows: new GmailFailure("token_rejected") });
+    await runSync(h.deps(), { now: fixedNow });
+    expect(h.events).toEqual(["acquire", "refresh", "record", "release"]);
   });
 
   it("a Gmail failure mid-run stops, records the code, saves no history id", async () => {
@@ -373,7 +467,7 @@ describe("runSync", () => {
     const r = await runSync(h.deps(), { now: fixedNow });
     expect(r).toMatchObject({ error: "busy", stoppedEarly: true });
     expect(h.store.recordRun.mock.calls[0][3]).toEqual({ ok: false, error: "busy" });
-    expect(h.sql[h.sql.length - 1]).toContain("pg_advisory_unlock");
+    expect(h.events.at(-1)).toBe("release");
   });
 
   it("a deleted message (not_found) is skipped and the run goes on", async () => {
@@ -416,6 +510,8 @@ describe("syncForOwner", () => {
       loadAccountRows: vi.fn(async () => ({}) as never),
       buildAccount: vi.fn(() => account),
       recordRun,
+      acquireLease: vi.fn(async () => true),
+      releaseLease: vi.fn(async () => undefined),
       runSync: runSyncFn as unknown as SyncOwnerEnv["runSync"],
       oauthClientFor: vi.fn(() => ({ id: "cid", secret: "csec" })),
     };

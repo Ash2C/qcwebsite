@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { ClientBase } from "pg";
 import { buildAccount, type Account } from "../accounts/account";
 import { loadAccountRows, withAccountsDb } from "../accounts/store";
@@ -12,7 +11,16 @@ import {
   refreshAccessToken,
   type GmailError,
 } from "./client";
-import { findOwner, listLinks, recordRun, type GmailLink, type GmailLinkError, type GmailOwner } from "./link";
+import {
+  acquireLease,
+  findOwner,
+  listLinks,
+  recordRun,
+  releaseLease,
+  type GmailLink,
+  type GmailLinkError,
+  type GmailOwner,
+} from "./link";
 import { classify, findTargets, touchSummary, writeTouch } from "./log";
 import { mailboxFor, oauthClientFor, type GmailMailbox } from "./owner";
 import { SUMMARY_MODEL, summarizeEmail } from "./summarize";
@@ -36,8 +44,9 @@ const DAY_S = 86_400;
 // account.ts refuses only /opus|fable/ for quantcloud, so the haiku summary model is always allowed.
 const SUMMARY_MODEL_FOR_JOB = SUMMARY_MODEL;
 
-// One session lock per pipeline database, so two runs never write the same mailbox at once.
-const LOCK_KEY = createHash("sha256").update("gmail-sync").digest().readBigInt64BE(0).toString();
+// A run holds the link's lease on the accounts row, so two runs never sync the same mailbox at once.
+// Longer than the route's 60 s, so it cannot lapse while a run is alive.
+const LEASE_MS = 120_000;
 
 export type SyncCounts = {
   pipelineKey: string;
@@ -47,7 +56,7 @@ export type SyncCounts = {
   stoppedEarly: boolean;
   error?: GmailError;
 };
-/** Another run holds this pipeline's lock: nothing was read or saved. */
+/** Another run holds this link's lease: nothing was read or saved. */
 export type SyncBusy = { pipelineKey: string; skipped: "busy" };
 export type SyncReport = SyncCounts | SyncBusy;
 
@@ -59,7 +68,12 @@ export type SyncDeps = {
     listMessages: typeof listMessages;
     getMessage: typeof getMessage;
   };
-  store: { recordRun: typeof recordRun; withAccountsDb: typeof withAccountsDb };
+  store: {
+    recordRun: typeof recordRun;
+    acquireLease: typeof acquireLease;
+    releaseLease: typeof releaseLease;
+    withAccountsDb: typeof withAccountsDb;
+  };
   log: { findTargets: typeof findTargets; writeTouch: typeof writeTouch };
   account: Pick<Account, "withDb" | "anthropic">;
   owner: GmailOwner;
@@ -88,11 +102,39 @@ async function safeRecord(
   }
 }
 
+type SyncOpts = { lookbackDays?: number; now: () => number; deadline?: number };
+
 /** Syncs ONE link: its mailbox, into its own pipeline only. */
-export async function runSync(
-  deps: SyncDeps,
-  opts: { lookbackDays?: number; now: () => number; deadline?: number },
-): Promise<SyncReport> {
+export async function runSync(deps: SyncDeps, opts: SyncOpts): Promise<SyncReport> {
+  const { store, owner } = deps;
+  const key = deps.link.pipelineKey;
+  // The mailbox must be this pipeline's own; anything else is a wiring bug and writes nothing.
+  if (deps.mailbox.pipelineKey !== key) {
+    await safeRecord(deps, key, { ok: false, error: "failed" });
+    return { ...zero(key), error: "failed" };
+  }
+  let leased: boolean;
+  try {
+    leased = await store.withAccountsDb((db) => store.acquireLease(db, owner, key, LEASE_MS));
+  } catch (err) {
+    console.error("monsoon: gmail lease failed", err instanceof Error ? err.name : "error");
+    return { ...zero(key), stoppedEarly: true, error: "failed" };
+  }
+  if (!leased) return { pipelineKey: key, skipped: "busy" };
+  try {
+    return await syncLeased(deps, opts);
+  } finally {
+    try {
+      await store.withAccountsDb((db) => store.releaseLease(db, owner, key));
+    } catch (err) {
+      // It lapses on its own after LEASE_MS.
+      console.error("monsoon: gmail lease release failed", err instanceof Error ? err.name : "error");
+    }
+  }
+}
+
+/** The run itself, called only while holding the link's lease; it records the run before returning. */
+async function syncLeased(deps: SyncDeps, opts: SyncOpts): Promise<SyncReport> {
   const { gmail, log, account, link, mailbox } = deps;
   const key = link.pipelineKey;
   const now = opts.now;
@@ -101,13 +143,10 @@ export async function runSync(
   const left = () => deadline - now();
   const callMs = () => Math.max(MIN_CALL_MS, Math.min(CALL_MS, left()));
   const backfill = opts.lookbackDays !== undefined;
+  // A manual backfill on a link that already has sync state never moves that state: the hourly
+  // job owns the cursor. Only a link with no state yet takes the backfill's cursor.
+  const keepCursor = backfill && (link.historyId !== null || link.syncAfter !== null);
   const report = zero(key);
-
-  // The mailbox must be this pipeline's own; anything else is a wiring bug and writes nothing.
-  if (mailbox.pipelineKey !== key) {
-    await safeRecord(deps, key, { ok: false, error: "failed" });
-    return { ...report, error: "failed" };
-  }
 
   let token: string;
   try {
@@ -183,6 +222,13 @@ export async function runSync(
   async function work(db: ClientBase): Promise<Save> {
     const profile = await gmail.getProfile(token, callMs());
     const startS = Math.floor(start / 1000);
+    // Where the history fallback starts: a little before the last good run, or two days back.
+    const fallbackS = link.lastOkAt
+      ? Math.floor(link.lastOkAt.getTime() / 1000) - LAST_OK_MARGIN_S
+      : startS - HISTORY_FALLBACK_DAYS * DAY_S;
+    // A watermark that makes the next run list after exactly `s` (it lists after watermark - 1 s).
+    const pinAt = (s: number): Save => ({ syncAfter: new Date((s + 1) * 1000) });
+
     let afterS: number | null = null;
     let ids: string[] = [];
     if (backfill) afterS = startS - (opts.lookbackDays ?? DEFAULT_LOOKBACK_DAYS) * DAY_S;
@@ -191,10 +237,7 @@ export async function runSync(
     else if (link.historyId) {
       const fromHistory = await historyIds(link.historyId);
       if (fromHistory) ids = fromHistory;
-      else
-        afterS = link.lastOkAt
-          ? Math.floor(link.lastOkAt.getTime() / 1000) - LAST_OK_MARGIN_S
-          : startS - HISTORY_FALLBACK_DAYS * DAY_S;
+      else afterS = fallbackS;
     } else afterS = startS - DEFAULT_LOOKBACK_DAYS * DAY_S;
 
     let complete = true;
@@ -203,21 +246,32 @@ export async function runSync(
 
     let done = 0;
     let lastInternal = 0;
+    let minInternal = 0;
     for (const id of ids.slice(0, MAX_MESSAGES)) {
       if (now() >= deadline) break;
       await handle(db, id, (internalDate) => {
-        if (internalDate > 0) lastInternal = internalDate;
+        if (internalDate <= 0) return;
+        lastInternal = internalDate;
+        if (minInternal === 0 || internalDate < minInternal) minInternal = internalDate;
       });
       done++;
     }
     const caughtUp = complete && done === ids.length;
     report.stoppedEarly = !caughtUp;
+    // Every ok save moves the cursor somewhere safe: never an empty save that only bumps last_ok_at.
+    if (afterS === null) {
+      // History mode: ids come in history order, not strictly by date, so the watermark is the oldest
+      // handled message less the margin; nothing handled pins the fallback's own start.
+      if (caughtUp) return { historyId: profile.historyId };
+      return minInternal > 0
+        ? { syncAfter: new Date(minInternal - LAST_OK_MARGIN_S * 1000) }
+        : pinAt(fallbackS);
+    }
     if (caughtUp) {
-      if (afterS === null) return { historyId: profile.historyId }; // history mode
       if (beforeS !== null) return { syncAfter: new Date(beforeS * 1000) }; // the rest of the window is next
       return { historyId: profile.historyId, syncAfter: null };
     }
-    return lastInternal > 0 ? { syncAfter: new Date(lastInternal) } : {};
+    return lastInternal > 0 ? { syncAfter: new Date(lastInternal) } : pinAt(afterS);
   }
 
   /** One message: classify, match, summarize, write. Calls seen(internalDate) once it has the metadata. */
@@ -269,30 +323,16 @@ export async function runSync(
     if (wrote === 0) report.skipped++;
   }
 
-
-  let outcome: { busy: true } | { save: Save };
+  let save: Save;
   try {
-    outcome = await account.withDb(key, async (db) => {
-      const got = await db.query<{ ok: boolean }>("SELECT pg_try_advisory_lock($1::bigint) AS ok", [LOCK_KEY]);
-      if (!got.rows[0]?.ok) return { busy: true as const };
-      try {
-        return { save: await work(db) };
-      } finally {
-        try {
-          await db.query("SELECT pg_advisory_unlock($1::bigint)", [LOCK_KEY]);
-        } catch {
-          // the connection is closed right after; closing releases a session lock too
-        }
-      }
-    });
+    // One pipeline connection for the whole run; only this link's own pipeline.
+    save = await account.withDb(key, (db) => work(db));
   } catch (err) {
     const code = codeOf(err);
     await safeRecord(deps, key, { ok: false, error: linkError(code) });
     return { ...report, stoppedEarly: true, error: code };
   }
-
-  if ("busy" in outcome) return { pipelineKey: key, skipped: "busy" };
-  await safeRecord(deps, key, { ok: true, ...outcome.save });
+  await safeRecord(deps, key, keepCursor ? { ok: true, keepCursor: true } : { ok: true, ...save });
   return report;
 }
 
@@ -303,6 +343,8 @@ export type SyncOwnerEnv = {
   loadAccountRows: typeof loadAccountRows;
   buildAccount: typeof buildAccount;
   recordRun: typeof recordRun;
+  acquireLease: typeof acquireLease;
+  releaseLease: typeof releaseLease;
   runSync: typeof runSync;
   oauthClientFor: typeof oauthClientFor;
 };
@@ -314,6 +356,8 @@ const REAL_ENV: SyncOwnerEnv = {
   loadAccountRows,
   buildAccount,
   recordRun,
+  acquireLease,
+  releaseLease,
   runSync,
   oauthClientFor,
 };
@@ -337,7 +381,12 @@ export async function syncForOwner(
   const rows = await env.loadAccountRows(owner.customerId, owner.personId);
   if (!rows) return { skipped: "not_connected" };
   const account = env.buildAccount(rows);
-  const store = { recordRun: env.recordRun, withAccountsDb: env.withAccountsDb };
+  const store = {
+    recordRun: env.recordRun,
+    acquireLease: env.acquireLease,
+    releaseLease: env.releaseLease,
+    withAccountsDb: env.withAccountsDb,
+  };
 
   const reports: SyncReport[] = [];
   for (const link of links) {

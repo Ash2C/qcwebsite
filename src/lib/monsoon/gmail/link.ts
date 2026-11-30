@@ -94,15 +94,18 @@ export async function recordRun(
   db: ClientBase,
   owner: GmailOwner,
   pipelineKey: string,
-  r: { historyId?: string; ok: boolean; error?: GmailLinkError; syncAfter?: Date | null },
+  r: { historyId?: string; ok: boolean; error?: GmailLinkError; syncAfter?: Date | null; keepCursor?: boolean },
 ): Promise<void> {
   // syncAfter: undefined leaves the watermark as it is, null clears it, a Date sets it (ok runs only).
+  // keepCursor: an ok run that must not move the sync state (a manual backfill on a link that already
+  // has one): only last_run_at and last_error change; history_id, sync_after and last_ok_at stay.
+  const advance = r.ok && !r.keepCursor;
   await db.query(
     `UPDATE gmail_link
         SET last_run_at = now(),
-            last_ok_at = CASE WHEN $3::boolean THEN now() ELSE last_ok_at END,
-            history_id = CASE WHEN $3::boolean AND $4::text IS NOT NULL THEN $4::text ELSE history_id END,
-            sync_after = CASE WHEN $3::boolean AND $6::boolean THEN $7::timestamptz ELSE sync_after END,
+            last_ok_at = CASE WHEN $8::boolean THEN now() ELSE last_ok_at END,
+            history_id = CASE WHEN $8::boolean AND $4::text IS NOT NULL THEN $4::text ELSE history_id END,
+            sync_after = CASE WHEN $8::boolean AND $6::boolean THEN $7::timestamptz ELSE sync_after END,
             last_error = CASE WHEN $3::boolean THEN NULL ELSE $5::text END
       WHERE person_id = $1 AND pipeline_key = $2`,
     [
@@ -113,6 +116,29 @@ export async function recordRun(
       r.ok ? null : (r.error ?? "failed"),
       r.syncAfter !== undefined,
       r.syncAfter ?? null,
+      advance,
     ],
   );
+}
+
+/**
+ * Takes the pipeline's sync lease for `ms` milliseconds. False when another run holds an unexpired
+ * lease. A row lease, not a database lock, because pipeline databases sit behind a transaction pooler.
+ */
+export async function acquireLease(db: ClientBase, owner: GmailOwner, pipelineKey: string, ms: number): Promise<boolean> {
+  const r = await db.query(
+    `UPDATE gmail_link SET lease_until = now() + $3::integer * interval '1 millisecond'
+      WHERE person_id = $1 AND pipeline_key = $2 AND (lease_until IS NULL OR lease_until < now())
+      RETURNING 1`,
+    [owner.personId, pipelineKey, ms],
+  );
+  return (r.rowCount ?? 0) > 0;
+}
+
+/** Gives the lease back. Call only after acquireLease returned true. */
+export async function releaseLease(db: ClientBase, owner: GmailOwner, pipelineKey: string): Promise<void> {
+  await db.query(`UPDATE gmail_link SET lease_until = NULL WHERE person_id = $1 AND pipeline_key = $2`, [
+    owner.personId,
+    pipelineKey,
+  ]);
 }

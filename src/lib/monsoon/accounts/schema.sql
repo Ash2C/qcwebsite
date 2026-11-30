@@ -127,6 +127,7 @@ CREATE TABLE IF NOT EXISTS gmail_link (
   mailbox TEXT NOT NULL,
   history_id TEXT NULL,
   sync_after TIMESTAMPTZ NULL,
+  lease_until TIMESTAMPTZ NULL,
   last_run_at TIMESTAMPTZ NULL,
   last_ok_at TIMESTAMPTZ NULL,
   last_error TEXT NULL CHECK (last_error IN ('token_rejected', 'busy', 'failed')),
