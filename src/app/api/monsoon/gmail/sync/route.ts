@@ -24,8 +24,15 @@ function answer(body: unknown, status: number): Response {
 
 export async function GET(request: Request): Promise<Response> {
   if (!authorized(request)) return answer({ error: "unauthorized" }, 401);
+  // Optional manual backfill window (admin `gmail sync --days`): a whole number from 1 to 90.
+  const rawDays = new URL(request.url).searchParams.get("days");
+  let lookbackDays: number | undefined;
+  if (rawDays !== null) {
+    if (!/^\d{1,3}$/.test(rawDays) || Number(rawDays) < 1 || Number(rawDays) > 90) return answer({ error: "days must be 1 to 90" }, 400);
+    lookbackDays = Number(rawDays);
+  }
   try {
-    const result = await syncForOwner({});
+    const result = await syncForOwner(lookbackDays !== undefined ? { lookbackDays } : {});
     // Counts and codes only: never addresses, subjects, tokens or mail text.
     if (Array.isArray(result)) {
       for (const r of result) {

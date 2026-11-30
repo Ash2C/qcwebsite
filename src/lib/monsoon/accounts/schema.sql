@@ -141,4 +141,7 @@ ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
     'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'gmail'
   ));
 
+ALTER TABLE setup_links DROP CONSTRAINT IF EXISTS setup_links_purpose_check,
+  ADD CONSTRAINT setup_links_purpose_check CHECK (purpose IN ('connect', 'replace', 'host', 'key', 'gmail'));
+
 INSERT INTO accounts_migrations (version) VALUES (4) ON CONFLICT DO NOTHING;

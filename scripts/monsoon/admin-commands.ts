@@ -7,10 +7,8 @@ import { join } from "node:path";
 import type { ClientBase } from "pg";
 import { POOLER_HOST, PROJECT_REF } from "../../src/lib/monsoon/accounts/address";
 import { generatePasscode, hashPasscode, hashToken, newToken } from "../../src/lib/monsoon/accounts/crypto";
-import { getProfile } from "../../src/lib/monsoon/gmail/client";
-import { findOwner, clearToken, saveToken } from "../../src/lib/monsoon/gmail/link";
+import { clearToken, findOwner } from "../../src/lib/monsoon/gmail/link";
 import { GMAIL_MAILBOXES, mailboxFor, oauthClientFor, type GmailMailbox } from "../../src/lib/monsoon/gmail/owner";
-import { syncForOwner } from "../../src/lib/monsoon/gmail/sync";
 import { generateSetupScript, loginAndPoliciesScript, type SetupVocabulary } from "../../src/lib/monsoon/accounts/setup-script";
 
 export type PostReply = { status: number; body: { ok?: boolean; error?: string; failure?: string } };
@@ -28,10 +26,10 @@ export interface AdminDeps {
   randomPassword?: () => string;
   /** Test-only: Postgres roles are cluster-wide, so tests give the login their own name. */
   appRole?: string;
-  /** Runs the local Google consent for a mailbox (real one: gmail-oauth.ts). */
-  gmailConsent?: (mailbox: GmailMailbox, client: { id: string; secret: string }) => Promise<{ refreshToken: string; accessToken: string }>;
-  /** Test seams for the Gmail commands; the real functions are the defaults. */
-  gmail?: { getProfile?: typeof getProfile; syncForOwner?: typeof syncForOwner };
+  /** Runs the local Google consent for a mailbox (real one: gmail-oauth.ts). The live server checks the token. */
+  gmailConsent?: (mailbox: GmailMailbox, client: { id: string; secret: string }) => Promise<{ refreshToken: string }>;
+  /** GETs the live server with headers (`gmail sync` calls the cron route with the cron secret). */
+  get?: (url: string, headers: Record<string, string>) => Promise<{ status: number; body: unknown }>;
 }
 
 const USAGE = [
@@ -48,15 +46,16 @@ const USAGE = [
   "  people <code>",
   "  suspend|resume <code>",
   "  forget <code>",
-  "  gmail connect <pipeline key>",
+  "  gmail connect <pipeline key> [--server <url>]",
   "  gmail status",
   "  gmail disconnect <pipeline key>",
-  "  gmail sync [--days <1-90>]",
+  "  gmail sync [--days <1-90>] [--server <url>]",
 ];
 
 const MAX_PEOPLE = 50;
 const LINK_DAYS = 7;
 const HOST_LINK_MINUTES = 15;
+const GMAIL_LINK_MINUTES = 10;
 const NOT_CONNECTED = "The pipeline is not connected until host runs again successfully.";
 const CODE_RE = /^[a-z0-9-]{3,32}$/;
 const KEY_RE = /^[a-z0-9-]{2,32}$/;
@@ -206,6 +205,18 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
       owners: people.rows.map((r: { owner_key: string; display_name: string }) => ({ key: r.owner_key, name: r.display_name })),
     };
   }
+  /** The live server a Gmail command talks to: --server, else the public address. https only (or localhost). */
+  const serverBase = (flag: string | true | undefined): string => {
+    const raw = typeof flag === "string" ? flag : publicBase();
+    let u: URL | null = null;
+    try {
+      u = new URL(raw);
+    } catch {
+      u = null;
+    }
+    if (!u || (u.protocol !== "https:" && u.hostname !== "localhost" && u.hostname !== "127.0.0.1")) return fail("the server address must be https");
+    return raw.replace(/\/+$/, "");
+  };
   const publicBase = () => (env.MONSOON_PUBLIC_URL || "https://quantcloud.com").replace(/\/+$/, "");
 
   try {
@@ -536,7 +547,6 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
         return 0;
       }
       case "gmail": {
-        const gmailDeps = deps.gmail ?? {};
         if (sub === "status") {
           parseArgs(argv.slice(2));
           const owner = await findOwner(db);
@@ -556,58 +566,94 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
           }
           return 0;
         }
-        if (sub === "connect" || sub === "disconnect") {
+        if (sub === "disconnect") {
           const { pos } = parseArgs(argv.slice(2));
           need(pos, 1);
-          if (pos.length > 1) fail("gmail " + sub + " takes one pipeline key");
+          if (pos.length > 1) fail("gmail disconnect takes one pipeline key");
+          const owner = (await findOwner(db)) ?? fail("the Gmail owner (quantcloud / VF) is not set up");
+          out((await clearToken(db, owner, pos[0])) ? "Gmail disconnected." : "Gmail was not connected.");
+          return 0;
+        }
+        if (sub === "connect") {
+          // Consent runs here; the live server checks the address and stores the token encrypted, like `host`.
+          const { pos, flags } = parseArgs(argv.slice(2), ["--server"]);
+          need(pos, 1);
+          if (pos.length > 1) fail("gmail connect takes one pipeline key");
           const key = pos[0];
           const mailbox = mailboxFor(key);
           if (!mailbox) {
             out(`Refused: no mailbox configured for ${key}.`);
             return 1;
           }
-          const owner = (await findOwner(db)) ?? fail("the Gmail owner (quantcloud / VF) is not set up");
-          if (sub === "disconnect") {
-            out((await clearToken(db, owner, key)) ? "Gmail disconnected." : "Gmail was not connected.");
-            return 0;
-          }
-          const client = oauthClientFor(mailbox!);
+          const client = oauthClientFor(mailbox);
           if (!client) {
             out(`Refused: no OAuth client configured for ${key}.`);
             return 1;
           }
-          if (!deps.gmailConsent) return fail("gmail connect is not available here");
-          const { refreshToken, accessToken } = await deps.gmailConsent(mailbox!, client);
-          const profile = await (gmailDeps.getProfile ?? getProfile)(accessToken, 15_000);
-          if (profile.emailAddress !== mailbox!.address) {
-            out("Refused: signed in as another account.");
+          const base = serverBase(flags.get("--server"));
+          const { gmailConsent, post } = deps;
+          if (!gmailConsent || !post) return fail("gmail connect is not available here");
+          const owner = (await findOwner(db)) ?? fail("the Gmail owner (quantcloud / VF) is not set up");
+
+          const { refreshToken } = await gmailConsent(mailbox, client);
+          const token = newToken();
+          await db.query(
+            "INSERT INTO setup_links (customer_id, pipeline_id, token_hash, purpose, expires_at) VALUES ($1, NULL, $2, 'gmail', $3)",
+            [owner.customerId, hashToken(token), new Date(now().getTime() + GMAIL_LINK_MINUTES * 60_000)],
+          );
+          let reply: PostReply;
+          try {
+            reply = await post(`${base}/api/monsoon/gmail/connect`, { token, pipelineKey: key, refreshToken });
+          } catch (err) {
+            // A network error can echo the request, so only its class name is shown.
+            out(`Error: could not reach the server (${err instanceof Error ? err.name : "error"}).`);
             return 1;
           }
-          await saveToken(db, owner, key, refreshToken);
-          await db.query("INSERT INTO activity (customer_id, person_id, pipeline_key, action) VALUES ($1, $2, $3, 'gmail')", [
-            owner.customerId,
-            owner.personId,
-            key,
-          ]);
-          out(`Gmail connected: ${mailbox!.address} -> ${key}.`);
+          if (reply.status !== 200 || reply.body?.ok !== true) {
+            const error = typeof reply.body?.error === "string" ? reply.body.error : `the server refused (status ${reply.status})`;
+            out(`Refused: ${error}`);
+            return 1;
+          }
+          out(`Gmail connected: ${mailbox.address} -> ${key}.`);
           return 0;
         }
         if (sub === "sync") {
-          const { flags } = parseArgs(argv.slice(2), ["--days"]);
+          const { flags } = parseArgs(argv.slice(2), ["--days", "--server"]);
           const raw = flags.get("--days");
           let days: number | undefined;
           if (raw !== undefined) {
             days = typeof raw === "string" && /^\d{1,3}$/.test(raw) ? Number(raw) : NaN;
             if (!(days >= 1 && days <= 90)) fail("--days must be a whole number from 1 to 90");
           }
-          const result = await (gmailDeps.syncForOwner ?? syncForOwner)(days !== undefined ? { lookbackDays: days } : {});
+          const base = serverBase(flags.get("--server"));
+          const secret = env.CRON_SECRET;
+          if (!secret) return fail("CRON_SECRET is not set in the environment");
+          if (!deps.get) return fail("gmail sync is not available here");
+          let reply: { status: number; body: unknown };
+          try {
+            reply = await deps.get(`${base}/api/monsoon/gmail/sync${days !== undefined ? `?days=${days}` : ""}`, {
+              Authorization: `Bearer ${secret}`,
+            });
+          } catch (err) {
+            out(`Error: could not reach the server (${err instanceof Error ? err.name : "error"}).`);
+            return 1;
+          }
+          if (reply.status !== 200) {
+            out(`Error: the server refused (status ${reply.status}).`);
+            return 1;
+          }
+          const result = reply.body;
           if (!Array.isArray(result)) {
             out("Gmail not connected.");
             return 0;
           }
-          for (const r of result) {
-            if (r.skipped === "busy") out(`${r.pipelineKey} | busy`);
-            else out(`${r.pipelineKey} | scanned ${r.scanned} | logged ${r.logged} | skipped ${r.skipped}${r.stoppedEarly ? " | stopped early" : ""}${r.error ? ` | error ${r.error}` : ""}`);
+          for (const r of result as Record<string, unknown>[]) {
+            if (r.skipped === "busy") out(`${String(r.pipelineKey)} | busy`);
+            else {
+              out(
+                `${String(r.pipelineKey)} | scanned ${Number(r.scanned)} | logged ${Number(r.logged)} | skipped ${Number(r.skipped)}${r.stoppedEarly ? " | stopped early" : ""}${typeof r.error === "string" ? ` | error ${r.error.slice(0, 20)}` : ""}`,
+              );
+            }
           }
           return 0;
         }

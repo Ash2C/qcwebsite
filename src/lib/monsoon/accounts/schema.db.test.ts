@@ -183,6 +183,14 @@ describe.skipIf(!db.available)("accounts schema", () => {
     expect(r.rows[0]).toEqual({ refresh_token_enc: null, history_id: null, sync_after: null, lease_until: null });
   });
 
+  it("version 4: setup_links accepts the gmail purpose and still the older ones", async () => {
+    const id = await customer();
+    const ins = (hash: string, purpose: string) =>
+      client.query("INSERT INTO setup_links (customer_id, token_hash, purpose, expires_at) VALUES ($1,$2,$3, now() + interval '10 minutes')", [id, hash, purpose]);
+    for (const [i, purpose] of ["connect", "replace", "host", "key", "gmail"].entries()) await ins(`g${i}`, purpose);
+    await expect(ins("g9", "other")).rejects.toMatchObject({ code: "23514" });
+  });
+
   it("version 4: one gmail_link per person and pipeline", async () => {
     const id = await customer();
     const p = await client.query(

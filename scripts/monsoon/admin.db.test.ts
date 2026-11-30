@@ -608,14 +608,16 @@ describe.skipIf(!db.available)("monsoon admin", () => {
 
   describe("gmail", () => {
     const TOKEN = "rt-secret-token-123";
-    const consent = (profileAddress: string) => ({
-      gmailConsent: vi.fn(async () => ({ refreshToken: TOKEN, accessToken: "at-1" })),
-      gmail: { getProfile: vi.fn(async () => ({ emailAddress: profileAddress, historyId: "1" })) },
+    const SERVER = "https://monsoon.example.test";
+    const ok = { status: 200, body: { ok: true } as { ok?: boolean; error?: string } };
+    const connectDeps = (reply: { status: number; body: { ok?: boolean; error?: string } } = ok) => ({
+      gmailConsent: vi.fn(async () => ({ refreshToken: TOKEN })),
+      post: vi.fn(async () => reply),
     });
-    const gmailRows = async () => (await client.query("SELECT pipeline_key, mailbox, refresh_token_enc FROM gmail_link")).rows;
+    const connectArgs = ["gmail", "connect", "zeroone", "--server", SERVER];
+    const links = async () => (await client.query("SELECT purpose, expires_at, used_at, pipeline_id FROM setup_links")).rows;
 
     beforeEach(async () => {
-      vi.stubEnv("MONSOON_MASTER_KEY", Buffer.alloc(32, 9).toString("base64"));
       vi.stubEnv("GMAIL_OAUTH_CLIENT_ID_ZEROONE", "cid");
       vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET_ZEROONE", "csecret");
       await run(["customer", "add", "quantcloud", "Quantcloud"]);
@@ -623,46 +625,62 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     });
     afterEach(() => vi.unstubAllEnvs());
 
-    it("refuses a different signed-in account and stores nothing", async () => {
-      expect(await run(["gmail", "connect", "zeroone"], consent("other@01.co"))).toBe(1);
-      expect(text()).toContain("Refused: signed in as another account.");
-      expect(await gmailRows()).toEqual([]);
+    it("connect: consents, creates a 10-minute gmail link for quantcloud, posts to the live server, never prints the token", async () => {
+      const deps = connectDeps();
+      expect(await run(connectArgs, deps)).toBe(0);
+      expect(text()).toBe("Gmail connected: vincent@01.co -> zeroone.");
+      const [url, body] = deps.post.mock.calls[0] as unknown as [string, Record<string, string>];
+      expect(url).toBe(`${SERVER}/api/monsoon/gmail/connect`);
+      expect(body).toMatchObject({ pipelineKey: "zeroone", refreshToken: TOKEN });
+      const l = await links();
+      expect(l).toHaveLength(1);
+      expect(l[0]).toMatchObject({ purpose: "gmail", used_at: null, pipeline_id: null });
+      const minutes = (new Date(l[0].expires_at).getTime() - Date.now()) / 60_000;
+      expect(minutes).toBeGreaterThan(8);
+      expect(minutes).toBeLessThanOrEqual(10.1);
+      const owner = await client.query("SELECT count(*)::int AS n FROM setup_links l JOIN customers c ON c.id = l.customer_id WHERE c.code = 'quantcloud'");
+      expect(owner.rows[0].n).toBe(1);
+      expect(text()).not.toContain(TOKEN);
+      expect((await client.query("SELECT count(*)::int AS n FROM gmail_link")).rows[0].n).toBe(0);
+    });
+
+    it("connect: prints the server's refusal and exits 1", async () => {
+      const deps = connectDeps({ status: 422, body: { error: "Signed in as another account." } });
+      expect(await run(connectArgs, deps)).toBe(1);
+      expect(text()).toBe("Refused: Signed in as another account.");
       expect(text()).not.toContain(TOKEN);
     });
 
-    it("connects the configured address, saves the row and records activity", async () => {
-      expect(await run(["gmail", "connect", "zeroone"], consent("vincent@01.co"))).toBe(0);
-      expect(text()).toContain("Gmail connected: vincent@01.co -> zeroone.");
-      const rows = await gmailRows();
-      expect(rows).toHaveLength(1);
-      expect(rows[0]).toMatchObject({ pipeline_key: "zeroone", mailbox: "vincent@01.co" });
-      expect(rows[0].refresh_token_enc).not.toContain(TOKEN);
-      const a = await client.query("SELECT pipeline_key, action FROM activity WHERE action = 'gmail'");
-      expect(a.rows).toEqual([{ pipeline_key: "zeroone", action: "gmail" }]);
+    it("connect: a network error shows only its class name", async () => {
+      const deps = { gmailConsent: vi.fn(async () => ({ refreshToken: TOKEN })), post: vi.fn(async () => { throw new TypeError(`fetch failed ${TOKEN}`); }) };
+      expect(await run(connectArgs, deps)).toBe(1);
+      expect(text()).toBe("Error: could not reach the server (TypeError).");
     });
 
-    it("refuses a pipeline with no configured mailbox, before consent", async () => {
-      const deps = consent("vincent@01.co");
-      expect(await run(["gmail", "connect", "traxo"], deps)).toBe(1);
-      expect(text()).toContain("Refused: no mailbox configured for traxo.");
-      expect(deps.gmailConsent).not.toHaveBeenCalled();
-    });
-
-    it("refuses before consent when no OAuth client is configured", async () => {
+    it("connect: refuses an unconfigured pipeline and a missing OAuth client before consent", async () => {
+      const deps = connectDeps();
+      expect(await run(["gmail", "connect", "traxo", "--server", SERVER], deps)).toBe(1);
+      expect(text()).toBe("Refused: no mailbox configured for traxo.");
       vi.stubEnv("GMAIL_OAUTH_CLIENT_ID_ZEROONE", "");
-      const deps = consent("vincent@01.co");
-      expect(await run(["gmail", "connect", "zeroone"], deps)).toBe(1);
-      expect(text()).toContain("Refused: no OAuth client configured for zeroone.");
+      expect(await run(connectArgs, deps)).toBe(1);
+      expect(text()).toBe("Refused: no OAuth client configured for zeroone.");
+      expect(deps.gmailConsent).not.toHaveBeenCalled();
+      expect(await links()).toEqual([]);
+    });
+
+    it("connect: refuses a non-https server", async () => {
+      const deps = connectDeps();
+      expect(await run(["gmail", "connect", "zeroone", "--server", "http://evil.test"], deps)).toBe(1);
       expect(deps.gmailConsent).not.toHaveBeenCalled();
     });
 
-    it("status never shows the token; disconnect twice gives both messages", async () => {
+    it("status never shows a token; disconnect twice gives both messages", async () => {
       await run(["gmail", "status"]);
       expect(text()).toContain("zeroone | vincent@01.co | Not connected");
-      await run(["gmail", "connect", "zeroone"], consent("vincent@01.co"));
+      const owner = (await client.query("SELECT id FROM people")).rows[0].id;
+      await client.query("INSERT INTO gmail_link (person_id, pipeline_key, refresh_token_enc, mailbox) VALUES ($1, 'zeroone', 'k1.aaa.bbb.ccc', 'vincent@01.co')", [owner]);
       await run(["gmail", "status"]);
       expect(text()).toContain("zeroone | vincent@01.co | Connected");
-      expect(text()).not.toContain(TOKEN);
       expect(text()).not.toMatch(/k1\./);
       expect(await run(["gmail", "disconnect", "zeroone"])).toBe(0);
       expect(text()).toBe("Gmail disconnected.");
@@ -670,24 +688,45 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       expect(text()).toBe("Gmail was not connected.");
     });
 
-    it("sync validates --days and prints one line per report", async () => {
-      for (const bad of ["120", "0", "x", "1.5"]) expect(await run(["gmail", "sync", "--days", bad])).toBe(1);
-      expect(await run(["gmail", "sync", "--days"])).toBe(1);
-      const syncForOwner = vi.fn(async () => [
-        { pipelineKey: "zeroone", scanned: 5, logged: 2, skipped: 3, stoppedEarly: false },
-        { pipelineKey: "traxo", skipped: "busy" as const },
-        { pipelineKey: "x", scanned: 0, logged: 0, skipped: 0, stoppedEarly: true, error: "token_rejected" as const },
-      ]);
-      expect(await run(["gmail", "sync", "--days", "7"], { gmail: { syncForOwner } })).toBe(0);
-      expect(syncForOwner).toHaveBeenCalledWith({ lookbackDays: 7 });
-      expect(lines).toEqual([
-        "zeroone | scanned 5 | logged 2 | skipped 3",
-        "traxo | busy",
-        "x | scanned 0 | logged 0 | skipped 0 | stopped early | error token_rejected",
-      ]);
-      const none = vi.fn(async () => ({ skipped: "not_connected" as const }));
-      expect(await run(["gmail", "sync"], { gmail: { syncForOwner: none } })).toBe(0);
-      expect(text()).toBe("Gmail not connected.");
+    describe("sync", () => {
+      const getDeps = (reply: { status: number; body: unknown }) => ({ get: vi.fn(async () => reply) });
+      const env = { CRON_SECRET: "cron-s3cret" };
+
+      it("validates --days before any request", async () => {
+        const deps = getDeps({ status: 200, body: [] });
+        for (const bad of ["120", "0", "x", "1.5"]) expect(await run(["gmail", "sync", "--days", bad, "--server", SERVER], { ...deps, env })).toBe(1);
+        expect(deps.get).not.toHaveBeenCalled();
+      });
+
+      it("calls the live sync route with the bearer secret and prints one line per report", async () => {
+        const deps = getDeps({
+          status: 200,
+          body: [
+            { pipelineKey: "zeroone", scanned: 5, logged: 2, skipped: 3, stoppedEarly: false },
+            { pipelineKey: "traxo", skipped: "busy" },
+            { pipelineKey: "x", scanned: 0, logged: 0, skipped: 0, stoppedEarly: true, error: "token_rejected" },
+          ],
+        });
+        expect(await run(["gmail", "sync", "--days", "7", "--server", SERVER], { ...deps, env })).toBe(0);
+        expect(deps.get).toHaveBeenCalledWith(`${SERVER}/api/monsoon/gmail/sync?days=7`, { Authorization: "Bearer cron-s3cret" });
+        expect(lines).toEqual([
+          "zeroone | scanned 5 | logged 2 | skipped 3",
+          "traxo | busy",
+          "x | scanned 0 | logged 0 | skipped 0 | stopped early | error token_rejected",
+        ]);
+        expect(text()).not.toContain("cron-s3cret");
+      });
+
+      it("not_connected, a refusal and a missing secret", async () => {
+        expect(await run(["gmail", "sync", "--server", SERVER], { ...getDeps({ status: 200, body: { skipped: "not_connected" } }), env })).toBe(0);
+        expect(text()).toBe("Gmail not connected.");
+        const deps = getDeps({ status: 401, body: {} });
+        expect(await run(["gmail", "sync", "--server", SERVER], { ...deps, env })).toBe(1);
+        expect(text()).toBe("Error: the server refused (status 401).");
+        const none = getDeps({ status: 200, body: [] });
+        expect(await run(["gmail", "sync", "--server", SERVER], none)).toBe(1);
+        expect(none.get).not.toHaveBeenCalled();
+      });
     });
   });
 

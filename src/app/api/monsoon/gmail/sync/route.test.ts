@@ -77,4 +77,24 @@ describe("GET /api/monsoon/gmail/sync", () => {
     expect(res.status).toBe(502);
     expect(JSON.stringify(err.mock.calls)).not.toContain("postgres://");
   });
+
+  describe("days", () => {
+    const withDays = (d: string) =>
+      new Request(`http://localhost/api/monsoon/gmail/sync?days=${d}`, { headers: { authorization: `Bearer ${SECRET}` } });
+
+    it("passes a valid days value as lookbackDays", async () => {
+      vi.spyOn(console, "log").mockImplementation(() => undefined);
+      expect((await GET(withDays("30"))).status).toBe(200);
+      expect(syncForOwner).toHaveBeenCalledWith({ lookbackDays: 30 });
+    });
+
+    it("400 for anything but a whole number 1 to 90, and never syncs", async () => {
+      for (const bad of ["0", "91", "120", "x", "1.5", "-3", ""]) expect((await GET(withDays(bad))).status).toBe(400);
+      expect(syncForOwner).not.toHaveBeenCalled();
+    });
+
+    it("401 comes before days validation", async () => {
+      expect((await GET(new Request("http://localhost/api/monsoon/gmail/sync?days=999"))).status).toBe(401);
+    });
+  });
 });

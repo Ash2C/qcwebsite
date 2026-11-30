@@ -52,7 +52,7 @@ async function exchange(
   redirectUri: string,
   client: { id: string; secret: string },
   fetchFn: typeof fetch,
-): Promise<{ refreshToken: string; accessToken: string }> {
+): Promise<{ refreshToken: string }> {
   const res = await fetchFn(GMAIL_TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -67,18 +67,16 @@ async function exchange(
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`token exchange failed (status ${res.status})`);
-  const body = (await res.json()) as { refresh_token?: unknown; access_token?: unknown };
-  if (typeof body.refresh_token !== "string" || !body.refresh_token || typeof body.access_token !== "string" || !body.access_token) {
-    throw new Error("Google returned no refresh token");
-  }
-  return { refreshToken: body.refresh_token, accessToken: body.access_token };
+  const body = (await res.json()) as { refresh_token?: unknown };
+  if (typeof body.refresh_token !== "string" || !body.refresh_token) throw new Error("Google returned no refresh token");
+  return { refreshToken: body.refresh_token };
 }
 
 export async function gmailConsent(
   mailbox: GmailMailbox,
   client: { id: string; secret: string },
   io: { print?: (line: string) => void; fetchFn?: typeof fetch; timeoutMs?: number } = {},
-): Promise<{ refreshToken: string; accessToken: string }> {
+): Promise<{ refreshToken: string }> {
   const print = io.print ?? ((l: string) => console.log(l));
   const fetchFn = io.fetchFn ?? fetch;
   const state = randomBytes(24).toString("base64url");
