@@ -5,7 +5,7 @@ import type { CardFields, CardKind } from "@/lib/monsoon/extract";
 import type { CardMatch } from "@/lib/monsoon/match";
 import type { CaptureResult } from "@/lib/monsoon/capture";
 import type { OfferedTodo, RefineInput, RefineOutput } from "@/lib/monsoon/refine";
-import type { AskMessage, AskResult } from "@/lib/monsoon/ask/loop";
+import type { AskMessage, AskResult, Screen } from "@/lib/monsoon/ask/loop";
 import type { Profile } from "@/lib/monsoon/contacts";
 import type { ImportInfo, SiftHit, Sort } from "@/lib/monsoon/sift";
 import type { RowClass } from "@/lib/monsoon/import/classify";
@@ -179,6 +179,10 @@ export async function askCrm(body: {
   spoken?: boolean;
   /** Sound is on: ask for audio. */
   sound?: boolean;
+  /** Sent only by the desktop layout: Ask may then show things in the left pane. */
+  surface?: "desktop";
+  /** With `surface`: what the left pane shows as the question is asked. */
+  screen?: Screen;
 }): Promise<ApiResult<AskReply | { error: string }>> {
   return noted(
     await parse(

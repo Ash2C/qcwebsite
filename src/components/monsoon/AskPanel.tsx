@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { View } from "@/lib/monsoon/ask/show";
 import type { Ref, ResearchOffer } from "@/lib/monsoon/ask/tools";
 import MonsoonLoader from "./MonsoonLoader";
 import { sendAskFeedback, type EstateInfo } from "./api";
@@ -25,6 +26,10 @@ export type AskTurn = {
   rating?: "up" | "down";
   /** The question was spoken and this answer came back for speaking. */
   spoken?: boolean;
+  /** Desktop layout: what this answer put in the left pane. */
+  view?: View;
+  /** `applied`: the left pane shows it. `held`: showing it would have lost unsaved typing; it waits for Show. */
+  viewState?: "applied" | "held";
 };
 /** The profile open underneath Ask: only the target is sent; the name and company are for the screen. */
 export type AskViewing = { target: ContactTarget; name: string; company: string | null };

@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AskMessage } from "@/lib/monsoon/ask/loop";
+import type { AskMessage, Screen } from "@/lib/monsoon/ask/loop";
+import type { View } from "@/lib/monsoon/ask/show";
 import type { Caption } from "@/lib/monsoon/ask/speech";
 import { claudeFailureText } from "./claudeFailure";
 import { askCrm, type EstateInfo } from "./api";
@@ -62,8 +63,20 @@ export function useAsk(args: {
   onChange(next: AskState | ((prev: AskState) => AskState)): void;
   viewing: AskViewing | null;
   onUnauthorized(): void;
+  /** Sent only by the desktop layout: Ask may then show things in the left pane. */
+  surface?: "desktop";
+  /** With `surface`: what the left pane shows, read as the question is sent. */
+  screen?: () => Screen | undefined;
+  /**
+   * An answer put something in the left pane: called once, with the CRM the question was asked for.
+   * `applied` and `held` are kept on the answer; a `dropped` view (the screen has moved on) is forgotten.
+   */
+  onView?: (view: View, estateKey: string) => "applied" | "held" | "dropped";
 }) {
   const { estate, state, onChange, viewing, onUnauthorized } = args;
+  // Read through a ref: a send started on one render must see the callbacks of the latest one.
+  const deskRef = useRef({ surface: args.surface, screen: args.screen, onView: args.onView });
+  deskRef.current = { surface: args.surface, screen: args.screen, onView: args.onView };
   const [asking, setAsking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const askRef = useRef(false);
@@ -117,6 +130,8 @@ export function useAsk(args: {
         draft: (prev.draft.trim() === "" ? question : `${question}
 ${prev.draft}`).slice(0, MAX_DRAFT),
       }));
+    const desk = deskRef.current;
+    const screen = desk.surface ? desk.screen?.() : undefined;
     try {
       const res = await askCrm({
         estate: estate.key,
@@ -126,6 +141,8 @@ ${prev.draft}`).slice(0, MAX_DRAFT),
         ...(opts?.spoken ? { spoken: true } : {}),
         // The server makes audio unless told sound: false, so a spoken question always says which.
         ...(opts?.spoken ? { sound: opts.sound !== false } : {}),
+        ...(desk.surface ? { surface: desk.surface } : {}),
+        ...(desk.surface && screen ? { screen } : {}),
       });
       if (gen !== genRef.current) return { ok: false, reason: "stale" };
       if (res.status === 401) {
@@ -134,7 +151,8 @@ ${prev.draft}`).slice(0, MAX_DRAFT),
         return { ok: false, reason: "unauthorized" };
       }
       if (res.status === 200 && res.body && "answer" in res.body) {
-        const { answer, refs, proposals, research, audio, captions } = res.body;
+        const { answer, refs, proposals, research, audio, captions, view } = res.body;
+        const viewState = view && deskRef.current.onView ? deskRef.current.onView(view, estate.key) : "dropped";
         const cards: AskCard[] = (proposals ?? []).map((signed) => ({
           id: crypto.randomUUID(),
           signed,
@@ -149,6 +167,7 @@ ${prev.draft}`).slice(0, MAX_DRAFT),
           ...(cards.length ? { cards } : {}),
           ...(research ? { research } : {}),
           ...(opts?.spoken ? { spoken: true } : {}),
+          ...(view && viewState !== "dropped" ? { view, viewState } : {}),
         };
         onChange((prev) => ({ ...prev, turns: [...prev.turns, reply] }));
         return { ok: true, turn: reply, audio: audio ?? null, captions: captions ?? [] };

@@ -224,3 +224,84 @@ describe("useAsk", () => {
     await waitFor(() => expect(result.current.ask.asking).toBe(false));
   });
 });
+
+describe("useAsk on the desktop layout", () => {
+  const VIEW = { kind: "todos" as const, note: "Opened To do on the left", label: "To do", bucket: null, todoIds: [] };
+
+  function desk(opts: { surface?: "desktop"; screen?: () => { tab: "capture" | "todo" | "contacts" } | undefined; onView?: (v: unknown, estate: string) => "applied" | "held" | "dropped" }) {
+    return renderHook(() => {
+      const [state, setState] = useState<AskState>({ turns: [], draft: "What is overdue?" });
+      const ask = useAsk({ estate: ESTATE, state, onChange: setState, viewing: null, onUnauthorized: () => {}, ...opts });
+      return { ask, state };
+    });
+  }
+
+  it("sends surface and the screen as it is at send time", async () => {
+    m.askCrm.mockResolvedValue(answer("Three."));
+    let tab: "capture" | "todo" = "capture";
+    const { result } = desk({ surface: "desktop", screen: () => ({ tab }) });
+    tab = "todo";
+    await act(async () => {
+      await result.current.ask.send();
+    });
+    expect(m.askCrm.mock.calls[0][0]).toMatchObject({ surface: "desktop", screen: { tab: "todo" } });
+  });
+
+  it("without a surface neither surface nor screen is in the request", async () => {
+    m.askCrm.mockResolvedValue(answer("Three."));
+    const { result } = desk({ screen: () => ({ tab: "todo" }) });
+    await act(async () => {
+      await result.current.ask.send();
+    });
+    const body = m.askCrm.mock.calls[0][0];
+    expect("surface" in body).toBe(false);
+    expect("screen" in body).toBe(false);
+  });
+
+  it("stores an applied view on the answer turn and reports it once, with the CRM it was asked for", async () => {
+    m.askCrm.mockResolvedValue(answer("Three.", { view: VIEW }));
+    const onView = vi.fn(() => "applied" as const);
+    const { result } = desk({ surface: "desktop", onView });
+    await act(async () => {
+      await result.current.ask.send();
+    });
+    expect(onView).toHaveBeenCalledTimes(1);
+    expect(onView).toHaveBeenCalledWith(VIEW, "traxo");
+    expect(result.current.state.turns[1]).toMatchObject({ role: "assistant", view: VIEW, viewState: "applied" });
+  });
+
+  it("stores a held view as held", async () => {
+    m.askCrm.mockResolvedValue(answer("Three.", { view: VIEW }));
+    const { result } = desk({ surface: "desktop", onView: () => "held" });
+    await act(async () => {
+      await result.current.ask.send();
+    });
+    expect(result.current.state.turns[1]).toMatchObject({ view: VIEW, viewState: "held" });
+  });
+
+  it("a dropped view is not stored, and without onView a view is ignored", async () => {
+    m.askCrm.mockResolvedValue(answer("Three.", { view: VIEW }));
+    const dropped = desk({ surface: "desktop", onView: () => "dropped" });
+    await act(async () => {
+      await dropped.result.current.ask.send();
+    });
+    expect("view" in dropped.result.current.state.turns[1]).toBe(false);
+    expect("viewState" in dropped.result.current.state.turns[1]).toBe(false);
+
+    const ignored = desk({ surface: "desktop" });
+    await act(async () => {
+      await ignored.result.current.ask.send();
+    });
+    expect("view" in ignored.result.current.state.turns[1]).toBe(false);
+  });
+
+  it("a reply without a view reports nothing", async () => {
+    m.askCrm.mockResolvedValue(answer("Three."));
+    const onView = vi.fn(() => "applied" as const);
+    const { result } = desk({ surface: "desktop", onView });
+    await act(async () => {
+      await result.current.ask.send();
+    });
+    expect(onView).not.toHaveBeenCalled();
+  });
+});
