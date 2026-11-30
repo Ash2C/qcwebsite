@@ -1,6 +1,13 @@
 import type { Config } from "tailwindcss";
 
 const config: Config = {
+  // dark: applies when the device is dark and the page is not marked light, or when the page is
+  // marked dark. The mark is data-theme on <html>, set by the Monsoon light / dark switch
+  // (src/components/monsoon/theme.ts). Pages without a mark follow the device as before.
+  darkMode: [
+    "variant",
+    ["@media (prefers-color-scheme: dark) { &:not([data-theme='light'] *) }", "&:is([data-theme='dark'] *)"],
+  ],
   content: [
     "./src/pages/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/components/**/*.{js,ts,jsx,tsx,mdx}",

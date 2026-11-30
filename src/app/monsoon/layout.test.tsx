@@ -33,8 +33,11 @@ describe("monsoon layout", () => {
       </MonsoonLayout>,
     );
     expect(html).toMatch(/^<div class="[^"]*bg-ms-paper[^"]*dark:bg-ms-night[^"]*font-figtree font-gloock-var/);
-    expect(html).toContain("html,body{background:#0C1A33}");
     expect(html).toContain("html,body{background:#F1F2EE}");
+    // Dark follows the device unless the page is marked light, and a dark mark wins on any device.
+    expect(html).toContain("html:not([data-theme=light]),html:not([data-theme=light]) body{background:#0C1A33}");
+    expect(html).toContain("html[data-theme=dark],html[data-theme=dark] body{background:#0C1A33}");
+    expect(html).toContain('localStorage.getItem("monsoon.theme")');
     expect(html).toContain("prefers-color-scheme:dark");
   });
 });

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import MonsoonLogo from "./MonsoonLogo";
+import ThemeSwitch from "./ThemeSwitch";
 
 export type Mode = "capture" | "todo" | "contacts";
 
@@ -13,7 +14,7 @@ const MODES: { mode: Mode; label: string }[] = [
 
 /**
  * The header bar of the desktop layout: the logo, the Capture / To do / Contacts switch, the CRM
- * switcher (only with more than one CRM), the Claude chip and the person's name with its menu.
+ * switcher (only with more than one CRM), the light / dark switch, the Claude chip and the person's name with its menu.
  * It holds no state of the app: MonsoonApp says what is current and what is disabled.
  */
 export default function DesktopHeader({
@@ -105,6 +106,7 @@ export default function DesktopHeader({
           ))}
         </select>
       )}
+      <ThemeSwitch />
       {chip}
       {personName === null ? null : menu.length === 0 ? (
         <p className="text-[14px] text-neutral-600 dark:text-neutral-300">{personName}</p>

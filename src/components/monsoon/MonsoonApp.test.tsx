@@ -2968,14 +2968,14 @@ describe("The user's own page", () => {
 
 describe("Monsoon branding", () => {
   it("shows the Monsoon logo as the screen heading, with a dark-mode version", async () => {
-    const { container } = render(<MonsoonApp />);
+    render(<MonsoonApp />);
     const heading = await screen.findByRole("heading", { level: 1, name: "Monsoon" });
-    const img = heading.querySelector("img");
-    expect(img).toHaveAttribute("src", "/monsoon/brand/monsoon-logo-marigold-on-light.svg");
-    expect(container.querySelector('source[media="(prefers-color-scheme: dark)"]')).toHaveAttribute(
-      "srcset",
-      "/monsoon/brand/monsoon-logo-marigold-on-dark.svg",
-    );
+    const [light, dark] = Array.from(heading.querySelectorAll("img"));
+    expect(light).toHaveAttribute("src", "/monsoon/brand/monsoon-logo-marigold-on-light.svg");
+    expect(light.className).toContain("dark:hidden");
+    expect(dark).toHaveAttribute("src", "/monsoon/brand/monsoon-logo-marigold-on-dark.svg");
+    expect(dark.className).toMatch(/(^| )hidden( |$)/);
+    expect(dark.className).toContain("dark:block");
   });
 });
 

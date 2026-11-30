@@ -74,6 +74,21 @@
     --ml-bar: #f5b83d;
   }
 }
+/* The light / dark switch (data-theme on <html>) wins over the device in both directions. */
+:root[data-theme="light"] .monsoon-loader {
+  --ml-top: #0c1a33;
+  --ml-mid: #0c1a33;
+  --ml-low: #0c1a33;
+  --ml-fill: #0c1a33;
+  --ml-bar: #f5b83d;
+}
+:root[data-theme="dark"] .monsoon-loader {
+  --ml-top: #f5b83d;
+  --ml-mid: #f5b83d;
+  --ml-low: #f5b83d;
+  --ml-fill: #142848;
+  --ml-bar: #f5b83d;
+}
 .monsoon-loader .ml-bar {
   transform-box: fill-box;
   transform-origin: 50% 100%;

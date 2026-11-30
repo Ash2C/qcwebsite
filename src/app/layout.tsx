@@ -41,7 +41,9 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrains.variable}`}>
+    // The Monsoon light / dark switch marks <html> with data-theme before React starts
+    // (components/monsoon/theme.ts), so that one attribute may differ from what the server sent.
+    <html lang="en" suppressHydrationWarning className={`${inter.variable} ${jetbrains.variable}`}>
       <body>{children}</body>
     </html>
   );
