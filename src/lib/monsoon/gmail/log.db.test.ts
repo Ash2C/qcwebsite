@@ -97,7 +97,6 @@ describe.skipIf(!testDb.available)("gmail matching and touch writing (real Postg
     const r = await db.query("SELECT summary, by_whom FROM touches WHERE member_id = $1", [id.mAnn]);
     expect(r.rows.find((x) => x.summary.includes("o1")).by_whom).toBe("VF");
     expect(r.rows.find((x) => x.summary.includes("i1")).by_whom).toBeNull();
-
   });
 
   it("leaves by_whom NULL for out mail when the owner does not exist", async () => {

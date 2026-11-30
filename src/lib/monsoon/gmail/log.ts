@@ -21,7 +21,8 @@ export function classify(m: GmailMessage, mailbox: GmailMailbox): Classified {
 }
 
 const MAX_SUMMARY = 500;
-const oneLine = (s: string): string => s.replace(/[\r\n]+/g, " ").trim();
+// One line, with marker look-alikes defused: the only "[gm:" in a summary is the real trailing one.
+const oneLine = (s: string): string => s.replace(/[\r\n]+/g, " ").replace(/\[gm:/gi, "(gm:").trim();
 
 export function touchSummary(a: {
   direction: "in" | "out";

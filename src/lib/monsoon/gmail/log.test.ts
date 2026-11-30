@@ -58,4 +58,9 @@ describe("touchSummary", () => {
     const s = touchSummary({ direction: "in", subject: "a\r\nb", line: "c\nd", threadId: "t", messageId: "m" });
     expect(s).not.toMatch(/[\r\n]/);
   });
+  it("neutralises marker text in the subject and line", () => {
+    const s = touchSummary({ direction: "in", subject: "Re: [GM:abc] hi", line: "see [gm:zzz]", threadId: "t", messageId: "real" });
+    expect(s.split("[gm:")).toHaveLength(2);
+    expect(s.endsWith("[gm:real]")).toBe(true);
+  });
 });
