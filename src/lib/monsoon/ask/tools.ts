@@ -6,6 +6,7 @@
 // A person who has connected their own Granola key gets three more, which only read their meetings
 // through the Granola client. They exist for nobody else: not in the list sent to the model and not
 // in runTool.
+import { SHOW_NAMES, SHOW_TODO_TOOLS, SHOW_TOOLS, runShowTool, type AnyToolDef, type View } from "./show";
 import type { ClientBase } from "pg";
 import { DETAIL_LABELS, proposeDetails, type DetailInput } from "../details";
 import { GRANOLA_TIMEOUT_MS, getGranolaNote, searchGranolaNotes, searchGranolaTranscripts, type GranolaFailure } from "../granola/client";
@@ -58,10 +59,13 @@ export type ToolContext = {
   granola?: GranolaAccess;
   /** Set only when the CRM has the to-do table; without it the six to-do tools do not exist. */
   todos?: { viewer: Viewer };
+  /** Set only for a request from the desktop layout; without it the show tools do not exist. */
+  show?: boolean;
 };
 /** An offer to research one person; the user runs it from the profile. */
 export type ResearchOffer = { personId: string; name: string; company: string | null };
-export type ToolOutcome = { result: unknown; refs: Ref[]; proposal?: SignedProposal; research?: ResearchOffer };
+/** `view`: what a show tool put in the left pane of the screen. */
+export type ToolOutcome = { result: unknown; refs: Ref[]; proposal?: SignedProposal; research?: ResearchOffer; view?: View };
 
 type Prop = { type: "string" | "integer"; description: string; enum?: string[]; allowBlank?: boolean };
 type ToolDef = {
@@ -224,9 +228,10 @@ const WITH_GRANOLA: ToolDef[] = [...TOOLS, ...GRANOLA_TOOLS];
  * the six to-do tools when the CRM has the to-do table. Ask has no other way to change a to-do or a
  * next action, so the model never has two ways to do the same thing.
  */
-export function toolsFor(granola: boolean, todos = false): ToolDef[] {
-  if (granola && todos) return WITH_BOTH;
-  return granola ? WITH_GRANOLA : todos ? WITH_TODOS : TOOLS;
+export function toolsFor(granola: boolean, todos = false, show = false): (ToolDef | AnyToolDef)[] {
+  const base = granola && todos ? WITH_BOTH : granola ? WITH_GRANOLA : todos ? WITH_TODOS : TOOLS;
+  // The desktop layout only: the tools that put something in the left pane.
+  return show ? [...base, ...SHOW_TOOLS, ...(todos ? SHOW_TODO_TOOLS : [])] : base;
 }
 
 const TODO_ID: Prop = { type: "string", description: "A to-do id taken from a list_todos result." };
@@ -743,6 +748,17 @@ export async function runTool(ctx: ToolContext, name: string, input: unknown): P
   if (granola === null) return fail("Unknown tool.");
   // Likewise the to-do tools exist only when the CRM has the to-do table.
   if (TODO_NAMES.has(name) && !ctx.todos) return fail("Unknown tool.");
+  // The show tools exist only for the desktop layout (and the to-do one only with the to-do table).
+  // Their inputs hold lists, so they are checked by their own code, not by validate below.
+  if (SHOW_NAMES.has(name)) {
+    if (!ctx.show || (name === "show_todos" && !ctx.todos)) return fail("Unknown tool.");
+    try {
+      return await runShowTool(ctx, name, input);
+    } catch (err) {
+      console.error("monsoon: ask tool failed", name, err instanceof Error ? err.name : "error");
+      return fail(FAILED);
+    }
+  }
   const v = validate(name, input);
   if (!v.ok) return fail(v.error);
   try {

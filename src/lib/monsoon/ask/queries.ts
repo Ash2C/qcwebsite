@@ -419,6 +419,19 @@ export function getPerson(db: ClientBase, personId: string, opts?: QueryOptions)
   }, opts);
 }
 
+
+/** The pipeline rows for these member ids, in the order given; ids that are not there are left out. */
+export function membersByIds(db: ClientBase, ids: string[], today: string, opts?: QueryOptions): Promise<PipelineRow[]> {
+  const wanted = [...new Set(ids.filter((id) => UUID_RE.test(id)).map((id) => id.toLowerCase()))];
+  if (wanted.length === 0) return Promise.resolve([]);
+  return readOnly(db, async () => {
+    const r = await db.query(`SELECT ${MEMBER_COLUMNS} ${MEMBER_FROM} WHERE m.id = ANY($1::uuid[])`, [wanted]);
+    const byId = new Map((r.rows as MemberRow[]).map((m) => [m.id, m]));
+    const members = wanted.map((id) => byId.get(id)).filter((m): m is MemberRow => m !== undefined);
+    return pipelineRows(db, members, today);
+  }, opts);
+}
+
 export function listPipeline(
   db: ClientBase,
   filter: { stage?: string; role?: string; owner?: string; due?: DueBucket },
