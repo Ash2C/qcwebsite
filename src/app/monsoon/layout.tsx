@@ -14,7 +14,6 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
   manifest: "/monsoon/manifest.webmanifest",
   appleWebApp: { capable: true, title: "Monsoon", statusBarStyle: "default" },
-  icons: { apple: "/monsoon/apple-touch-icon.png" },
 };
 
 export const viewport: Viewport = {

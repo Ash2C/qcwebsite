@@ -17,7 +17,6 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Monsoon",
   description: "Make it rain. Monsoon is in private alpha.",
-  icons: { icon: "/monsoon/icon-192.png", apple: "/monsoon/apple-touch-icon.png" },
   openGraph: {
     title: "Monsoon",
     description: "Make it rain. Monsoon is in private alpha.",
