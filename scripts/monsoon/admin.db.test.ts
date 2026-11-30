@@ -1,9 +1,11 @@
-import { readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { hashToken, verifyPasscode } from "@/lib/monsoon/accounts/crypto";
-import { makeAccountsTestDb, makeTestDb, testRoleName } from "@/lib/monsoon/testing/db";
+import { clientNames } from "@/lib/monsoon/accounts/shared-names";
+import { makeAccountsTestDb, makeTestDb, makeV1TestDb, testRoleName } from "@/lib/monsoon/testing/db";
 import { runAdmin } from "./admin-commands";
 import { buildConsentUrl, checkCallback, ConsentError } from "./gmail-oauth";
 
@@ -38,7 +40,313 @@ describe.skipIf(!db.available)("monsoon admin", () => {
 
   it("migrate is idempotent", async () => {
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toContain("Schema already applied (version 4).");
+    expect(text()).toContain("Schema already applied (version 9).");
+    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(9);
+  });
+
+  it("migrate applies version 9 to an empty database and says so", async () => {
+    await client.query("DROP SCHEMA public CASCADE");
+    await client.query("CREATE SCHEMA public");
+    expect(await run(["migrate"])).toBe(0);
+    expect(text()).toBe("Schema applied (version 9).");
+    expect((await client.query("SELECT to_regclass('public.person_notes') AS t")).rows[0].t).not.toBeNull();
+    expect((await client.query("SELECT to_regclass('public.gmail_link') AS t")).rows[0].t).not.toBeNull();
+  });
+
+  it("migrate brings a version 3 database up to version 9", async () => {
+    await client.query("DELETE FROM accounts_migrations WHERE version >= 4");
+    expect(await run(["migrate"])).toBe(0);
+    expect(text()).toBe("Schema applied (version 9).");
+    expect(await run(["migrate"])).toBe(0);
+    expect(text()).toBe("Schema already applied (version 9).");
+  });
+
+  it("migrate brings a version 4 database up to version 9", async () => {
+    // A database as the live one is today: version 4 applied, with no Granola columns, the version 4
+    // action list, a profile activity row, and no version 5 marker.
+    await run(["customer", "add", "acme", "Acme"]);
+    await run(["person", "add", "acme", "Ann", "AN"]);
+    await client.query("INSERT INTO activity (customer_id, action) SELECT id, 'profile' FROM customers");
+    await client.query("DELETE FROM accounts_migrations WHERE version >= 5");
+    await client.query(
+      "ALTER TABLE people DROP COLUMN granola_key_enc, DROP COLUMN granola_status, DROP COLUMN granola_checked_at, DROP COLUMN granola_key_set_at",
+    );
+    await client.query(
+      `ALTER TABLE activity DROP CONSTRAINT activity_action_check,
+         ADD CONSTRAINT activity_action_check CHECK (action IN (
+           'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
+           'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile'))`,
+    );
+    const granola = () => client.query("INSERT INTO activity (customer_id, action) SELECT id, 'granola' FROM customers");
+    await expect(granola()).rejects.toMatchObject({ code: "23514" });
+
+    expect(await run(["migrate"])).toBe(0);
+    expect(text()).toBe("Schema applied (version 9).");
+    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(9);
+    const p = await client.query("SELECT display_name, granola_key_enc, granola_status, granola_checked_at, granola_key_set_at FROM people");
+    expect(p.rows).toEqual([
+      { display_name: "Ann", granola_key_enc: null, granola_status: null, granola_checked_at: null, granola_key_set_at: null },
+    ]);
+    await granola();
+    expect(await run(["migrate"])).toBe(0);
+    expect(text()).toBe("Schema already applied (version 9).");
+  });
+
+  it("migrate brings a version 5 database up to version 9, keeping people and their passcodes", async () => {
+    // A database as the live one is today: version 5, no signups table, passcodes required, no Google
+    // id, no shared schema, and the version 5 action list.
+    await run(["customer", "add", "acme", "Acme"]);
+    await run(["person", "add", "acme", "Ann", "AN"]);
+    await client.query("INSERT INTO activity (customer_id, action) SELECT id, 'granola' FROM customers");
+    await client.query("DROP TABLE signups");
+    await client.query("ALTER TABLE people DROP COLUMN google_sub, ALTER COLUMN passcode_hash SET NOT NULL");
+    await client.query("ALTER TABLE pipelines DROP COLUMN shared_schema");
+    await client.query("DELETE FROM accounts_migrations WHERE version >= 6");
+    await client.query(
+      `ALTER TABLE activity DROP CONSTRAINT activity_action_check,
+         ADD CONSTRAINT activity_action_check CHECK (action IN (
+           'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
+           'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola'))`,
+    );
+    const before = (await client.query("SELECT passcode_hash FROM people")).rows[0].passcode_hash;
+    const approve = () => client.query("INSERT INTO activity (customer_id, action) SELECT id, 'approve' FROM customers");
+    await expect(approve()).rejects.toMatchObject({ code: "23514" });
+
+    expect(await run(["migrate"])).toBe(0);
+    expect(text()).toBe("Schema applied (version 9).");
+    const p = await client.query("SELECT display_name, passcode_hash, google_sub FROM people");
+    expect(p.rows).toEqual([{ display_name: "Ann", passcode_hash: before, google_sub: null }]);
+    expect((await client.query("SELECT to_regclass('public.signups') AS t")).rows[0].t).not.toBeNull();
+    await approve();
+    expect(await run(["migrate"])).toBe(0);
+    expect(text()).toBe("Schema already applied (version 9).");
+  });
+
+  it("migrate brings a version 8 database up to version 9 (the Gmail link), keeping its rows", async () => {
+    // A database as the live one is before Gmail: version 8, no gmail_link table, the version 8 action
+    // list and setup link purposes, a speak activity row and an unused key link, and no version 9 marker.
+    await run(["customer", "add", "acme", "Acme"]);
+    await run(["person", "add", "acme", "Ann", "AN"]);
+    await client.query("INSERT INTO activity (customer_id, action) SELECT id, 'speak' FROM customers");
+    await client.query(
+      "INSERT INTO setup_links (customer_id, token_hash, purpose, expires_at) SELECT id, 'v8key', 'key', now() + interval '10 minutes' FROM customers",
+    );
+    await client.query("DELETE FROM accounts_migrations WHERE version >= 9");
+    await client.query("DROP TABLE gmail_link");
+    await client.query(
+      `ALTER TABLE activity DROP CONSTRAINT activity_action_check,
+         ADD CONSTRAINT activity_action_check CHECK (action IN (
+           'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
+           'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
+           'google_link', 'approve', 'speak'))`,
+    );
+    await client.query(
+      `ALTER TABLE setup_links DROP CONSTRAINT setup_links_purpose_check,
+         ADD CONSTRAINT setup_links_purpose_check CHECK (purpose IN ('connect', 'replace', 'host', 'key'))`,
+    );
+    expect(await run(["migrate"])).toBe(0);
+    expect(text()).toBe("Schema applied (version 9).");
+    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(9);
+    expect((await client.query("SELECT to_regclass('public.gmail_link') AS t")).rows[0].t).not.toBeNull();
+    expect((await client.query("SELECT count(*)::int AS n FROM activity WHERE action = 'speak'")).rows[0].n).toBe(1);
+    expect((await client.query("SELECT count(*)::int AS n FROM setup_links WHERE token_hash = 'v8key'")).rows[0].n).toBe(1);
+    await client.query("INSERT INTO activity (customer_id, action) SELECT id, 'gmail' FROM customers");
+    await client.query(
+      "INSERT INTO setup_links (customer_id, token_hash, purpose, expires_at) SELECT id, 'v9gm', 'gmail', now() + interval '10 minutes' FROM customers",
+    );
+    expect(await run(["migrate"])).toBe(0);
+    expect(text()).toBe("Schema already applied (version 9).");
+  });
+
+  it("reset gives a passcode to a person who signed up with Google and had none", async () => {
+    await run(["customer", "add", "acme", "Acme"]);
+    const cid = (await client.query("SELECT id FROM customers")).rows[0].id;
+    await client.query("INSERT INTO people (customer_id, display_name, owner_key, google_sub) VALUES ($1, 'Gil', 'GI', '4001')", [cid]);
+    expect(await run(["person", "reset", "acme", "GI"])).toBe(0);
+    const passcode = lines.find((l) => /^[a-z]+(-[a-z]+){4}$/.test(l.trim()))?.trim();
+    const { rows } = await client.query("SELECT passcode_hash, session_no FROM people");
+    expect(await verifyPasscode(passcode!, rows[0].passcode_hash)).toBe(true);
+    expect(rows[0].session_no).toBe(2);
+    await run(["people", "acme"]);
+    expect(text()).toContain("Gil | GI | active");
+  });
+
+  it("forget clears the Google link of that customer's people, with or without a passcode, and leaves another customer's alone", async () => {
+    await run(["customer", "add", "acme", "Acme"]);
+    await run(["customer", "add", "other", "Other"]);
+    await run(["person", "add", "acme", "Ann", "AN"]);
+    await run(["person", "add", "other", "Oz", "OZ"]);
+    const cid = (await client.query("SELECT id FROM customers WHERE code = 'acme'")).rows[0].id;
+    await client.query("INSERT INTO people (customer_id, display_name, owner_key, google_sub) VALUES ($1, 'Gil', 'GI', '4001')", [cid]);
+    await client.query("UPDATE people SET google_sub = '4002' WHERE owner_key = 'AN'");
+    await client.query("UPDATE people SET google_sub = '4003' WHERE owner_key = 'OZ'");
+
+    expect(await run(["forget", "acme"])).toBe(0);
+    expect(text()).toContain("Google links cleared: 2.");
+    expect(text()).not.toMatch(/400\d/);
+    const people = await client.query("SELECT owner_key, google_sub, session_no FROM people ORDER BY owner_key");
+    expect(people.rows).toEqual([
+      { owner_key: "AN", google_sub: null, session_no: 2 },
+      { owner_key: "GI", google_sub: null, session_no: 2 },
+      { owner_key: "OZ", google_sub: "4003", session_no: 1 },
+    ]);
+    expect(await run(["forget", "acme"])).toBe(0);
+    expect(text()).toContain("Google links cleared: 0.");
+  });
+
+  it("forget blanks the email and name on that customer's sign-up requests, keeps the rows and their status, and says how many", async () => {
+    await run(["customer", "add", "acme", "Acme"]);
+    await run(["customer", "add", "other", "Other"]);
+    await run(["person", "add", "acme", "Ann", "AN"]);
+    const acme = (await client.query("SELECT id FROM customers WHERE code = 'acme'")).rows[0].id;
+    const other = (await client.query("SELECT id FROM customers WHERE code = 'other'")).rows[0].id;
+    // Ann linked her Google account after a stray Sign in with Google: her request is kept as linked.
+    await client.query("UPDATE people SET google_sub = '4002' WHERE owner_key = 'AN'");
+    await client.query(
+      `INSERT INTO signups (google_sub, email, name, status, customer_id, address_hash) VALUES
+         ('4001', 'gil@acme.example', 'Gil Hale', 'approved', $1, 'h1'),
+         ('4002', 'ann@acme.example', 'Ann Acme', 'linked', NULL, 'h2'),
+         ('4003', 'oz@other.example', 'Oz Other', 'approved', $2, 'h3'),
+         ('4004', 'new@else.example', 'New Person', 'pending', NULL, 'h4')`,
+      [acme, other],
+    );
+
+    expect(await run(["forget", "acme"])).toBe(0);
+    expect(text()).toContain("Sign-up requests blanked: 2.");
+    expect(text()).not.toMatch(/acme\.example|Gil Hale|Ann Acme|400\d/);
+    const rows = await client.query("SELECT google_sub, email, name, status, customer_id, address_hash FROM signups ORDER BY google_sub");
+    expect(rows.rows).toEqual([
+      { google_sub: "4001", email: "forgotten", name: "forgotten", status: "approved", customer_id: acme, address_hash: "h1" },
+      { google_sub: "4002", email: "forgotten", name: "forgotten", status: "linked", customer_id: null, address_hash: "h2" },
+      { google_sub: "4003", email: "oz@other.example", name: "Oz Other", status: "approved", customer_id: other, address_hash: "h3" },
+      { google_sub: "4004", email: "new@else.example", name: "New Person", status: "pending", customer_id: null, address_hash: "h4" },
+    ]);
+    // Run again there is nothing left to blank, and nothing was removed.
+    expect(await run(["forget", "acme"])).toBe(0);
+    expect(text()).toContain("Sign-up requests blanked: 0.");
+    expect((await client.query("SELECT count(*)::int AS n FROM signups")).rows[0].n).toBe(4);
+  });
+
+  it("forget clears the Granola key of that customer's people and leaves another customer's alone", async () => {
+    await run(["customer", "add", "acme", "Acme"]);
+    await run(["customer", "add", "other", "Other"]);
+    await run(["person", "add", "acme", "Ann", "AN"]);
+    await run(["person", "add", "acme", "Bob", "BO"]);
+    await run(["person", "add", "other", "Oz", "OZ"]);
+    await client.query(
+      "UPDATE people SET granola_key_enc = 'k1.ggg.hhh.iii', granola_status = 'ok', granola_checked_at = now(), granola_key_set_at = now() WHERE owner_key IN ('AN', 'OZ')",
+    );
+
+    expect(await run(["forget", "acme"])).toBe(0);
+    expect(text()).toContain("Granola keys cleared: 1.");
+    expect(text()).not.toMatch(/k1\./);
+    const people = await client.query(
+      "SELECT owner_key, granola_key_enc, granola_status, granola_checked_at IS NULL AS no_check, granola_key_set_at IS NULL AS no_set FROM people ORDER BY owner_key",
+    );
+    expect(people.rows).toEqual([
+      { owner_key: "AN", granola_key_enc: null, granola_status: null, no_check: true, no_set: true },
+      { owner_key: "BO", granola_key_enc: null, granola_status: null, no_check: true, no_set: true },
+      { owner_key: "OZ", granola_key_enc: "k1.ggg.hhh.iii", granola_status: "ok", no_check: false, no_set: false },
+    ]);
+    expect(await run(["forget", "acme"])).toBe(0);
+    expect(text()).toContain("Granola keys cleared: 0.");
+  });
+
+  it("forget blanks the user pages of that customer's people and leaves another customer's alone", async () => {
+    await run(["customer", "add", "acme", "Acme"]);
+    await run(["customer", "add", "other", "Other"]);
+    await run(["person", "add", "acme", "Ann", "AN"]);
+    await run(["person", "add", "acme", "Bob", "BO"]);
+    await run(["person", "add", "other", "Oz", "OZ"]);
+    for (const code of ["acme", "other"]) {
+      await run(["pipeline", "add", code, "main", "Main", "--default-role", "investor", "--stages", STAGES, "--roles", ROLES]);
+    }
+    await run(["pipeline", "add", "acme", "side", "Side", "--default-role", "investor", "--stages", STAGES, "--roles", ROLES]);
+    await client.query("UPDATE people SET phone = '+31 6 ' || owner_key, email = lower(owner_key) || '@example.com'");
+    // Every person gets a work row and two notes in each pipeline of their own customer.
+    await client.query(
+      `INSERT INTO person_work (person_id, pipeline_id, company, website, role_objectives)
+       SELECT p.id, l.id, 'Co', 'https://example.com', 'Sell more' FROM people p JOIN pipelines l ON l.customer_id = p.customer_id`,
+    );
+    await client.query(
+      `INSERT INTO person_notes (person_id, pipeline_id, body)
+       SELECT p.id, l.id, 'note ' || n FROM people p JOIN pipelines l ON l.customer_id = p.customer_id, generate_series(1, 2) n`,
+    );
+
+    expect(await run(["forget", "acme"])).toBe(0);
+    expect(text()).toContain("User pages blanked: notes removed 8, work details removed 4, phone and email cleared for 2.");
+    expect(text()).not.toMatch(/example\.com|\+31/);
+    const left = async (table: string) =>
+      (
+        await client.query(
+          `SELECT c.code, count(*)::int AS n FROM ${table} t JOIN people p ON p.id = t.person_id JOIN customers c ON c.id = p.customer_id GROUP BY c.code`,
+        )
+      ).rows;
+    expect(await left("person_notes")).toEqual([{ code: "other", n: 2 }]);
+    expect(await left("person_work")).toEqual([{ code: "other", n: 1 }]);
+    const people = await client.query("SELECT owner_key, display_name, phone, email FROM people ORDER BY owner_key");
+    expect(people.rows).toEqual([
+      { owner_key: "AN", display_name: "Ann", phone: null, email: null },
+      { owner_key: "BO", display_name: "Bob", phone: null, email: null },
+      { owner_key: "OZ", display_name: "Oz", phone: "+31 6 OZ", email: "oz@example.com" },
+    ]);
+    // A second run finds nothing left to blank.
+    expect(await run(["forget", "acme"])).toBe(0);
+    expect(text()).toContain("User pages blanked: notes removed 0, work details removed 0, phone and email cleared for 0.");
+  });
+
+  it("ask-review counts questions, spoken answers, ratings and failures for 7 and 30 days, and skips older rows", async () => {
+    await run(["customer", "add", "acme", "Acme Ltd"]);
+    await run(["customer", "add", "quiet", "Quiet Ltd"]);
+    const acme = (await client.query("SELECT id FROM customers WHERE code = 'acme'")).rows[0].id;
+    const act = (action: string, days: number, n = 1) =>
+      client.query(
+        "INSERT INTO activity (customer_id, action, at) SELECT $1, $2, now() - make_interval(days => $3) FROM generate_series(1, $4)",
+        [acme, action, days, n],
+      );
+    const fb = (kind: string, days: number, detail: string | null = null, n = 1) =>
+      client.query(
+        "INSERT INTO ask_feedback (customer_id, kind, mode, detail, at) SELECT $1, $2, 'voice', $3, now() - make_interval(days => $4) FROM generate_series(1, $5)",
+        [acme, kind, detail, days, n],
+      );
+    await act("ask", 1, 3);
+    await act("ask", 20, 2);
+    await act("ask", 31, 9);
+    await act("speak", 2, 2);
+    await act("speak", 25);
+    await fb("up", 1, null, 2);
+    await fb("down", 10);
+    await fb("no_speech", 3, "heard nothing; ua 1");
+    await fb("no_speech", 4, "heard nothing; ua 2");
+    await fb("no_speech", 5, "other");
+    await fb("mic_blocked", 40, "old", 4);
+    await fb("replay", 2, null, 2);
+    await fb("stopped", 6);
+    await fb("typed_instead", 12, null, 3);
+    expect(await run(["ask-review"])).toBe(0);
+    expect(lines[0]).toBe(
+      "acme | last 7 days | questions 3 | spoken 2 | up 2 | down 0 | no_speech 3 | mic_blocked 0 | unsupported 0 | replay 2 | stopped 1 | typed_instead 0",
+    );
+    expect(lines[1]).toBe(
+      "acme | last 30 days | questions 5 | spoken 3 | up 2 | down 1 | no_speech 3 | mic_blocked 0 | unsupported 0 | replay 2 | stopped 1 | typed_instead 3",
+    );
+    expect(lines[2]).toBe("acme | no_speech details | heard nothing x2 | other x1");
+    expect(lines).toHaveLength(3);
+  });
+
+  it("ask-review prints no control characters from stored details", async () => {
+    await run(["customer", "add", "acme", "Acme Ltd"]);
+    const acme = (await client.query("SELECT id FROM customers WHERE code = 'acme'")).rows[0].id;
+    await client.query("INSERT INTO ask_feedback (customer_id, kind, mode, detail) VALUES ($1, 'no_speech', 'voice', $2)", [acme, "\u001b[2Jheard\u0007 nothing"]);
+    expect(await run(["ask-review"])).toBe(0);
+    expect(text()).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+    expect(lines.some((l) => l.includes("[2Jheard nothing x1"))).toBe(true);
+  });
+
+  it("ask-review says so when nothing is in the window", async () => {
+    await run(["customer", "add", "acme", "Acme Ltd"]);
+    expect(await run(["ask-review"])).toBe(0);
+    expect(text()).toBe("No Ask activity or feedback in the last 30 days.");
   });
 
   it("the first person keeps the Claude key until keyholder names another", async () => {
@@ -79,6 +387,36 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     await run(["person", "resume", "acme", "AN"]);
     r = await client.query("SELECT session_no, status FROM people");
     expect(r.rows[0]).toMatchObject({ session_no: 3, status: "active" });
+  });
+
+  it("reset disconnects the person's Granola: a seat handed on does not carry the last holder's meetings", async () => {
+    await run(["customer", "add", "acme", "Acme"]);
+    await run(["person", "add", "acme", "Ann", "AN"]);
+    await run(["person", "add", "acme", "Bob", "BO"]);
+    await client.query(
+      "UPDATE people SET granola_key_enc = 'k1.ggg.hhh.iii', granola_status = 'ok', granola_checked_at = now(), granola_key_set_at = now()",
+    );
+    await run(["person", "reset", "acme", "AN"]);
+    const r = await client.query(
+      "SELECT owner_key, granola_key_enc, granola_status, granola_checked_at IS NULL AS no_check, granola_key_set_at IS NULL AS no_set FROM people ORDER BY owner_key",
+    );
+    expect(r.rows).toEqual([
+      { owner_key: "AN", granola_key_enc: null, granola_status: null, no_check: true, no_set: true },
+      { owner_key: "BO", granola_key_enc: "k1.ggg.hhh.iii", granola_status: "ok", no_check: false, no_set: false },
+    ]);
+  });
+
+  it("reset unlinks the person's Google account: a seat handed on is not reachable by the last holder's Google", async () => {
+    await run(["customer", "add", "acme", "Acme"]);
+    await run(["person", "add", "acme", "Ann", "AN"]);
+    await run(["person", "add", "acme", "Bob", "BO"]);
+    await client.query("UPDATE people SET google_sub = CASE owner_key WHEN 'AN' THEN '5001' ELSE '5002' END");
+    await run(["person", "reset", "acme", "AN"]);
+    const r = await client.query("SELECT owner_key, google_sub FROM people ORDER BY owner_key");
+    expect(r.rows).toEqual([
+      { owner_key: "AN", google_sub: null },
+      { owner_key: "BO", google_sub: "5002" },
+    ]);
   });
 
   it("passcode-from-env hashes without printing the value", async () => {
@@ -248,6 +586,8 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     await run(["pipeline", "add", "other", "main", "Main", "--default-role", "investor", "--stages", STAGES, "--roles", ROLES]);
     await client.query("UPDATE customers SET claude_key_enc = 'k1.aaa.bbb.ccc'");
     await client.query("UPDATE pipelines SET db_url_enc = 'k1.ddd.eee.fff', connected_at = now()");
+    // One of each customer's pipelines lives in the shared database.
+    await client.query("UPDATE pipelines SET shared_schema = 'c_0b9d2a476a3e4c1f9d552f7a3c1e8b10' WHERE key = 'main'");
 
     await client.query(
       "INSERT INTO gmail_link (person_id, pipeline_key, refresh_token_enc, mailbox) SELECT id, 'zeroone', 'k1.ggg.hhh.iii', 'a@b.co' FROM people",
@@ -282,6 +622,15 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       ["acme", "main", null, true],
       ["acme", "side", null, true],
       ["other", "main", "k1.ddd.eee.fff", false],
+    ]);
+    // With the address gone, nothing still says the pipeline is in the shared database.
+    const shared = await client.query(
+      "SELECT c.code, p.key, p.shared_schema FROM pipelines p JOIN customers c ON c.id = p.customer_id ORDER BY c.code, p.key",
+    );
+    expect(shared.rows.map((r) => [r.code, r.key, r.shared_schema])).toEqual([
+      ["acme", "main", null],
+      ["acme", "side", null],
+      ["other", "main", "c_0b9d2a476a3e4c1f9d552f7a3c1e8b10"],
     ]);
     const people = await client.query("SELECT owner_key, session_no FROM people ORDER BY owner_key");
     expect(people.rows).toEqual([
@@ -398,7 +747,7 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       const c = await crm.connect();
       try {
         const t = await c.query("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname = 'public'");
-        expect(t.rows[0].n).toBe(11);
+        expect(t.rows[0].n).toBe(12);
         expect((await c.query("SELECT key FROM stages ORDER BY ord")).rows.map((r) => r.key)).toEqual(["new", "won"]);
         expect((await c.query("SELECT key FROM roles")).rows.map((r) => r.key)).toEqual(["investor"]);
         expect((await c.query("SELECT key, display_name FROM owners ORDER BY key")).rows).toEqual([
@@ -757,15 +1106,310 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     });
   });
 
+  describe("upgrade", () => {
+    const crm = makeV1TestDb("upgrade");
+    const role = `${testRoleName()}_up`;
+    const REF = "abcdefghij0123456789";
+    const POOLER = "aws-0-eu-west-1.pooler.supabase.com";
+    const OWNER_PW = "owner p@ss/word:with#odd?chars";
+    const SHARED_PW = "shared-admin-pw-9f3";
+    const SHARED_URL = `postgresql://postgres.${REF}:${SHARED_PW}@${POOLER}:5432/postgres`;
+    const LOGIN_PW = "restricted-login-pw-1234";
+    let connects: string[];
+    let owners: Client[];
+    const schemas: string[] = [];
+
+    const upDeps = (env: Record<string, string> = {}) => ({
+      env: { OWNER_PW_VAR: OWNER_PW, ...env },
+      appRole: role,
+      connectOwner: async (url: string) => {
+        connects.push(url);
+        const c = await crm.connect();
+        owners.push(c);
+        return c;
+      },
+    });
+    const upgrade = (argv: string[], env: Record<string, string> = {}) => run(["upgrade", ...argv], upDeps(env));
+    const ownArgs = ["acme", "main", "--owner-password-from-env", "OWNER_PW_VAR", "--pooler", POOLER];
+    const noSecrets = () => {
+      for (const l of lines) {
+        for (const s of [OWNER_PW, encodeURIComponent(OWNER_PW), SHARED_PW, LOGIN_PW]) expect(l).not.toContain(s);
+        expect(l).not.toMatch(/postgres(ql)?:\/\//);
+      }
+    };
+
+    async function dropRole(name: string) {
+      const c = await crm.connect();
+      try {
+        if ((await c.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [name])).rowCount) {
+          await c.query(`DROP OWNED BY ${name}`);
+          await c.query(`DROP ROLE ${name}`);
+        }
+      } finally {
+        await c.end();
+      }
+    }
+    /** A version 1 CRM's restricted login: it can read, add and change every table that exists in the schema. */
+    async function v1Login(c: Client, schema: string, name: string) {
+      await c.query(`CREATE ROLE ${name} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT PASSWORD '${LOGIN_PW}'`);
+      await c.query(`GRANT USAGE ON SCHEMA ${schema} TO ${name}`);
+      await c.query(`GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA ${schema} TO ${name}`);
+      const t = await c.query("SELECT tablename FROM pg_tables WHERE schemaname = $1", [schema]);
+      for (const { tablename } of t.rows as { tablename: string }[]) {
+        for (const [a, clause] of [["select", "USING (true)"], ["insert", "WITH CHECK (true)"], ["update", "USING (true) WITH CHECK (true)"]]) {
+          await c.query(`CREATE POLICY ${name}_${a} ON ${schema}.${tablename} FOR ${a.toUpperCase()} TO ${name} ${clause}`);
+        }
+      }
+    }
+    async function seedMember(c: Client) {
+      await c.query("INSERT INTO people (name, name_key, source) VALUES ('Pat', 'pat', 'test')");
+      await c.query(
+        `INSERT INTO members (person_id, role, stage, owner, source, next_action, next_action_date)
+         SELECT id, 'investor', 'contacted', 'VF', 'test', 'Send deck', '2026-12-01' FROM people`,
+      );
+    }
+    async function loginTo(schema: string, user: string): Promise<Client> {
+      const url = new URL(crm.url());
+      const l = new Client({ host: url.hostname, port: Number(url.port), database: url.pathname.slice(1), user, password: LOGIN_PW });
+      await l.connect();
+      await l.query(`SET search_path TO ${schema}`);
+      return l;
+    }
+    async function expectUpgraded(schema: string, user: string) {
+      const c = await crm.connect();
+      try {
+        await c.query(`SET search_path TO ${schema}`);
+        expect((await c.query("SELECT max(version)::int AS v FROM schema_migrations")).rows[0].v).toBe(2);
+        expect((await c.query("SELECT title, source, status FROM todos")).rows).toEqual([{ title: "Send deck", source: "migrated", status: "open" }]);
+      } finally {
+        await c.end();
+      }
+      const l = await loginTo(schema, user);
+      try {
+        await l.query("INSERT INTO todos (title, source) VALUES ('Call back', 'app')");
+        await expect(l.query("DELETE FROM todos")).rejects.toMatchObject({ code: "42501" });
+        expect((await l.query("SELECT count(*)::int AS n FROM todos")).rows[0].n).toBe(2);
+      } finally {
+        await l.end();
+      }
+    }
+    async function count(schema: string): Promise<number> {
+      const c = await crm.connect();
+      try {
+        await c.query(`SET search_path TO ${schema}`);
+        return (await c.query("SELECT count(*)::int AS n FROM todos")).rows[0].n;
+      } finally {
+        await c.end();
+      }
+    }
+
+    beforeEach(async () => {
+      connects = [];
+      owners = [];
+      await dropRole(role);
+      await crm.reset();
+      const c = await crm.connect();
+      for (const s of schemas.splice(0)) await c.query(`DROP SCHEMA IF EXISTS ${s} CASCADE`);
+      await c.end();
+      await run(["customer", "add", "acme", "Acme"]);
+      await run(["pipeline", "add", "acme", "main", "Main", "--default-role", "investor", "--stages", STAGES, "--roles", ROLES]);
+    });
+    afterEach(async () => {
+      for (const o of owners) await o.end().catch(() => undefined);
+      const c = await crm.connect();
+      for (const s of schemas.splice(0)) await c.query(`DROP SCHEMA IF EXISTS ${s} CASCADE`);
+      await c.end();
+      await dropRole(role);
+    });
+
+    /** Builds a version 1 CRM for a customer in the shared database's way: its own schema and login. */
+    async function sharedV1(code: string, build = true): Promise<{ schema: string; login: string }> {
+      const id = (await client.query("SELECT id FROM customers WHERE code = $1", [code])).rows[0].id as string;
+      const { schema, role: login } = clientNames(id);
+      schemas.push(schema);
+      await client.query("UPDATE pipelines SET shared_schema = $2 WHERE customer_id = $1", [id, schema]);
+      if (build) {
+        const c = await crm.connect();
+        try {
+          await c.query(`CREATE SCHEMA ${schema}`);
+          await c.query(`SET search_path TO ${schema}`);
+          await c.query(readFileSync(join(process.cwd(), "src/lib/monsoon/testing/0001_init.sql"), "utf8"));
+          await c.query("INSERT INTO schema_migrations (version) VALUES (1)");
+          await c.query("INSERT INTO stages (key, ord, label, terminal) VALUES ('contacted', 1, 'Contacted', false)");
+          await c.query("INSERT INTO roles (key, label) VALUES ('investor', 'Investor')");
+          await c.query("INSERT INTO owners (key, display_name) VALUES ('VF', 'Vincent')");
+          await seedMember(c);
+          await v1Login(c, schema, login);
+        } finally {
+          await c.end();
+        }
+      }
+      return { schema, login };
+    }
+
+    it("brings a version 1 CRM on its own project to version 2, migrates the next action, and the login cannot delete a to-do", async () => {
+      const c = await crm.connect();
+      await seedMember(c);
+      await v1Login(c, "public", role);
+      await c.end();
+      await client.query("UPDATE pipelines SET project_ref = $1", [REF]);
+
+      expect(await upgrade(ownArgs)).toBe(0);
+      expect(lines).toEqual(["acme/main: 1 -> 2"]);
+      noSecrets();
+      expect(connects).toEqual([`postgresql://postgres.${REF}:${encodeURIComponent(OWNER_PW)}@${POOLER}:5432/postgres`]);
+      await expectUpgraded("public", role);
+
+      // The second run changes nothing.
+      expect(await upgrade(ownArgs)).toBe(0);
+      expect(lines).toEqual(["acme/main: already at 2"]);
+      expect(await count("public")).toBe(2);
+    });
+
+    it("brings a shared CRM to version 2 through the shared admin address, applying only what is above its version", async () => {
+      const { schema, login } = await sharedV1("acme");
+      expect(await upgrade(["acme", "main"], { MONSOON_SHARED_DB_ADMIN_URL: SHARED_URL })).toBe(0);
+      expect(lines).toEqual(["acme/main: 1 -> 2"]);
+      noSecrets();
+      expect(connects).toEqual([SHARED_URL]);
+      await expectUpgraded(schema, login);
+      const c = await crm.connect();
+      try {
+        // Nothing leaked into public, and version 1 was not applied again.
+        expect((await c.query("SELECT to_regclass('public.todos') AS t")).rows[0].t).toBeNull();
+        await c.query(`SET search_path TO ${schema}`);
+        expect((await c.query("SELECT version FROM schema_migrations ORDER BY version")).rows.map((r) => r.version)).toEqual([1, 2]);
+      } finally {
+        await c.end();
+      }
+
+      expect(await upgrade(["acme", "main"], { MONSOON_SHARED_DB_ADMIN_URL: SHARED_URL })).toBe(0);
+      expect(lines).toEqual(["acme/main: already at 2"]);
+      expect(await count(schema)).toBe(2);
+    });
+
+    it("a failed upgrade rolls back and leaves the CRM at version 1", async () => {
+      const { schema } = await sharedV1("acme");
+      const c = await crm.connect();
+      await c.query(`SET search_path TO ${schema}`);
+      // A to-do table that is not the one version 2 expects makes 0002 fail part way through.
+      await c.query("CREATE TABLE todos (id int)");
+      await c.end();
+      expect(await upgrade(["acme", "main"], { MONSOON_SHARED_DB_ADMIN_URL: SHARED_URL })).toBe(1);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/^acme\/main: failed \(\w+ \(\w{5}\)\)$/);
+      noSecrets();
+      const d = await crm.connect();
+      try {
+        await d.query(`SET search_path TO ${schema}`);
+        expect((await d.query("SELECT max(version)::int AS v FROM schema_migrations")).rows[0].v).toBe(1);
+        expect((await d.query("SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema = $1 AND column_name = 'nudge_after'", [schema])).rows[0].n).toBe(0);
+      } finally {
+        await d.end();
+      }
+    });
+
+    it("refuses, changing nothing, when the schema files on disk stop short of the newest version", async () => {
+      const { schema } = await sharedV1("acme");
+      // A checkout that only has 0001: the run must not print 1 -> 2 or record anything.
+      const stale = mkdtempSync(join(tmpdir(), "monsoon-upgrade-"));
+      try {
+        mkdirSync(join(stale, "src", "lib", "monsoon", "testing"), { recursive: true });
+        copyFileSync(join(process.cwd(), "src/lib/monsoon/testing/0001_init.sql"), join(stale, "src/lib/monsoon/testing/0001_init.sql"));
+        vi.spyOn(process, "cwd").mockReturnValue(stale);
+        expect(await upgrade(["acme", "main"], { MONSOON_SHARED_DB_ADMIN_URL: SHARED_URL })).toBe(1);
+      } finally {
+        vi.restoreAllMocks();
+        rmSync(stale, { recursive: true, force: true });
+      }
+      expect(lines).toEqual(["acme/main: failed (the schema file for version 2 is missing; run this from the app checkout root)"]);
+      const d = await crm.connect();
+      try {
+        await d.query(`SET search_path TO ${schema}`);
+        expect((await d.query("SELECT max(version)::int AS v FROM schema_migrations")).rows[0].v).toBe(1);
+      } finally {
+        await d.end();
+      }
+    });
+
+    it("--all-shared upgrades every shared CRM, reports a failed one, tries the rest and exits 1", async () => {
+      await sharedV1("acme");
+      await run(["customer", "add", "other", "Other"]);
+      await run(["pipeline", "add", "other", "main", "Main", "--default-role", "investor", "--stages", STAGES, "--roles", ROLES]);
+      await sharedV1("other", false);
+      await run(["customer", "add", "zeta", "Zeta"]);
+      await run(["pipeline", "add", "zeta", "main", "Main", "--default-role", "investor", "--stages", STAGES, "--roles", ROLES]);
+      await sharedV1("zeta");
+
+      expect(await upgrade(["--all-shared"], { MONSOON_SHARED_DB_ADMIN_URL: SHARED_URL })).toBe(1);
+      expect(lines).toHaveLength(3);
+      expect(lines[0]).toBe("acme/main: 1 -> 2");
+      expect(lines[1]).toMatch(/^other\/main: failed \(/);
+      expect(lines[2]).toBe("zeta/main: 1 -> 2");
+      noSecrets();
+      expect(connects).toEqual([SHARED_URL]);
+      for (const code of ["acme", "zeta"]) {
+        const id = (await client.query("SELECT id FROM customers WHERE code = $1", [code])).rows[0].id as string;
+        expect(await count(clientNames(id).schema)).toBe(1);
+      }
+    });
+
+    it("a pipeline with its own database needs --owner-password-from-env", async () => {
+      await client.query("UPDATE pipelines SET project_ref = $1", [REF]);
+      expect(await upgrade(["acme", "main"])).toBe(1);
+      expect(lines).toEqual(["Error: This pipeline has its own database: pass --owner-password-from-env."]);
+      expect(connects).toHaveLength(0);
+    });
+
+    it("refuses a CRM that is neither shared nor on a project on file", async () => {
+      expect(await upgrade(["acme", "main", "--owner-password-from-env", "OWNER_PW_VAR"])).toBe(1);
+      expect(lines).toEqual(["Error: This CRM is upgraded by the Quantcloud core, not here."]);
+      expect(connects).toHaveLength(0);
+    });
+
+    it("fails before connecting when the owner password variable, the pooler or the shared address is missing", async () => {
+      await client.query("UPDATE pipelines SET project_ref = $1", [REF]);
+      expect(await upgrade(["acme", "main", "--owner-password-from-env", "NOPE", "--pooler", POOLER])).toBe(1);
+      expect(lines).toEqual(["Error: environment variable NOPE is not set"]);
+      expect(await upgrade(["acme", "main", "--owner-password-from-env", "OWNER_PW_VAR"])).toBe(1);
+      expect(lines[0]).toMatch(/^Error: --pooler is required/);
+      expect(await upgrade(["acme", "main", "--owner-password-from-env", "OWNER_PW_VAR", "--pooler", "evil.example.com"])).toBe(1);
+      expect(lines[0]).toMatch(/^Error: --pooler must be/);
+      await client.query("UPDATE pipelines SET project_ref = NULL");
+      await sharedV1("acme", false);
+      expect(await upgrade(["acme", "main"])).toBe(1);
+      expect(lines).toEqual(["Error: MONSOON_SHARED_DB_ADMIN_URL is not set"]);
+      expect(connects).toHaveLength(0);
+    });
+
+    it("never passes a schema that is not the customer's own", async () => {
+      await client.query("UPDATE pipelines SET shared_schema = 'c_0b9d2a476a3e4c1f9d552f7a3c1e8b10'");
+      expect(await upgrade(["acme", "main"], { MONSOON_SHARED_DB_ADMIN_URL: SHARED_URL })).toBe(1);
+      expect(lines).toEqual(["Error: The stored schema is not this customer's."]);
+      expect(connects).toHaveLength(0);
+    });
+  });
+
   it("unknown command prints usage and exits 1", async () => {
     expect(await run(["bogus"])).toBe(1);
     expect(text()).toMatch(/usage/i);
   });
 
-  it("the CLI source never mentions the master key or deletes", () => {
+  it("the CLI source never mentions the master key, and deletes only the user pages in forget", () => {
+    // forget blanks the user pages of a customer's people (the user page spec, 2026-11-24). Those two
+    // statements, exactly as written and once each, are the only deletes the tool may hold.
+    const pageDeletes = ["person_notes", "person_work"].map(
+      (t) => `"DELETE FROM ${t} WHERE person_id IN (SELECT id FROM people WHERE customer_id = $1)"`,
+    );
     for (const f of ["admin.ts", "admin-commands.ts"]) {
-      const src = readFileSync(join(__dirname, f), "utf8");
+      let src = readFileSync(join(__dirname, f), "utf8");
       expect(src).not.toContain("MONSOON_MASTER_KEY");
+      if (f === "admin-commands.ts") {
+        for (const stmt of pageDeletes) {
+          expect(src.split(stmt).length - 1, stmt).toBe(1);
+          src = src.replace(stmt, " ");
+        }
+      }
       expect(src).not.toMatch(/\bDELETE\b/i);
     }
   });

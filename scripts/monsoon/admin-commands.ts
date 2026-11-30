@@ -1,7 +1,7 @@
 // Command logic for the Monsoon admin tool. Takes its database and output as dependencies so tests can drive it.
 // Never reads the master key, so it can never decrypt or print a stored credential.
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ClientBase } from "pg";
@@ -10,7 +10,15 @@ import { generatePasscode, hashPasscode, hashToken, newToken } from "../../src/l
 import { ConsentError } from "./gmail-oauth";
 import { clearToken, findOwner } from "../../src/lib/monsoon/gmail/link";
 import { GMAIL_MAILBOXES, mailboxFor, oauthClientFor, type GmailMailbox } from "../../src/lib/monsoon/gmail/owner";
-import { generateSetupScript, loginAndPoliciesScript, type SetupVocabulary } from "../../src/lib/monsoon/accounts/setup-script";
+import { CRM_LATEST_VERSION } from "../../src/lib/monsoon/accounts/crm-schema.generated";
+import {
+  checkSchemaName,
+  generateSetupScript,
+  loginAndPoliciesScript,
+  todoGrantStatements,
+  type SetupVocabulary,
+} from "../../src/lib/monsoon/accounts/setup-script";
+import { clientNames } from "../../src/lib/monsoon/accounts/shared-names";
 
 export type PostReply = { status: number; body: { ok?: boolean; error?: string; failure?: string } };
 
@@ -41,9 +49,12 @@ const USAGE = [
   "  person reset|suspend|resume <code> <OWNER>",
   '  pipeline add <code> <key> "<label>" --default-role <role> --stages <json> --roles <json>',
   "  host <code> <pipeline key> --ref <ref> --pooler <host> --owner-password-from-env <VAR> [--replace]",
+  "  upgrade <code> <pipeline key> [--owner-password-from-env <VAR> --pooler <host>]",
+  "  upgrade --all-shared",
   "  link <code>",
   "  script <code> <pipeline key> [--login-only]",
   "  status",
+  "  ask-review",
   "  people <code>",
   "  suspend|resume <code>",
   "  forget <code>",
@@ -57,6 +68,8 @@ const MAX_PEOPLE = 50;
 const LINK_DAYS = 7;
 const HOST_LINK_MINUTES = 15;
 const GMAIL_LINK_MINUTES = 10;
+/** What `forget` leaves in place of the email and name on a sign-up request. */
+const FORGOTTEN = "forgotten";
 const NOT_CONNECTED = "The pipeline is not connected until host runs again successfully.";
 const CODE_RE = /^[a-z0-9-]{3,32}$/;
 const KEY_RE = /^[a-z0-9-]{2,32}$/;
@@ -117,8 +130,8 @@ const VOCAB_KEY_RE = /^[a-z0-9_]{1,40}$/;
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const goodLabel = (v: unknown): v is string => typeof v === "string" && v.trim() !== "" && v.length <= 60;
 
-/** The vocabulary the setup script writes into the customer's stages and roles tables. */
-function checkVocabulary(stages: unknown[], roles: unknown[], defaultRole: string): void {
+/** The vocabulary the setup script writes into the customer's stages and roles tables. Throws on a bad one. */
+export function checkVocabulary(stages: unknown[], roles: unknown[], defaultRole: string): void {
   if (stages.length === 0) fail("--stages must list at least one stage");
   const keys = new Set<string>();
   const ords = new Set<number>();
@@ -169,6 +182,58 @@ function errorLine(err: unknown): string {
   return `Error: ${name}${typeof code === "string" && code.length === 5 ? ` (${code})` : ""}`;
 }
 
+/** The schema files this tool applies, by version number, read from the repo at run time. */
+function schemaFiles(): { version: number; sql: string }[] {
+  const dir = join(process.cwd(), "src", "lib", "monsoon", "testing");
+  return readdirSync(dir)
+    .filter((f) => /^\d{4}_.*\.sql$/.test(f))
+    .sort()
+    .map((f) => ({ version: Number(f.slice(0, 4)), sql: readFileSync(join(dir, f), "utf8") }))
+    .filter((f) => f.version <= CRM_LATEST_VERSION);
+}
+
+/**
+ * Brings one CRM to the newest version in one transaction: every schema file numbered above the CRM's
+ * highest recorded version, one by one, then the restricted login's rights on what they added.
+ * Returns what to print, `1 -> 2` or `already at 2`. Rolls back and throws on any failure.
+ */
+async function upgradeSchema(conn: ClientBase, schema: string, role: string, files: { version: number; sql: string }[]): Promise<string> {
+  const sch = checkSchemaName(schema);
+  await conn.query("BEGIN");
+  try {
+    await conn.query(`SET LOCAL search_path TO ${sch}`);
+    const t = await conn.query("SELECT to_regclass('schema_migrations') AS t");
+    if (!t.rows[0].t) fail("this database holds no Monsoon CRM");
+    const cur = (await conn.query("SELECT coalesce(max(version), 0)::int AS v FROM schema_migrations")).rows[0].v as number;
+    if (cur >= CRM_LATEST_VERSION) {
+      await conn.query("COMMIT");
+      return `already at ${cur}`;
+    }
+    // Every version up to the newest must be on disk before anything is applied.
+    for (let v = cur + 1; v <= CRM_LATEST_VERSION; v++) {
+      if (!files.some((f) => f.version === v)) fail(`the schema file for version ${v} is missing; run this from the app checkout root`);
+    }
+    for (const f of files.filter((x) => x.version > cur)) {
+      await conn.query(f.sql);
+      await conn.query("INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING", [f.version]);
+    }
+    await conn.query(todoGrantStatements(role, sch));
+    await conn.query("COMMIT");
+    return `${cur} -> ${CRM_LATEST_VERSION}`;
+  } catch (err) {
+    await conn.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  }
+}
+
+// Some networks reset the session pooler port (5432). MONSOON_OWNER_PORT=6543 sends the owner's
+// connection through the transaction pooler; every owner command runs inside one transaction, so both work.
+const OWNER_PORT_ERROR = "MONSOON_OWNER_PORT must be 5432 or 6543";
+export function ownerPort(env: Record<string, string | undefined>): "5432" | "6543" | null {
+  const port = env.MONSOON_OWNER_PORT ?? "5432";
+  return port === "5432" || port === "6543" ? port : null;
+}
+
 function usage(out: (line: string) => void): number {
   for (const l of USAGE) out(l);
   return 1;
@@ -186,7 +251,7 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
   }
   async function pipeline(customerId: string, key: string) {
     const r = await db.query(
-      "SELECT id, vocab, label, project_ref, (db_url_enc IS NOT NULL) AS connected FROM pipelines WHERE customer_id = $1 AND key = $2",
+      "SELECT id, vocab, label, project_ref, shared_schema, (db_url_enc IS NOT NULL) AS connected FROM pipelines WHERE customer_id = $1 AND key = $2",
       [customerId, key],
     );
     return r.rows[0] ?? fail(`no pipeline ${key}`);
@@ -227,14 +292,14 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
         parseArgs(argv.slice(1));
         const t = await db.query("SELECT to_regclass('public.accounts_migrations') AS t");
         if (t.rows[0].t) {
-          const v = await db.query("SELECT 1 FROM accounts_migrations WHERE version = 4");
+          const v = await db.query("SELECT 1 FROM accounts_migrations WHERE version = 9");
           if (v.rowCount) {
-            out("Schema already applied (version 4).");
+            out("Schema already applied (version 9).");
             return 0;
           }
         }
         await db.query(readFile(join(process.cwd(), "src", "lib", "monsoon", "accounts", "schema.sql")));
-        out("Schema applied (version 4).");
+        out("Schema applied (version 9).");
         return 0;
       }
       case "customer": {
@@ -289,7 +354,8 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
           if (sub === "reset") {
             const passcode = generatePasscode();
             r = await db.query(
-              "UPDATE people SET passcode_hash = $3, session_no = session_no + 1 WHERE customer_id = $1 AND owner_key = $2 RETURNING id",
+              // A reset can hand the seat to someone else: their Granola connection and Google link do not go with it.
+              "UPDATE people SET passcode_hash = $3, session_no = session_no + 1, google_sub = NULL, granola_key_enc = NULL, granola_status = NULL, granola_checked_at = NULL, granola_key_set_at = NULL WHERE customer_id = $1 AND owner_key = $2 RETURNING id",
               [c.id, owner, await hashPasscode(passcode)],
             );
             if (r.rowCount) {
@@ -400,7 +466,9 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
 
         const vocabulary = await setupVocabulary(c.id, p);
         const password = (deps.randomPassword ?? (() => randomBytes(32).toString("base64url")))();
-        const owner = await connectOwner(`postgresql://postgres.${ref}:${encodeURIComponent(ownerPassword)}@${pooler}:5432/postgres`);
+        const hostPort = ownerPort(env);
+        if (!hostPort) fail(OWNER_PORT_ERROR);
+        const owner = await connectOwner(`postgresql://postgres.${ref}:${encodeURIComponent(ownerPassword)}@${pooler}:${hostPort}/postgres`);
         try {
           const t = await owner.query("SELECT to_regclass('public.people') AS t");
           if (t.rows[0].t) {
@@ -447,6 +515,87 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
           await owner.end().catch(() => undefined);
         }
       }
+      case "upgrade": {
+        // Brings existing client CRMs to the newest schema version on the owner's connection. One transaction
+        // per CRM; a failed CRM is reported and the rest are still tried. Nothing here prints an address or password.
+        const { pos, flags } = parseArgs(argv.slice(1), ["--owner-password-from-env", "--pooler"], ["--all-shared"]);
+        const { connectOwner } = deps;
+        if (!connectOwner) return fail("upgrade is not available here");
+        const files = schemaFiles();
+        const sharedUrl = () => env.MONSOON_SHARED_DB_ADMIN_URL || fail("MONSOON_SHARED_DB_ADMIN_URL is not set");
+        const reason = (err: unknown) => errorLine(err).replace(/^Error: /, "");
+        const runOn = async (url: string, targets: { label: string; schema: string; role: string }[]): Promise<boolean> => {
+          let conn: ClientBase & { end(): Promise<void> };
+          try {
+            conn = await connectOwner(url);
+          } catch (err) {
+            for (const t of targets) out(`${t.label}: failed (${reason(err)})`);
+            return false;
+          }
+          let ok = true;
+          try {
+            for (const t of targets) {
+              try {
+                out(`${t.label}: ${await upgradeSchema(conn, t.schema, t.role, files)}`);
+              } catch (err) {
+                ok = false;
+                out(`${t.label}: failed (${reason(err)})`);
+              }
+            }
+          } finally {
+            await conn.end().catch(() => undefined);
+          }
+          return ok;
+        };
+
+        if (flags.has("--all-shared")) {
+          if (pos.length > 0 || flags.size > 1) fail("upgrade --all-shared takes nothing else");
+          const url = sharedUrl();
+          const r = await db.query(
+            `SELECT c.id, c.code, p.key, p.shared_schema FROM pipelines p JOIN customers c ON c.id = p.customer_id
+              WHERE p.shared_schema IS NOT NULL ORDER BY c.code, p.key`,
+          );
+          if (r.rowCount === 0) {
+            out("No pipelines in the shared database.");
+            return 0;
+          }
+          const targets: { label: string; schema: string; role: string }[] = [];
+          let allGood = true;
+          for (const row of r.rows as { id: string; code: string; key: string; shared_schema: string }[]) {
+            const names = clientNames(row.id);
+            if (row.shared_schema !== names.schema) {
+              out(`${row.code}/${row.key}: failed (the stored schema is not this customer's)`);
+              allGood = false;
+            } else targets.push({ label: `${row.code}/${row.key}`, schema: names.schema, role: names.role });
+          }
+          return (await runOn(url, targets)) && allGood ? 0 : 1;
+        }
+
+        need(pos, 2);
+        if (pos.length > 2) fail("upgrade takes a company code and a pipeline key");
+        const c = await customer(pos[0]);
+        const p = await pipeline(c.id, pos[1]);
+        const label = `${pos[0]}/${pos[1]}`;
+        if (p.shared_schema) {
+          const names = clientNames(c.id);
+          if (p.shared_schema !== names.schema) fail("The stored schema is not this customer's.");
+          return (await runOn(sharedUrl(), [{ label, schema: names.schema, role: names.role }])) ? 0 : 1;
+        }
+        if (!p.project_ref) return fail("This CRM is upgraded by the Quantcloud core, not here.");
+        const pwVar = flags.get("--owner-password-from-env");
+        if (typeof pwVar !== "string") return fail("This pipeline has its own database: pass --owner-password-from-env.");
+        const ownerPassword = env[pwVar];
+        if (!ownerPassword) return fail(`environment variable ${pwVar} is not set`);
+        const poolerFlag = flags.get("--pooler");
+        if (typeof poolerFlag !== "string") return fail("--pooler is required for a pipeline with its own database");
+        const pooler = poolerFlag.toLowerCase();
+        if (!POOLER_HOST.test(pooler)) fail("--pooler must be a Supabase pooler host ending in .pooler.supabase.com");
+        if (!PROJECT_REF.test(p.project_ref)) fail("The project on file is not a valid project reference.");
+        const upgradePort = ownerPort(env);
+        if (!upgradePort) return fail(OWNER_PORT_ERROR);
+        const ownerUrl = `postgresql://postgres.${p.project_ref}:${encodeURIComponent(ownerPassword)}@${pooler}:${upgradePort}/postgres`;
+        return (await runOn(ownerUrl, [{ label, schema: "public", role: deps.appRole ?? "monsoon_app" }])) ? 0 : 1;
+      }
       case "script": {
         const { pos, flags } = parseArgs(argv.slice(1), [], ["--login-only"]);
         if (flags.has("--login-only")) {
@@ -482,6 +631,58 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
         if (cs.rowCount === 0) out("No customers.");
         return 0;
       }
+      case "ask-review": {
+        parseArgs(argv.slice(1));
+        // Counts only, read-only: nothing here comes from a customer's CRM, and no question or answer is stored anywhere.
+        const failures = ["no_speech", "mic_blocked", "unsupported"]; // the kinds that carry a detail
+        const kinds = ["up", "down", ...failures, "replay", "stopped", "typed_instead"];
+        const windows = [7, 30];
+        const cs = await db.query("SELECT id, code FROM customers ORDER BY code");
+        let shown = 0;
+        for (const c of cs.rows) {
+          const counts = async (days: number) => {
+            const a = await db.query(
+              `SELECT count(*) FILTER (WHERE action = 'ask')::int AS questions,
+                      count(*) FILTER (WHERE action = 'speak')::int AS spoken
+                 FROM activity WHERE customer_id = $1 AND at > now() - make_interval(days => $2)`,
+              [c.id, days],
+            );
+            const f = await db.query(
+              `SELECT kind, count(*)::int AS n FROM ask_feedback
+                WHERE customer_id = $1 AND at > now() - make_interval(days => $2) GROUP BY kind`,
+              [c.id, days],
+            );
+            const byKind = new Map<string, number>(f.rows.map((r: { kind: string; n: number }) => [r.kind, r.n]));
+            return { questions: a.rows[0].questions as number, spoken: a.rows[0].spoken as number, byKind };
+          };
+          const rows = await Promise.all(windows.map(counts));
+          const any = rows[1].questions + rows[1].spoken + [...rows[1].byKind.values()].reduce((x, y) => x + y, 0);
+          if (any === 0) continue;
+          shown++;
+          windows.forEach((days, i) => {
+            const r = rows[i];
+            const parts = [
+              `${c.code} | last ${days} days`,
+              `questions ${r.questions}`,
+              `spoken ${r.spoken}`,
+              ...kinds.map((k) => `${k} ${r.byKind.get(k) ?? 0}`),
+            ];
+            out(parts.join(" | "));
+          });
+          for (const kind of failures) {
+            const d = await db.query(
+              `SELECT left(split_part(detail, ';', 1), 40) AS prefix, count(*)::int AS n
+                 FROM ask_feedback
+                WHERE customer_id = $1 AND kind = $2 AND detail IS NOT NULL AND at > now() - interval '30 days'
+                GROUP BY 1 ORDER BY n DESC, prefix LIMIT 3`,
+              [c.id, kind],
+            );
+            if (d.rowCount) out(`${c.code} | ${kind} details | ${d.rows.map((r: { prefix: string; n: number }) => `${r.prefix.replace(/[\u0000-\u001f\u007f-\u009f]/g, "")} x${r.n}`).join(" | ")}`);
+          }
+        }
+        if (shown === 0) out("No Ask activity or feedback in the last 30 days.");
+        return 0;
+      }
       case "suspend":
       case "resume": {
         const { pos } = parseArgs(argv.slice(1));
@@ -510,7 +711,8 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
         return 0;
       }
       case "forget": {
-        // Offboarding: clears every stored secret and signs everyone out. Rows stay (UPDATE only).
+        // Offboarding: clears every stored secret and signs everyone out, and blanks the user pages of the
+        // customer's people. Account rows stay (UPDATE only); only the page's work details and notes are removed.
         const { pos } = parseArgs(argv.slice(1));
         need(pos, 1);
         const c = await customer(pos[0]);
@@ -527,8 +729,36 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
           );
           await db.query("UPDATE gmail_link SET refresh_token_enc = NULL WHERE person_id IN (SELECT id FROM people WHERE customer_id = $1)", [c.id]);
           await db.query("UPDATE customers SET claude_key_enc = NULL, status = 'suspended' WHERE id = $1", [c.id]);
-          await db.query("UPDATE pipelines SET db_url_enc = NULL, connected_at = NULL WHERE customer_id = $1", [c.id]);
+          await db.query("UPDATE pipelines SET db_url_enc = NULL, shared_schema = NULL, connected_at = NULL WHERE customer_id = $1", [c.id]);
           const people = await db.query("UPDATE people SET session_no = session_no + 1 WHERE customer_id = $1", [c.id]);
+          // The user page (docs/superpowers/specs/2026-11-24-monsoon-user-page-design.md): an administrator
+          // erasing people, not the app deleting a note. The names stay; they are the account, not the page.
+          const notes = await db.query("DELETE FROM person_notes WHERE person_id IN (SELECT id FROM people WHERE customer_id = $1)", [c.id]);
+          const work = await db.query("DELETE FROM person_work WHERE person_id IN (SELECT id FROM people WHERE customer_id = $1)", [c.id]);
+          const details = await db.query(
+            "UPDATE people SET phone = NULL, email = NULL WHERE customer_id = $1 AND (phone IS NOT NULL OR email IS NOT NULL)",
+            [c.id],
+          );
+          // Each person's own Granola key: cleared like every other stored secret (an UPDATE; the person stays).
+          const granola = await db.query(
+            `UPDATE people
+                SET granola_key_enc = NULL, granola_status = NULL, granola_checked_at = NULL, granola_key_set_at = NULL
+              WHERE customer_id = $1
+                AND (granola_key_enc IS NOT NULL OR granola_status IS NOT NULL OR granola_checked_at IS NOT NULL OR granola_key_set_at IS NOT NULL)`,
+            [c.id],
+          );
+          // Sign-up requests that became this customer, or whose Google id one of its people linked: the
+          // email and name are blanked. The row, its Google id and its status stay, so the same Google
+          // account cannot quietly ask again. Before the links below are cleared, while they still say whose they are.
+          const requests = await db.query(
+            `UPDATE signups SET email = $2, name = $2
+              WHERE (customer_id = $1
+                     OR google_sub IN (SELECT google_sub FROM people WHERE customer_id = $1 AND google_sub IS NOT NULL))
+                AND (email <> $2 OR name <> $2)`,
+            [c.id, FORGOTTEN],
+          );
+          // The Google link goes too: a forgotten customer's people cannot sign back in with Google.
+          const google = await db.query("UPDATE people SET google_sub = NULL WHERE customer_id = $1 AND google_sub IS NOT NULL", [c.id]);
           const links = await db.query(
             "UPDATE setup_links SET expires_at = now() WHERE customer_id = $1 AND used_at IS NULL AND expires_at > now()",
             [c.id],
@@ -541,6 +771,12 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
             out(`Pipeline ${row.key}: database address ${row.had_address ? "cleared" : "was not set"}.`);
           }
           out(`People signed out: ${people.rowCount ?? 0}. Unused setup links expired: ${links.rowCount ?? 0}.`);
+          out(`Granola keys cleared: ${granola.rowCount ?? 0}.`);
+          out(`Google links cleared: ${google.rowCount ?? 0}.`);
+          out(`Sign-up requests blanked: ${requests.rowCount ?? 0}.`);
+          out(
+            `User pages blanked: notes removed ${notes.rowCount ?? 0}, work details removed ${work.rowCount ?? 0}, phone and email cleared for ${details.rowCount ?? 0}.`,
+          );
         } catch (err) {
           await db.query("ROLLBACK").catch(() => undefined);
           throw err;

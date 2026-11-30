@@ -130,7 +130,7 @@ key to mailbox address and its internal domains (`zeroone` -> `vincent@01.co`, `
 entry is added when its address is supplied). Each mailbox has its own OAuth client
 (`GMAIL_OAUTH_CLIENT_ID_<KEY>` / `..._SECRET_<KEY>`). Values never come from a request.
 
-### Data (accounts database, schema version 4, additive)
+### Data (accounts database, schema version 9, additive)
 
 - `gmail_link`, one row per (person_id, pipeline_key): `refresh_token_enc TEXT NULL`, `mailbox`,
   `history_id NULL`, `sync_after NULL` (time-mode watermark), `last_run_at`, `last_ok_at`,
@@ -232,7 +232,7 @@ until then `gmail status` in the admin tool is the status view.
 
 1. Google Cloud: an Internal OAuth client per mailbox's Workspace, Gmail API enabled; `CRON_SECRET`
    in Vercel (Vincent).
-2. Accounts database migration (version 4, additive); push to main, no cron yet.
+2. Accounts database migration (version 9, additive); push to main, no cron yet.
 3. `gmail connect zeroone` (Vincent consents); the Traxo mailbox when its address is supplied.
 4. `gmail sync --days 7`, Vincent checks the touches; then `gmail sync --days 90` and repeat
    `gmail sync` until it no longer reports stopped early (or let the hourly cron finish it).

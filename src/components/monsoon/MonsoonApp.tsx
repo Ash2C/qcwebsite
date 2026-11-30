@@ -3,20 +3,30 @@
 import { claudeFailureText } from "./claudeFailure";
 import ClaudeChip from "./ClaudeChip";
 import ClaudeKeyPanel from "./ClaudeKeyPanel";
-import { onClaudeStatus, type ClaudeChipStatus } from "./claudeStatus";
+import { nextChipStatus, onClaudeStatus, type ClaudeChipStatus } from "./claudeStatus";
 import UpdateBanner from "./UpdateBanner";
+import UserPanel, { EMPTY_USER_DRAFT, type UserDraft } from "./UserPanel";
+import type { ImportJob, ImportJobChange } from "./ImportPanel";
 import MonsoonLoader from "./MonsoonLoader";
 import MonsoonLogo from "./MonsoonLogo";
+import ThemeSwitch from "./ThemeSwitch";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CardFields, CardKind } from "@/lib/monsoon/extract";
 import type { CardMatch } from "@/lib/monsoon/match";
 import type { CaptureResult } from "@/lib/monsoon/capture";
-import type { RefineOutput } from "@/lib/monsoon/refine";
-import { loadEstates, readCards, saveCard, signIn, type EstateInfo, type SaveBody } from "./api";
+import type { OfferedTodo, RefineOutput } from "@/lib/monsoon/refine";
+import { loadEstates, loadSignInOptions, loadTodos, readCards, saveCard, signIn, type EstateInfo, type SaveBody, type Todo } from "./api";
+import { shortDate } from "./todoDates";
 import { downsizeImage } from "./image";
-import AskPanel, { EMPTY_ASK, type AskState, type AskViewing } from "./AskPanel";
-import AskSheet from "./AskSheet";
+import AskPanel, { DESKTOP_STARTERS, DESKTOP_STARTERS_NO_TODOS, EMPTY_ASK, lookingLine, prepareMessage, type AskState, type AskViewing } from "./AskPanel";
+import AskWindow from "./AskWindow";
+import { AskPageContext } from "./askPage";
+import type { AskFootprint } from "./UndoBar";
+import { useAsk } from "./useAsk";
+import { useAskVoiceWiring } from "./useAskVoiceWiring";
+import VoicePill from "./VoicePill";
 import ContactsPanel, { EMPTY_CONTACTS, withOpen, withOpenResearch, type ContactsState, type ContactTarget } from "./ContactsPanel";
+import TodoPanel, { EMPTY_TODOS, FRESH_MS, afterRead, type TodosState } from "./TodoPanel";
 import BatchReview, { makeBatch, type Batch } from "./BatchReview";
 import { describeResult, type SavePrompt } from "./outcomes";
 import ContactFormFields, { type FormKey } from "./ContactFormFields";
@@ -24,8 +34,17 @@ import PromptButtons from "./PromptButtons";
 import MatchLine, { type MatchChoice } from "./MatchLine";
 import { changeOf, choiceAfter, confidentId, NEEDS_CHOICE_HINT, needsChoice } from "./matchState";
 import { mergeRefine, type Snapshot } from "./merge";
+import OfferedTodos, { appendOffered } from "./OfferedTodos";
 import SpeakNotes from "./SpeakNotes";
-import { card, fieldInput, fieldLabel, primaryButton, secondaryButton } from "./styles";
+import AskPane from "./AskPane";
+import DesktopHeader, { type Mode } from "./DesktopHeader";
+import DesktopShell from "./DesktopShell";
+import { keepOrStartImport } from "./importStart";
+import { useWide } from "./useWide";
+import type { Screen } from "@/lib/monsoon/ask/loop";
+import type { ShownContact, TodoDue, View } from "@/lib/monsoon/ask/show";
+import { refTarget } from "./AskPanel";
+import { card, fieldInput, fieldLabel, primaryButton, primaryLink, secondaryButton } from "./styles";
 
 const STORAGE_KEY = "monsoon.estate";
 const DEFAULT_ESTATE = "traxo";
@@ -85,9 +104,19 @@ function storeEstate(key: string) {
   }
 }
 
-function Shell({ children }: { children: React.ReactNode }) {
+const targetKey = (t: ContactTarget) => `${t.memberId ?? ""}|${t.personId ?? ""}|${t.orgId ?? ""}`;
+
+// Room at the bottom of the page for what Ask shows there, so the end of the page can be scrolled into view.
+const ROOM_FOR_ASK: Record<AskFootprint, string> = {
+  pill: "pb-[calc(6rem+env(safe-area-inset-bottom))]",
+  bar: "pb-[calc(10rem+env(safe-area-inset-bottom))]",
+  window: "pb-[calc(min(62dvh,580px)+1.5rem+env(safe-area-inset-bottom))]",
+  pane: "pb-6",
+};
+
+function Shell({ children, style }: { children: React.ReactNode; style?: React.CSSProperties }) {
   return (
-    <div className="min-h-dvh bg-[#f2f2f7] text-neutral-900 dark:bg-[#07090C] dark:text-white">
+    <div style={style} className="min-h-dvh bg-ms-paper text-neutral-900 dark:bg-ms-night dark:text-white">
       <UpdateBanner />
       {children}
     </div>
@@ -99,7 +128,7 @@ export default function MonsoonApp() {
   // The header chip: the last real Claude result, from the server at load and from each call after.
   const [claude, setClaude] = useState<ClaudeChipStatus | null>(null);
   const [keyOpen, setKeyOpen] = useState(false);
-  useEffect(() => onClaudeStatus(setClaude), []);
+  useEffect(() => onClaudeStatus((reported) => setClaude((shown) => nextChipStatus(shown, reported))), []);
   const [estates, setEstates] = useState<EstateInfo[]>([]);
   const [estateKey, setEstateKey] = useState(DEFAULT_ESTATE);
   const [role, setRole] = useState("");
@@ -113,9 +142,25 @@ export default function MonsoonApp() {
   const [saving, setSaving] = useState(false);
   const [code, setCode] = useState("");
   const [personName, setPersonName] = useState<string | null>(null);
+  // The user's own page: whether it is open and what is typed on it and not yet saved. Both live
+  // here so they survive the passcode screen. They belong to one person: when someone else signs in
+  // on this phone, the page is closed and the draft dropped.
+  const [userOpen, setUserOpen] = useState(false);
+  const [userDraft, setUserDraft] = useState<UserDraft>(EMPTY_USER_DRAFT);
+  // A contact import opened from that page: the file's rows and how far the import has got. It lives
+  // here so an import interrupted by the passcode screen carries on after signing in. It belongs to
+  // one person and one CRM, like the page.
+  const [importJob, setImportJob] = useState<ImportJob | null>(null);
+  const changeImportJob = useCallback<ImportJobChange>(
+    (next) => setImportJob((prev) => (typeof next === "function" ? (prev ? next(prev) : prev) : next)),
+    [],
+  );
+  const personIdRef = useRef<string | null>(null);
   const [passcode, setPasscode] = useState("");
   const [passError, setPassError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
+  // Whether the server says Sign in with Google is on: the passcode screen then offers it too.
+  const [googleOn, setGoogleOn] = useState(false);
   const [samePerson, setSamePerson] = useState<string | false | undefined>(undefined);
   const [batch, setBatch] = useState<Batch | null>(null);
   // Match before save: whether the person read from the photo is already on file, the choice made
@@ -126,7 +171,13 @@ export default function MonsoonApp() {
   // Spoken notes: the draft survives a 401; the snapshot lets Undo restore the form, and
   // `changed` lists the fields still highlighted (a hand edit drops just that field).
   const [spokenDraft, setSpokenDraft] = useState("");
-  const [beforeRefine, setBeforeRefine] = useState<{ form: Form; changed: FormKey[] } | null>(null);
+  const [beforeRefine, setBeforeRefine] = useState<{ form: Form; changed: FormKey[]; offered: OfferedTodo[] } | null>(null);
+  // To-dos the tidy offered, kept here with the rest of the form so a tab switch does not lose them.
+  // The generation restarts the list's own Undo whenever the form is cleared.
+  const [offered, setOffered] = useState<OfferedTodo[]>([]);
+  const [offeredGen, setOfferedGen] = useState(0);
+  const offeredRef = useRef(offered);
+  offeredRef.current = offered;
   const [tidying, setTidying] = useState(false);
   // Bumped whenever the form is cleared or replaced; a tidy result stamped with an older value is dropped.
   const genRef = useRef(0);
@@ -136,47 +187,284 @@ export default function MonsoonApp() {
   const batchEstateRef = useRef<string | null>(null);
   // True while a batch save run is in flight (reported by BatchReview).
   const [batchRunning, setBatchRunning] = useState(false);
-  // Ask is a sheet over whatever is on screen, not a mode. Its conversation lives here so it survives
-  // closing the sheet and the passcode screen; askBusy is reported by AskPanel.
-  const [mode, setMode] = useState<"capture" | "contacts">("capture");
+  // Ask is a floating window over a live page, not a mode and not modal. Its conversation lives here so
+  // it survives closing the window and the passcode screen. Its request logic (useAsk) lives here too, so
+  // a question can be sent while the window is not on screen; askBusy is worked out here from both.
+  const [mode, setMode] = useState<"capture" | "todo" | "contacts">("capture");
   const [askOpen, setAskOpen] = useState(false);
+  // Open and minimised: only the window's bar shows, above the pill row; the conversation is kept.
+  const [askCollapsed, setAskCollapsed] = useState(false);
   // The loaded profile underneath, reported by ContactsPanel; null whenever none is on screen.
   const [viewing, setViewing] = useState<AskViewing | null>(null);
-  // A change confirmed in Ask makes the profile underneath stale: closing the sheet re-reads it.
-  const askChangedRef = useRef(false);
+  // Bumped by a change confirmed in Ask: the open profile and the To do list are read again at once.
   const [profileReload, setProfileReload] = useState(0);
+  // Closing the window hands the keyboard focus back to the pill that opened it.
+  const askButtonRef = useRef<HTMLButtonElement>(null);
+  // A screen 1024px or wider gets the desktop layout: a header bar, the panel on the left and Ask
+  // always open in a pane on the right. Everything narrower is the phone layout, exactly as before.
+  const wide = useWide();
+  const askWasOpenRef = useRef(false);
+  useEffect(() => {
+    if (askWasOpenRef.current && !askOpen) askButtonRef.current?.focus({ preventScroll: true });
+    askWasOpenRef.current = askOpen;
+  }, [askOpen]);
+  // Prepare me: the to-do's contact stands in for the open profile, and the fixed request is sent once.
+  // It stands in only until another profile is opened or the window closes, so "this person" never
+  // means someone off screen; reopening Ask sends nothing.
+  const [prepared, setPrepared] = useState<AskViewing | null>(null);
+  // The profile on screen when Prepare me was tapped (none on the To do tab).
+  const preparedOnRef = useRef<string | null>(null);
+  const [sendRequest, setSendRequest] = useState<{ id: string; text: string } | null>(null);
   function closeAsk() {
     setAskOpen(false);
-    if (askChangedRef.current) {
-      askChangedRef.current = false;
-      setProfileReload((n) => n + 1);
-    }
+    setAskCollapsed(false);
+    setPrepared(null);
+    setSendRequest(null);
+    setSpeakHint(false);
+  }
+  // Opens (or expands) the window. A computer focuses the question box; a phone (wherever the voice
+  // pill shows, by the same useIsPhone test) only on an explicit request to type, so the keyboard
+  // does not cover the page. Read through a ref: the device is known only once the voice wiring runs.
+  const phoneRef = useRef<boolean | null>(null);
+  function openAsk(opts?: { focus?: boolean }) {
+    setAskOpen(true);
+    setAskCollapsed(false);
+    if (opts?.focus || phoneRef.current === false) setFocusAsk(true);
+  }
+  // Minimises an open window so the page behind can be read; a closed one stays closed.
+  function minimiseAsk() {
+    if (askOpen) setAskCollapsed(true);
   }
   // Contacts mode: search text and the open profile live here too, so they survive tab switches and the passcode screen.
   const [contacts, setContacts] = useState<ContactsState>(EMPTY_CONTACTS);
+  // To do mode: the list and any open form live here too, so they survive tab switches.
+  const [todos, setTodos] = useState<TodosState>(EMPTY_TODOS);
   const [ask, setAsk] = useState<AskState>(EMPTY_ASK);
-  const [askBusy, setAskBusy] = useState(false);
-  // A "Run research" tap is only good while Contacts is showing; leaving it, or opening Ask over it, withdraws the request.
+  // A "Run research" tap is only good while Contacts is showing; leaving it, or expanding Ask over it,
+  // withdraws the request. Run research itself minimises the window, which leaves the request standing.
+  // On the desktop layout Ask has its own pane and covers nothing.
+  const askExpanded = !wide && askOpen && !askCollapsed;
   useEffect(() => {
-    if (mode !== "contacts" || askOpen) setContacts((c) => (c.autoResearch ? { ...c, autoResearch: false } : c));
-  }, [mode, askOpen]);
+    if (mode !== "contacts" || askExpanded) setContacts((c) => (c.autoResearch ? { ...c, autoResearch: false } : c));
+  }, [mode, askExpanded]);
+  // A Prepare me contact gives way at the first change of what is on screen after it was tapped: another
+  // profile, no profile (another tab), or a return to the same one. Only the target counts, so a
+  // reload of the same profile keeps it.
+  const viewingKey = viewing ? targetKey(viewing.target) : null;
+  useEffect(() => {
+    if (prepared && viewingKey !== preparedOnRef.current) setPrepared(null);
+  }, [viewingKey, prepared]);
+  // On the desktop layout the pane never closes, so a Prepare me contact also gives way when another
+  // tab or page is chosen: "this person" never means someone off screen.
+  useEffect(() => {
+    if (wide) setPrepared(null);
+    // Only a change of what the left pane shows; turning wide does not count.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, keyOpen, userOpen]);
+  // The page's own writes and model calls in flight that no other flag covers (to-do writes, the
+  // user's page, the key pages, an import), reported through AskPageContext: Ask starts nothing meanwhile.
+  const [pageWrites, setPageWrites] = useState<ReadonlySet<string>>(() => new Set());
+  const reportBusy = useCallback((id: string, busy: boolean) => {
+    setPageWrites((prev) => {
+      if (prev.has(id) === busy) return prev;
+      const next = new Set(prev);
+      if (busy) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
   // True while a profile action (proposing or confirming a change) is in flight; reported by ProfileActions.
   const [profileBusy, setProfileBusy] = useState(false);
-  // "Ask about this contact" asks the Ask panel to focus its question box once it opens.
+  // Asks the Ask panel to focus its question box (see openAsk); the panel clears it once done.
   const [focusAsk, setFocusAsk] = useState(false);
+  // The voice pill found no speech recognition: the window shows the keyboard-microphone hint until closed.
+  const [speakHint, setSpeakHint] = useState(false);
+  // The caption strip's height above the pill row (0 when none shows); the Undo bar is lifted by it.
+  const [stripHeight, setStripHeight] = useState(0);
   // The Ask conversation belongs to one estate: any path that changes the estate clears it.
   const askEstateRef = useRef(estateKey);
   useEffect(() => {
     if (askEstateRef.current !== estateKey) {
       askEstateRef.current = estateKey;
       setAsk(EMPTY_ASK);
+      setPrepared(null);
+      setSendRequest(null);
       setContacts(EMPTY_CONTACTS);
+      setTodos(EMPTY_TODOS);
+      setTodoFocus(null);
+      // The user's page is about one CRM too: its work fields and notes do not carry over.
+      setUserOpen(false);
+      setUserDraft(EMPTY_USER_DRAFT);
+      setImportJob(null);
     }
   }, [estateKey]);
   const formRef = useRef(form);
   formRef.current = form;
 
   const estate = estates.find((e) => e.key === estateKey);
+
+  // The To do list is read in the background when the app opens, comes back to the screen, or Ask
+  // changes something, so it is usually there the moment To do is tapped. The tab still reads it
+  // again on opening; a background reply is used only while the tab is not on screen (the tab's own
+  // reads and writes own the list then) and only for the CRM it was asked for.
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const todosRef = useRef(todos);
+  todosRef.current = todos;
+  const todoEstateRef = useRef<string | undefined>(undefined);
+  todoEstateRef.current = estate?.key;
+  const todoKey = estate?.available && estate.todos ? estate.key : null;
+  useEffect(() => {
+    if (todoKey === null || phase !== "app") return;
+    let inFlight = false;
+    // Read through a function each time: the tab can be opened while the read is out.
+    const onTab = () => modeRef.current === "todo";
+    // `force`: opening, a CRM switch or a change made in Ask; coming back to the screen skips a list read moments ago.
+    const read = async (force: boolean) => {
+      const held = todosRef.current;
+      const fresh = !force && held.estate === todoKey && held.loadedAt !== undefined && Date.now() - held.loadedAt < FRESH_MS / 2;
+      if (inFlight || fresh || onTab() || document.visibilityState === "hidden") return;
+      inFlight = true;
+      try {
+        const res = await loadTodos(todoKey);
+        const body = res.status === 200 ? res.body : null;
+        // A sign-out, a failure or a stale reply leaves the list alone: the tab reads it again anyway.
+        if (!body || !("ready" in body) || onTab() || todoEstateRef.current !== todoKey) return;
+        setTodos((s) => {
+          const base = s.estate === todoKey ? s : EMPTY_TODOS;
+          return { ...base, ...afterRead(base, body, Date.now()), estate: todoKey };
+        });
+      } catch {
+        // Offline or timed out: nothing to show yet; the tab reads the list itself.
+      } finally {
+        inFlight = false;
+      }
+    };
+    void read(true);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void read(false);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [todoKey, phase, profileReload]);
+  // --- The left pane follows the conversation (desktop layout only) -----------------------------
+  // What an Ask answer pointed at on the To do tab: rows to highlight, and a bucket to scroll to.
+  const [todoFocus, setTodoFocus] = useState<{ bucket: TodoDue | null; ids: string[]; nonce: number } | null>(null);
+  // The latest of everything applyView reads: it runs from inside a send that began on an older render.
+  const paneRef = useRef({ wide, estateKey: estate?.key, mode, contacts, todos, keyOpen, userOpen });
+  paneRef.current = { wide, estateKey: estate?.key, mode, contacts, todos, keyOpen, userOpen };
+  // A highlight is shown once: it goes when the user leaves the To do tab (or opens a page over it),
+  // so coming back later shows the plain list and scrolls nowhere.
+  useEffect(() => {
+    if (mode !== "todo" || keyOpen || userOpen) setTodoFocus(null);
+  }, [mode, keyOpen, userOpen]);
+
+  /** Whether putting this view in the left pane now would lose something the user has typed. */
+  function wouldLoseTyping(view: View): boolean {
+    const now = paneRef.current;
+    // A key pasted on the Claude key page, or on Your page (the Granola key), is held only by that page.
+    if (now.keyOpen || now.userOpen) return true;
+    // An open To do form holds what is typed in it only while it is on screen: any view would take it
+    // off screen (another tab) or replace it (the list).
+    const formOpen = now.todos.estate === now.estateKey && now.todos.form !== null;
+    if (formOpen && (view.kind === "todos" || now.mode === "todo")) return true;
+    if (view.kind === "todos") return false;
+    if (!now.contacts.draft) return false;
+    // The profile already open is not left by opening it again.
+    return !(view.kind === "contact" && now.contacts.open !== null && targetKey(now.contacts.open) === targetKey(refTarget(view.ref)));
+  }
+
+  /**
+   * Puts what an answer showed in the left pane, once. `held` when that would lose unsaved typing
+   * (the chat then offers Show); `dropped` when the screen is no longer the CRM, or the layout, the
+   * answer was for.
+   */
+  function applyView(view: View, forEstate: string, force = false): "applied" | "held" | "dropped" {
+    const now = paneRef.current;
+    if (!now.wide || now.estateKey !== forEstate) return "dropped";
+    if (!force && wouldLoseTyping(view)) return "held";
+    setKeyOpen(false);
+    setUserOpen(false);
+    if (view.kind === "contacts") {
+      setContacts((c) => ({ ...withOpen(c, null), askList: { title: view.title, contacts: view.contacts } }));
+      setMode("contacts");
+    } else if (view.kind === "contact") {
+      setContacts((c) => withOpen(c, refTarget(view.ref)));
+      setMode("contacts");
+    } else {
+      // A profile left open behind the To do tab is closed, unless it holds unsaved typing.
+      setContacts((c) => (c.open !== null && !c.draft ? withOpen(c, null) : c));
+      if (force) setTodos((t) => (t.form ? { ...t, form: null } : t));
+      setTodoFocus((f) => ({ bucket: view.bucket, ids: view.todoIds, nonce: (f?.nonce ?? 0) + 1 }));
+      setMode("todo");
+    }
+    return "applied";
+  }
+
+  /** Show on a held view: asks before discarding what is typed, then applies it. */
+  function showHeldView(turnId: string) {
+    const turn = ask.turns.find((t) => t.id === turnId);
+    const key = paneRef.current.estateKey;
+    if (!turn?.view || turn.viewState !== "held" || !key) return;
+    if (wouldLoseTyping(turn.view) && !window.confirm("Discard your unsaved edits and show this?")) return;
+    if (applyView(turn.view, key, true) !== "applied") return;
+    setAsk((a) => ({ ...a, turns: a.turns.map((t) => (t.id === turnId ? { ...t, viewState: "applied" as const } : t)) }));
+  }
+
+  /** What the left pane shows, sent with each question so "these" and "this list" mean something. */
+  function currentScreen(): Screen {
+    const now = paneRef.current;
+    const list = now.mode === "contacts" && now.contacts.open === null ? now.contacts.askList : null;
+    return {
+      tab: now.mode,
+      ...(list ? { listTitle: list.title, listMemberIds: list.contacts.map((c) => c.ref.memberId) } : {}),
+    };
+  }
+
+  /** A stage change confirmed in Ask: the row of the "From Ask" list for that contact shows the new stage. */
+  function stageMoved(memberId: string, toStage: string) {
+    setContacts((c) =>
+      c.askList && c.askList.contacts.some((x) => x.ref.memberId === memberId)
+        ? { ...c, askList: { ...c.askList, contacts: c.askList.contacts.map((x) => (x.ref.memberId === memberId ? { ...x, stage: toStage } : x)) } }
+        : c,
+    );
+  }
+
+  /** Add to-do on a row of the Ask list: the add form, with that contact filled in. */
+  function addTodoFor(c: ShownContact) {
+    const key = paneRef.current.estateKey;
+    if (!key) return;
+    const target = c.ref.personId ? { personId: c.ref.personId } : { memberId: c.ref.memberId };
+    setTodos((t) => ({ ...(t.estate === key ? t : EMPTY_TODOS), estate: key, form: { kind: "add", contact: { target, name: c.ref.name } } }));
+    setMode("todo");
+  }
+
+  const askHook = useAsk({
+    estate: estate ?? null,
+    state: ask,
+    onChange: setAsk,
+    viewing: prepared ?? viewing,
+    onUnauthorized: () => setPhase("locked"),
+    // Only the desktop layout says so; the phone sends none of this and is offered no show tools.
+    ...(wide ? { surface: "desktop" as const, screen: currentScreen, onView: applyView } : {}),
+  });
+  // Ask is busy while a question is out or a change card is being confirmed.
+  const askBusy = askHook.asking || ask.turns.some((t) => t.cards?.some((c) => c.state === "working") || t.bulk?.state === "working");
+  // The page is reading or writing: Ask starts nothing until it is done (one write at a time).
+  const askBlocked = reading || saving || tidying || batchRunning || profileBusy || pageWrites.size > 0;
+  // Voice on phones: the pill speaks through askHook into the same conversation.
+  const voice = useAskVoiceWiring({
+    estate: estate ?? null,
+    ask: askHook,
+    state: ask,
+    onChange: setAsk,
+    disabled: askBlocked || askBusy,
+    openAsk,
+    onOpenContact: openContact,
+    onSpeakHint: () => setSpeakHint(true),
+    windowOpen: wide || askOpen,
+  });
+  phoneRef.current = voice.phone;
   const batchStarted = batch?.rows.some((r) => r.status === "saved") ?? false;
 
   const load = useCallback(async () => {
@@ -193,6 +481,25 @@ export default function MonsoonApp() {
           list[0];
         setEstates(list);
         setPersonName(res.body.person?.name ?? null);
+        // Someone else has signed in: nothing of the last person's page is left for them to see.
+        const personId = res.body.person?.id ?? null;
+        if (personIdRef.current !== null && personIdRef.current !== personId) {
+          setUserOpen(false);
+          setUserDraft(EMPTY_USER_DRAFT);
+          setImportJob(null);
+          setTodoFocus(null);
+          // Nor their Ask conversation (its answers can restate their page), draft or open contact.
+          setAsk(EMPTY_ASK);
+          setAskOpen(false);
+          setAskCollapsed(false);
+          setPrepared(null);
+          setSendRequest(null);
+          setContacts(EMPTY_CONTACTS);
+          setTodos(EMPTY_TODOS);
+          setMode("capture");
+          setKeyOpen(false);
+        }
+        personIdRef.current = personId;
         setClaude(res.body.claude?.status ?? null);
         if (pick) {
           setEstateKey(pick.key);
@@ -215,6 +522,24 @@ export default function MonsoonApp() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // The passcode screen asks the server whether Sign in with Google is on. Until it clearly says
+  // yes (and if it never answers) the screen is the passcode screen alone.
+  useEffect(() => {
+    if (phase !== "locked") return;
+    let stopped = false;
+    void (async () => {
+      try {
+        const options = await loadSignInOptions();
+        if (!stopped) setGoogleOn(options?.google === true);
+      } catch {
+        // no answer: no Google button
+      }
+    })();
+    return () => {
+      stopped = true;
+    };
+  }, [phase]);
 
   useEffect(() => {
     try {
@@ -256,6 +581,8 @@ export default function MonsoonApp() {
     genRef.current += 1;
     setBeforeRefine(null);
     setSpokenDraft("");
+    setOffered([]);
+    setOfferedGen((g) => g + 1);
   }
 
   // Nothing is saved here. The first snapshot is kept across repeated applies.
@@ -267,10 +594,12 @@ export default function MonsoonApp() {
     const merged: Form = { ...cur, ...next.fields, notes: next.notes };
     setForm(merged);
     matchStale(cur, merged);
+    const offeredBefore = offeredRef.current;
+    if (estate?.todos) setOffered(appendOffered(offeredBefore, result.todos));
     setBeforeRefine((prev) => {
       const base = prev?.form ?? cur;
       const keys = Object.keys(merged) as FormKey[];
-      return { form: base, changed: keys.filter((k) => merged[k] !== base[k]) };
+      return { form: base, changed: keys.filter((k) => merged[k] !== base[k]), offered: prev?.offered ?? offeredBefore };
     });
     dropPrompt();
     setNewOrg(false);
@@ -281,6 +610,7 @@ export default function MonsoonApp() {
     if (!beforeRefine) return;
     setForm(beforeRefine.form);
     matchStale(form, beforeRefine.form);
+    setOffered(beforeRefine.offered);
     setBeforeRefine(null);
     dropPrompt();
     setNewOrg(false);
@@ -315,22 +645,43 @@ export default function MonsoonApp() {
     dropMatch();
   }
 
-  // A chip in an answer: Contacts with that profile open; the Ask conversation stays as it is.
+  // Opens a profile (from a chip in an answer, a To do row, the batch review, the match line or the
+  // save line): Contacts with that profile open behind Ask, whose window is minimised so the profile
+  // can be read. The conversation stays as it is.
   function openContact(target: ContactTarget) {
     if (askBusy || profileBusy) return;
     setContacts((c) => withOpen(c, target));
     setKeyOpen(false);
+    setUserOpen(false);
     setMode("contacts");
-    closeAsk();
+    minimiseAsk();
   }
 
-  // "Run research" on an offer: the person's profile opens in Contacts and research starts there.
+  // "Run research" on an offer: the person's profile opens in Contacts and research starts there; the
+  // window is minimised (not expanded over it, which would withdraw the request).
   function openAndResearch(personId: string) {
     if (askBusy || profileBusy) return;
     setContacts((c) => withOpenResearch(c, personId));
     setKeyOpen(false);
+    setUserOpen(false);
     setMode("contacts");
-    closeAsk();
+    minimiseAsk();
+  }
+
+  // Prepare me on a to-do with a contact: opens (or expands) Ask about that contact and asks for a
+  // briefing, as if typed. A tap while Ask or the page is busy is ignored: nothing is interrupted.
+  function prepare(todo: Todo) {
+    const c = todo.contact;
+    if (!c || askBusy || askBlocked) return;
+    // The person it is about, else the contact's person, else the company, else its pipeline entry.
+    const personId = c.aboutPersonId ?? c.personId;
+    const target: ContactTarget = personId ? { personId } : c.orgId ? { orgId: c.orgId } : { memberId: c.memberId };
+    const name = c.aboutPersonId && c.aboutName ? c.aboutName : c.name;
+    const company = personId ? (c.aboutPersonId ? c.name : c.company) : null;
+    preparedOnRef.current = viewing ? targetKey(viewing.target) : null;
+    setPrepared({ target, name, company });
+    setSendRequest({ id: crypto.randomUUID(), text: prepareMessage(name, todo.title, todo.dueDate ? shortDate(todo.dueDate) : null) });
+    openAsk();
   }
 
   // Ask about the open profile: the draft is prefilled, never sent, and never overwrites typed text.
@@ -339,8 +690,7 @@ export default function MonsoonApp() {
     // The draft already has a line that starts with this text: leave it as it is.
     const has = (a: AskState) => a.draft.split("\n").some((l) => l.startsWith(text) || l.trimEnd() === text.trimEnd());
     setAsk((a) => (has(a) ? a : { ...a, draft: (a.draft.trim() === "" ? text : a.draft + "\n" + text).slice(0, 2000) }));
-    setFocusAsk(true);
-    setAskOpen(true);
+    openAsk({ focus: true });
   }
 
   async function onPhoto(event: React.ChangeEvent<HTMLInputElement>) {
@@ -435,6 +785,7 @@ export default function MonsoonApp() {
       fields,
       ...(extracted ? { extracted } : {}),
       ...(kind ? { kind } : {}),
+      ...(estate.todos && offered.length > 0 ? { todos: offered } : {}),
     };
     const wantNewOrg = overrides?.newOrg ?? newOrg;
     if (wantNewOrg) body.newOrg = true;
@@ -613,6 +964,15 @@ export default function MonsoonApp() {
           className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-5 px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))]"
         >
           <MonsoonLogo className="h-10" />
+          {googleOn && (
+            <>
+              {/* A real link: the browser itself goes to the server, which sends it on to Google. */}
+              <a href="/api/monsoon/google/start" className={primaryLink}>
+                Sign in with Google
+              </a>
+              <p className="text-center text-[14px] text-neutral-600 dark:text-neutral-400">or use a company code</p>
+            </>
+          )}
           <div className={card}>
             <label htmlFor="company-code" className={fieldLabel}>
               Company code
@@ -663,15 +1023,33 @@ export default function MonsoonApp() {
         ? "text-red-600 dark:text-red-400"
         : "text-neutral-900 dark:text-white";
 
-  const askBlocked = reading || saving || tidying || batchRunning || profileBusy;
-  const askButton = estate ? (
+  // What Ask shows at the bottom: the pill row (closed), the minimised bar above it, or the window.
+  // The desktop pane exists only with a CRM that can be reached: without one there is nothing to ask.
+  const paned = wide && !!estate?.available;
+  const footprint: AskFootprint = paned ? "pane" : !askOpen ? "pill" : askCollapsed ? "bar" : "window";
+  // The pill row shows while Ask is closed or minimised; the expanded window takes its place. On a
+  // phone it is the voice pill; on a computer (and before the device is known) the Ask button.
+  const askButton = wide || !estate || footprint === "window" ? null : voice.phone === true ? (
+    <VoicePill
+      voice={voice.voice}
+      disabled={askBlocked || askBusy}
+      buttonRef={askButtonRef}
+      onKeyboard={voice.onKeyboard}
+      onRate={voice.onRate}
+      rating={voice.rating}
+      chips={voice.chips}
+      raised={footprint === "bar"}
+      onStripHeight={setStripHeight}
+    />
+  ) : (
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-10 flex justify-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
       <button
         type="button"
+        ref={askButtonRef}
         aria-label="Ask Monsoon"
         disabled={askBlocked}
-        onClick={() => setAskOpen(true)}
-        className="pointer-events-auto flex min-h-[60px] w-[62%] max-w-[280px] items-center justify-center gap-2.5 rounded-full bg-[#0E7FA6] px-6 text-[19px] font-semibold text-white shadow-lg shadow-black/25 active:bg-[#0D6A8F] disabled:bg-neutral-400 disabled:text-white dark:bg-[#6AE6FF] dark:text-[#04121A] dark:active:bg-[#3FB8D4] dark:disabled:bg-neutral-700 dark:disabled:text-neutral-400"
+        onClick={() => openAsk(voice.phone === false ? { focus: true } : undefined)}
+        className="pointer-events-auto flex min-h-[60px] w-[62%] max-w-[280px] items-center justify-center gap-2.5 rounded-full bg-ms-blue px-6 text-[19px] font-semibold text-white shadow-lg shadow-black/25 active:bg-ms-blue-deep disabled:bg-neutral-400 disabled:text-white dark:bg-ms-marigold dark:text-ms-on-marigold dark:active:bg-ms-marigold-deep dark:disabled:bg-neutral-700 dark:disabled:text-neutral-400"
       >
         <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
           <path d="M4 5.5h16v10.5H10.5L6 20v-4H4z" />
@@ -679,69 +1057,195 @@ export default function MonsoonApp() {
         Ask
       </button>
     </div>
+  );
+  const roomForAsk = estate ? ROOM_FOR_ASK[footprint] : "pb-4";
+  // One Ask panel, in the floating window on the phone layout and in the pane on the desktop one.
+  const askPanel = estate ? (
+    <AskPanel
+      ask={askHook}
+      estate={estate}
+      state={ask}
+      onChange={setAsk}
+      onUnauthorized={() => setPhase("locked")}
+      onOpenContact={openContact}
+      onResearch={openAndResearch}
+      focusOnOpen={focusAsk}
+      minimised={!wide && askCollapsed}
+      enterSends={wide}
+      starters={wide ? (estate.todos ? DESKTOP_STARTERS : DESKTOP_STARTERS_NO_TODOS) : undefined}
+      onFocused={() => setFocusAsk(false)}
+      suggested={message?.open && message.open.estate === estateKey ? [`Tell me about ${message.open.name}`] : []}
+      viewing={prepared ?? viewing}
+      send={sendRequest ?? undefined}
+      // Once sent it is dropped, so a panel mounted again (a layout change) does not send it twice.
+      onSendTaken={() => setSendRequest(null)}
+      onShowView={showHeldView}
+      onStageMoved={stageMoved}
+      onBulkDone={(applied) => {
+        for (const { proposal } of applied) if (proposal.kind === "move_stage") stageMoved(proposal.memberId, proposal.toStage);
+      }}
+      blocked={askBlocked}
+      speakHint={speakHint}
+      // What is underneath is read again at once: the open profile and the To do list.
+      onChanged={() => setProfileReload((n) => n + 1)}
+    />
   ) : null;
-  const roomForAsk = "pb-[calc(6rem+env(safe-area-inset-bottom))]";
-  const askSheet =
-    askOpen && estate ? (
-      <AskSheet busy={askBusy} onClose={closeAsk}>
-        <AskPanel
-          estate={estate}
-          state={ask}
-          onChange={setAsk}
-          onUnauthorized={() => setPhase("locked")}
-          onBusy={setAskBusy}
-          onOpenContact={openContact}
-          onResearch={openAndResearch}
-          focusOnOpen={focusAsk}
-          onFocused={() => setFocusAsk(false)}
-          suggested={message?.open && message.open.estate === estateKey ? [`Tell me about ${message.open.name}`] : []}
-          viewing={viewing}
-          onChanged={() => {
-            askChangedRef.current = true;
-          }}
-        />
-      </AskSheet>
+  const askWindow =
+    !wide && askOpen && estate ? (
+      <AskWindow
+        busy={askBusy}
+        collapsed={askCollapsed}
+        onCollapsed={setAskCollapsed}
+        onClose={closeAsk}
+        looking={lookingLine(prepared ?? viewing)}
+        hasConversation={ask.turns.length > 0}
+        sound={voice.phone === true ? voice.sound : null}
+      >
+        {askPanel}
+      </AskWindow>
     ) : null;
-
+  // Every screen: Ask over the live page, which knows whether Ask is busy and what it shows at the bottom.
+  // The header stays on screen over every page, so it also waits for a page's own write (a key being
+  // saved, an import, a to-do write): on the phone those pages have no tabs to leave by.
+  const pageWriting = pageWrites.size > 0;
+  const headerBusy = busy || batchRunning || askBusy || profileBusy || pageWriting;
+  const desktopHeader = wide ? (
+    <DesktopHeader
+      mode={keyOpen || userOpen ? null : mode}
+      onMode={(m: Mode) => {
+        setKeyOpen(false);
+        setUserOpen(false);
+        // Contacts chosen while a contact is open: back to the list, with its search and filters.
+        if (m === "contacts" && mode === "contacts") setContacts((c) => withOpen(c, null));
+        setMode(m);
+      }}
+      modeDisabled={(m) => pageWriting || (m === "capture" ? askBusy || profileBusy : reading || saving || tidying || batchRunning || profileBusy || askBusy)}
+      estates={estates}
+      estateKey={estateKey}
+      onEstate={(key) => {
+        const e = estates.find((x) => x.key === key);
+        if (e) chooseEstate(e);
+      }}
+      estateDisabled={batchStarted || tidying || reading || batchRunning || askBusy || profileBusy || pageWriting}
+      chip={<ClaudeChip status={claude} disabled={headerBusy} onClick={() => { setUserOpen(false); setKeyOpen(true); }} />}
+      personName={personName}
+      menu={[
+        ...(estate?.available
+          ? [
+              { label: "Your page", onSelect: () => { setKeyOpen(false); setUserOpen(true); } },
+              {
+                label: "Import contacts",
+                onSelect: () => {
+                  setKeyOpen(false);
+                  setUserOpen(true);
+                  setImportJob(keepOrStartImport);
+                },
+              },
+            ]
+          : []),
+        { label: "Claude key", onSelect: () => { setUserOpen(false); setKeyOpen(true); } },
+      ]}
+      menuDisabled={headerBusy}
+    />
+  ) : null;
+  // The panel's own column: the phone's, character for character, or the left pane's on the desktop
+  // layout (px-4 stays: the capture Save bar's -mx-4 depends on it).
+  const mainClass = wide
+    ? "mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 px-4 pb-6 pt-6"
+    : `mx-auto flex min-h-dvh max-w-md flex-col gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] ${roomForAsk}`;
+  const frame = (main: React.ReactNode) =>
+    wide ? (
+      <AskPageContext.Provider value={{ askBusy, above: footprint, reportBusy }}>
+        <DesktopShell header={desktopHeader} ask={paned ? <AskPane looking={lookingLine(prepared ?? viewing)}>{askPanel}</AskPane> : null}>
+          {main}
+        </DesktopShell>
+      </AskPageContext.Provider>
+    ) : (
+      <AskPageContext.Provider value={{ askBusy, above: footprint, reportBusy }}>
+        <Shell style={{ "--ask-strip": `${stripHeight}px` } as React.CSSProperties}>
+          {askWindow}
+          {askButton}
+          {main}
+        </Shell>
+      </AskPageContext.Provider>
+    );
+  // The key page and the user's page check Ask themselves (through AskPageContext): their writes wait
+  // while Ask is busy; Back, and an import's Stop, never do.
   if (keyOpen) {
-    return (
-      <Shell>
-        {askSheet ?? askButton}
-        <main className={`mx-auto flex min-h-dvh max-w-md flex-col gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] ${askButton ? roomForAsk : "pb-4"}`}>
-          <ClaudeKeyPanel
-            onBack={() => setKeyOpen(false)}
-            onUnauthorized={() => {
-              setKeyOpen(false);
-              setPhase("locked");
-            }}
-            onStatus={setClaude}
-          />
-        </main>
-      </Shell>
+    return frame(
+      <main className={mainClass}>
+        <ClaudeKeyPanel
+          onBack={() => setKeyOpen(false)}
+          onUnauthorized={() => {
+            setKeyOpen(false);
+            setPhase("locked");
+          }}
+          onStatus={setClaude}
+        />
+      </main>,
     );
   }
 
-  return (
-    <Shell>
-      {askSheet ?? askButton}
+  // The user's own page, for the CRM in use. A 401 keeps it open: it is there again after sign-in.
+  if (userOpen && estate?.available) {
+    return frame(
+      <main className={mainClass}>
+        <UserPanel
+          estate={estate}
+          draft={userDraft}
+          onDraft={setUserDraft}
+          importJob={importJob}
+          onImportJob={changeImportJob}
+          onBack={() => setUserOpen(false)}
+          onUnauthorized={() => setPhase("locked")}
+          onName={setPersonName}
+        />
+      </main>,
+    );
+  }
+
+  return frame(
       <main
-        className={`mx-auto flex min-h-dvh max-w-md flex-col gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] ${
-          askButton ? roomForAsk : "pb-4"
-        }`}
+        className={mainClass}
       >
+        {/* The phone's own top: logo, light / dark switch and Claude chip, name and CRMs, the mode switch. On the desktop
+            layout the header bar carries all three. */}
+        {!wide && (
+          <>
         <div className="flex items-center justify-between gap-3 pt-2">
           <MonsoonLogo className="h-8 px-1" />
-          <ClaudeChip
-            status={claude}
-            disabled={busy || batchRunning || askBusy || profileBusy}
-            onClick={() => setKeyOpen(true)}
-          />
+          {/* The light / dark switch is 44px, the chip's own height, so the row is no taller for it. */}
+          <div className="flex items-center gap-1">
+            <ThemeSwitch size="h-11 w-11" />
+            <ClaudeChip
+              status={claude}
+              disabled={busy || batchRunning || askBusy || profileBusy}
+              onClick={() => setKeyOpen(true)}
+            />
+          </div>
         </div>
         {/* The person's name and, only for an account with more than one estate, the estates as small
             text beside it: the one in use is marked, a tap on another switches. One estate needs no chooser. */}
         {(personName || estates.length > 1) && (
           <div className="-my-1 flex flex-wrap items-center px-1 text-[13px] text-neutral-500 dark:text-neutral-400">
-            {personName && <p>{personName}</p>}
+            {personName &&
+              (estate?.available ? (
+                // The tap target is 44px tall; the negative margin keeps the row as slim as the text.
+                <button
+                  type="button"
+                  aria-label={`${personName}, your page`}
+                  disabled={busy || batchRunning || askBusy || profileBusy}
+                  onClick={() => setUserOpen(true)}
+                  className="-my-2 flex min-h-[44px] items-center gap-1 rounded-md pr-2 text-left text-[13px] disabled:opacity-40"
+                >
+                  <span>{personName}</span>
+                  <span aria-hidden="true" className="text-[15px] leading-none text-ms-blue dark:text-ms-marigold">
+                    ›
+                  </span>
+                </button>
+              ) : (
+                <p>{personName}</p>
+              ))}
             {estates.length > 1 && (
               <div role="group" aria-label="Estate" className="flex flex-wrap items-center">
                 {personName && (
@@ -760,7 +1264,7 @@ export default function MonsoonApp() {
                       onClick={() => chooseEstate(e)}
                       className={`min-h-[40px] rounded-md px-2 text-[13px] disabled:opacity-40 ${
                         selected
-                          ? "font-semibold text-[#0E7FA6] underline underline-offset-4 dark:text-[#6AE6FF]"
+                          ? "font-semibold text-ms-blue underline underline-offset-4 dark:text-ms-marigold"
                           : "text-neutral-500 dark:text-neutral-400"
                       }`}
                     >
@@ -776,9 +1280,9 @@ export default function MonsoonApp() {
         <div
           role="group"
           aria-label="Mode"
-          className="grid grid-cols-2 gap-1 rounded-xl bg-neutral-200/80 p-1 dark:bg-white/10"
+          className="grid grid-cols-3 gap-1 rounded-xl bg-neutral-200/80 p-1 dark:bg-white/10"
         >
-          {(["capture", "contacts"] as const).map((m) => (
+          {(["capture", "todo", "contacts"] as const).map((m) => (
             <button
               key={m}
               type="button"
@@ -788,19 +1292,36 @@ export default function MonsoonApp() {
                   ? askBusy || profileBusy
                   : reading || saving || tidying || batchRunning || profileBusy || askBusy
               }
-              onClick={() => setMode(m)}
+              onClick={() => {
+                // Contacts tapped while a contact is open: back to the list, with its search and filters.
+                if (m === "contacts" && mode === "contacts") setContacts((c) => withOpen(c, null));
+                setMode(m);
+              }}
               className={`min-h-[44px] rounded-lg px-2 text-[16px] font-semibold disabled:opacity-40 ${
                 mode === m
-                  ? "bg-white text-neutral-900 shadow-sm dark:bg-[#1F3A4A] dark:text-white"
+                  ? "bg-white text-neutral-900 shadow-sm dark:bg-ms-night-line dark:text-white"
                   : "text-neutral-600 dark:text-neutral-300"
               }`}
             >
-              {m === "capture" ? "Capture" : "Contacts"}
+              {m === "capture" ? "Capture" : m === "todo" ? "To do" : "Contacts"}
             </button>
           ))}
         </div>
+          </>
+        )}
 
-        {mode === "contacts" && estate ? (
+        {mode === "todo" && estate ? (
+          <TodoPanel
+            estate={estate}
+            state={todos}
+            onState={setTodos}
+            onUnauthorized={() => setPhase("locked")}
+            onOpenContact={openContact}
+            onPrepare={prepare}
+            reloadSignal={profileReload}
+            focus={wide && todoFocus ? todoFocus : undefined}
+          />
+        ) : mode === "contacts" && estate ? (
           <ContactsPanel
             estate={estate}
             state={contacts}
@@ -809,7 +1330,9 @@ export default function MonsoonApp() {
             onBusy={setProfileBusy}
             onAsk={askAbout}
             onViewing={setViewing}
+            onPrepare={prepare}
             reloadSignal={profileReload}
+            onAddTodo={wide && estate.todos ? addTodoFor : undefined}
           />
         ) : batch && estate ? (
           <BatchReview
@@ -820,12 +1343,13 @@ export default function MonsoonApp() {
             onClose={closeBatch}
             onRunning={setBatchRunning}
             onOpenProfile={(personId) => openContact({ personId })}
+            held={askBusy}
           />
         ) : (
           <>
             <label
-              className={`flex min-h-[64px] cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[#0E7FA6]/50 bg-[#0E7FA6]/5 text-[19px] font-semibold text-[#0E7FA6] active:bg-[#0E7FA6]/10 dark:border-[#6AE6FF]/50 dark:bg-[#6AE6FF]/10 dark:text-[#6AE6FF] ${
-                busy ? "pointer-events-none opacity-50" : ""
+              className={`flex min-h-[64px] cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-ms-blue/50 bg-ms-blue/5 text-[19px] font-semibold text-ms-blue active:bg-ms-blue/10 dark:border-ms-marigold/50 dark:bg-ms-marigold/10 dark:text-ms-marigold ${
+                busy || askBusy ? "pointer-events-none opacity-50" : ""
               }`}
             >
               {reading ? (
@@ -846,7 +1370,7 @@ export default function MonsoonApp() {
                 </svg>
               )}
               <span>{reading ? "Reading photo…" : "Snap or choose a photo"}</span>
-              <input type="file" accept="image/*" hidden disabled={busy} onChange={onPhoto} />
+              <input type="file" accept="image/*" hidden disabled={busy || askBusy} onChange={onPhoto} />
             </label>
 
             {/* The server's same-name question is the same question as the match line: ask it once. */}
@@ -878,7 +1402,7 @@ export default function MonsoonApp() {
                     className={`flex min-h-[44px] w-full items-center justify-between gap-3 text-left text-[17px] font-medium leading-snug disabled:opacity-50 ${messageColour}`}
                   >
                     <span>{message.text}</span>
-                    <span className="flex shrink-0 items-center gap-1 text-[15px] text-[#0E7FA6] dark:text-[#6AE6FF]">
+                    <span className="flex shrink-0 items-center gap-1 text-[15px] text-ms-blue dark:text-ms-marigold">
                       Open contact
                       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M9 5l7 7-7 7" />
@@ -891,7 +1415,7 @@ export default function MonsoonApp() {
                 {prompt && (
                   <PromptButtons
                     prompt={prompt}
-                    disabled={busy}
+                    disabled={busy || askBusy}
                     onUseOrg={(org) => {
                       setForm((f) => ({ ...f, org }));
                       void doSave({ org, newOrg: false });
@@ -940,8 +1464,11 @@ export default function MonsoonApp() {
                       if (b) tidyGenRef.current = genRef.current;
                       setTidying(b);
                     }}
-                    disabled={busy}
+                    disabled={busy || askBusy}
                   />
+                  {estate?.todos && (
+                    <OfferedTodos key={offeredGen} todos={offered} onChange={setOffered} disabled={busy} />
+                  )}
                   {beforeRefine && (
                     <button type="button" disabled={tidying} className={secondaryButton} onClick={undoRefine}>
                       Undo
@@ -951,14 +1478,14 @@ export default function MonsoonApp() {
               }
             />
 
-            <div className="sticky bottom-0 -mx-4 mt-auto bg-[#f2f2f7]/90 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur dark:bg-[#07090C]/90">
+            <div className="sticky bottom-0 -mx-4 mt-auto bg-ms-paper/90 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur dark:bg-ms-night/90">
               {waitingForChoice && (
                 <p className="pb-2 text-[14px] text-neutral-500 dark:text-neutral-400">{NEEDS_CHOICE_HINT}</p>
               )}
               <button
                 type="button"
                 className={primaryButton}
-                disabled={busy || !form.name.trim() || waitingForChoice}
+                disabled={busy || askBusy || !form.name.trim() || waitingForChoice}
                 onClick={() => void doSave()}
               >
                 {saving ? "Saving…" : "Save"}
@@ -966,7 +1493,6 @@ export default function MonsoonApp() {
             </div>
           </>
         )}
-      </main>
-    </Shell>
+      </main>,
   );
 }

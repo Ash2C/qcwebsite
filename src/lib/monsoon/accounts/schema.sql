@@ -74,7 +74,8 @@ CREATE TABLE IF NOT EXISTS activity (
   pipeline_key TEXT NULL,
   action TEXT NOT NULL CHECK (action IN (
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
-    'act_details', 'act_research', 'research', 'setup', 'replace'
+    'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
+    'google_link', 'approve', 'gmail'
   )),
   at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -91,11 +92,12 @@ INSERT INTO accounts_migrations (version) VALUES (1) ON CONFLICT DO NOTHING;
 
 -- Version 2: hosted databases. Setup links for host and key, pipelines remember their Supabase project.
 ALTER TABLE setup_links DROP CONSTRAINT IF EXISTS setup_links_purpose_check,
-  ADD CONSTRAINT setup_links_purpose_check CHECK (purpose IN ('connect', 'replace', 'host', 'key'));
+  ADD CONSTRAINT setup_links_purpose_check CHECK (purpose IN ('connect', 'replace', 'host', 'key', 'gmail'));
 ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
   ADD CONSTRAINT activity_action_check CHECK (action IN (
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
-    'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key'
+    'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
+    'google_link', 'approve', 'speak', 'gmail'
   ));
 ALTER TABLE pipelines ADD COLUMN IF NOT EXISTS project_ref TEXT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS pipelines_project_ref_key ON pipelines (project_ref);
@@ -118,8 +120,161 @@ UPDATE customers c
 
 INSERT INTO accounts_migrations (version) VALUES (3) ON CONFLICT DO NOTHING;
 
--- Version 4: the Gmail link. One row per person and pipeline holds the encrypted refresh token and sync state.
--- Monsoon reads mail and saves drafts only; nothing here sends.
+-- Version 4: the user's own page. Phone and email belong to the person; company, website, role and
+-- notes are kept per person per pipeline. Notes are insert-only for the app. Plain text, like contact
+-- data in the CRMs. Every action list above also names 'profile': the earlier blocks re-add the check
+-- on each run, and a shorter list would fail once a profile row exists.
+ALTER TABLE people ADD COLUMN IF NOT EXISTS phone TEXT NULL;
+ALTER TABLE people ADD COLUMN IF NOT EXISTS email TEXT NULL;
+
+CREATE TABLE IF NOT EXISTS person_work (
+  person_id UUID NOT NULL REFERENCES people(id),
+  pipeline_id UUID NOT NULL REFERENCES pipelines(id),
+  company TEXT NULL,
+  website TEXT NULL,
+  role_objectives TEXT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (person_id, pipeline_id)
+);
+
+CREATE TABLE IF NOT EXISTS person_notes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  person_id UUID NOT NULL REFERENCES people(id),
+  pipeline_id UUID NOT NULL REFERENCES pipelines(id),
+  body TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS person_notes_person_pipeline_at ON person_notes (person_id, pipeline_id, created_at DESC);
+
+ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
+  ADD CONSTRAINT activity_action_check CHECK (action IN (
+    'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
+    'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
+    'google_link', 'approve', 'speak', 'gmail'
+  ));
+
+ALTER TABLE person_work ENABLE ROW LEVEL SECURITY;
+ALTER TABLE person_notes ENABLE ROW LEVEL SECURITY;
+
+INSERT INTO accounts_migrations (version) VALUES (4) ON CONFLICT DO NOTHING;
+
+-- Version 5: a person's own Granola key (read-only, used by Ask). Encrypted like the Claude key, under
+-- the field name granola:<person id>. The status is the result of the last real Granola call (NULL
+-- with a key on file: tested when it was saved). Every action list above also names 'granola', for
+-- the same reason as 'profile'.
+ALTER TABLE people ADD COLUMN IF NOT EXISTS granola_key_enc TEXT NULL;
+ALTER TABLE people ADD COLUMN IF NOT EXISTS granola_status TEXT NULL;
+ALTER TABLE people DROP CONSTRAINT IF EXISTS people_granola_status_check,
+  ADD CONSTRAINT people_granola_status_check CHECK (granola_status IN ('ok', 'key_rejected', 'no_access'));
+ALTER TABLE people ADD COLUMN IF NOT EXISTS granola_checked_at TIMESTAMPTZ NULL;
+ALTER TABLE people ADD COLUMN IF NOT EXISTS granola_key_set_at TIMESTAMPTZ NULL;
+
+ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
+  ADD CONSTRAINT activity_action_check CHECK (action IN (
+    'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
+    'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
+    'google_link', 'approve', 'speak', 'gmail'
+  ));
+
+INSERT INTO accounts_migrations (version) VALUES (5) ON CONFLICT DO NOTHING;
+
+-- Version 6: sign up with Google. A request waits in signups until it is approved or declined (a
+-- status change; nothing is ever removed). Matching is on Google's permanent account id (google_sub)
+-- only, never on an email. A person who signed up with Google has no passcode, so passcode_hash may
+-- be NULL (the code screen skips such a person). A pipeline hosted in the shared database names its
+-- schema there. Every action list above also names 'google_link' and 'approve', for the same reason
+-- as 'profile' and 'granola'. A request whose Google id was linked to a person who already had an
+-- account (they tapped Sign in with Google before linking) is marked 'linked': it is kept, but it
+-- no longer waits, can never be approved or re-opened, and does not count as waiting.
+CREATE TABLE IF NOT EXISTS signups (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  google_sub TEXT NOT NULL UNIQUE,
+  email TEXT NOT NULL,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'declined', 'linked')),
+  customer_id UUID NULL REFERENCES customers(id),
+  address_hash TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  decided_at TIMESTAMPTZ NULL
+);
+CREATE INDEX IF NOT EXISTS signups_address_at ON signups (address_hash, created_at);
+CREATE INDEX IF NOT EXISTS signups_status_at ON signups (status, created_at DESC);
+ALTER TABLE signups ENABLE ROW LEVEL SECURITY;
+-- The same check again by name, for a signups table made before 'linked' was in the list.
+ALTER TABLE signups DROP CONSTRAINT IF EXISTS signups_status_check,
+  ADD CONSTRAINT signups_status_check CHECK (status IN ('pending', 'approved', 'declined', 'linked'));
+
+ALTER TABLE people ADD COLUMN IF NOT EXISTS google_sub TEXT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS people_google_sub_key ON people (google_sub);
+ALTER TABLE people ALTER COLUMN passcode_hash DROP NOT NULL;
+
+ALTER TABLE pipelines ADD COLUMN IF NOT EXISTS shared_schema TEXT NULL;
+
+ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
+  ADD CONSTRAINT activity_action_check CHECK (action IN (
+    'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
+    'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
+    'google_link', 'approve', 'speak', 'gmail'
+  ));
+
+INSERT INTO accounts_migrations (version) VALUES (6) ON CONFLICT DO NOTHING;
+
+-- Version 7: the free trial. A customer made by an approved sign-up is given a number of AI uses
+-- (trial_uses_limit); a customer with NULL there never has a trial. The clock (trial_started_at,
+-- trial_ends_at) starts at the person's first sign-in after approval. Each AI request on the trial
+-- is one row in trial_uses, written before Claude is called. The trial runs on one key held by the
+-- server (never stored here); trial_key_health is the result of its last real call, in one row, so
+-- its failures are never written onto a customer.
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS trial_uses_limit INT NULL;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS trial_started_at TIMESTAMPTZ NULL;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS trial_ends_at TIMESTAMPTZ NULL;
+
+CREATE TABLE IF NOT EXISTS trial_uses (
+  id BIGSERIAL PRIMARY KEY,
+  customer_id UUID NOT NULL REFERENCES customers(id),
+  person_id UUID NULL,
+  kind TEXT NOT NULL,
+  at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS trial_uses_customer ON trial_uses (customer_id);
+ALTER TABLE trial_uses ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE IF NOT EXISTS trial_key_health (
+  id BOOLEAN PRIMARY KEY DEFAULT true CHECK (id),
+  status TEXT NOT NULL CHECK (status IN ('ok', 'key_rejected', 'no_credit')),
+  checked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE trial_key_health ENABLE ROW LEVEL SECURITY;
+
+INSERT INTO accounts_migrations (version) VALUES (7) ON CONFLICT DO NOTHING;
+
+-- Version 8: Ask's voice. A spoken answer counts as one 'speak' activity row (the daily cap of 150
+-- per person is a count of these), so every action list above also names 'speak', for the same
+-- reason as 'profile'. ask_feedback is append-only: ratings and voice failures, a kind and a mode
+-- only. It never holds a question, an answer, a contact name or a note; detail is a short free
+-- reason of at most 200 characters.
+CREATE TABLE IF NOT EXISTS ask_feedback (
+  id BIGSERIAL PRIMARY KEY,
+  customer_id UUID NOT NULL REFERENCES customers(id),
+  person_id UUID NULL,
+  pipeline_key TEXT NULL,
+  at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  kind TEXT NOT NULL CHECK (kind IN ('up', 'down', 'no_speech', 'mic_blocked', 'unsupported', 'replay', 'stopped', 'typed_instead')),
+  mode TEXT NOT NULL CHECK (mode IN ('voice', 'typed')),
+  detail TEXT NULL CHECK (detail IS NULL OR length(detail) <= 200)
+);
+CREATE INDEX IF NOT EXISTS ask_feedback_customer_at ON ask_feedback (customer_id, at);
+ALTER TABLE ask_feedback ENABLE ROW LEVEL SECURITY;
+-- The spoken-answer cap counts one person's 'speak' rows over the last day on every spoken answer.
+CREATE INDEX IF NOT EXISTS activity_person_action_at ON activity (person_id, action, at);
+
+INSERT INTO accounts_migrations (version) VALUES (8) ON CONFLICT DO NOTHING;
+
+-- Version 9: the Gmail link. One row per person and pipeline holds the encrypted refresh token and sync state.
+-- Monsoon reads mail and saves drafts only; nothing here sends. Every action list above also names
+-- 'gmail', and the setup_links purpose list in version 2 names 'gmail' too, for the same reason as
+-- 'profile': the earlier blocks re-add each check on every run, and a shorter list would fail once a
+-- gmail row exists.
 CREATE TABLE IF NOT EXISTS gmail_link (
   person_id UUID NOT NULL REFERENCES people(id),
   pipeline_key TEXT NOT NULL,
@@ -138,10 +293,11 @@ ALTER TABLE gmail_link ENABLE ROW LEVEL SECURITY;
 ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
   ADD CONSTRAINT activity_action_check CHECK (action IN (
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
-    'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'gmail'
+    'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
+    'google_link', 'approve', 'speak', 'gmail'
   ));
 
 ALTER TABLE setup_links DROP CONSTRAINT IF EXISTS setup_links_purpose_check,
   ADD CONSTRAINT setup_links_purpose_check CHECK (purpose IN ('connect', 'replace', 'host', 'key', 'gmail'));
 
-INSERT INTO accounts_migrations (version) VALUES (4) ON CONFLICT DO NOTHING;
+INSERT INTO accounts_migrations (version) VALUES (9) ON CONFLICT DO NOTHING;

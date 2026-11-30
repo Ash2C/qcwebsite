@@ -1,0 +1,133 @@
+// @vitest-environment jsdom
+import { reportClaudeStatus } from "./claudeStatus";
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import MonsoonApp from "./MonsoonApp";
+import * as api from "./api";
+import { downsizeImage } from "./image";
+
+vi.mock("./api", () => ({
+  signIn: vi.fn(),
+  loadEstates: vi.fn(),
+  readCards: vi.fn(),
+  saveCard: vi.fn(),
+  refineCard: vi.fn(),
+  askCrm: vi.fn(),
+  actOnCrm: vi.fn(),
+  searchContacts: vi.fn(),
+  loadProfile: vi.fn(),
+  proposeChange: vi.fn(),
+  researchContact: vi.fn(),
+  loadClaudeKey: vi.fn(),
+  saveClaudeKey: vi.fn(),
+  testClaudeKey: vi.fn(),
+  loadUserPage: vi.fn(),
+  saveUserPage: vi.fn(),
+  addUserNote: vi.fn(),
+  loadGranolaKey: vi.fn(),
+  saveGranolaKey: vi.fn(),
+  testGranolaKey: vi.fn(),
+  disconnectGranolaKey: vi.fn(),
+  loadSignInOptions: vi.fn(),
+  loadRequests: vi.fn(),
+  actOnRequest: vi.fn(),
+  mapImportColumns: vi.fn(),
+  checkImportRows: vi.fn(),
+  saveImportRows: vi.fn(),
+  finishImport: vi.fn(),
+  loadImports: vi.fn(),
+  loadImportContacts: vi.fn(),
+  loadTodos: vi.fn(),
+  todoAction: vi.fn(),
+}));
+vi.mock("./image", () => ({
+  downsizeImage: vi.fn(),
+}));
+// These suites cover the Ask button and window as on a computer; voice on phones is in MonsoonApp.voice.test.tsx.
+vi.mock("./askDevice", async (actual) => ({ ...(await actual<typeof import("./askDevice")>()), useIsPhone: () => false }));
+
+
+const m = vi.mocked(api);
+
+// The phone layout as it was before the desktop work (2026-11-29). These snapshots must never be
+// updated to make a change pass: a difference here means the phone layout changed.
+const ESTATES = {
+  estates: [
+    { key: "traxo", label: "Traxo", defaultRole: "lp_prospect", available: true, todos: true, roles: [{ key: "lp_prospect", label: "LP prospect" }] },
+    { key: "zeroone", label: "Zero One", defaultRole: "investor", available: true, todos: true, roles: [{ key: "investor", label: "investor" }] },
+  ],
+  person: { id: "p1", name: "Dana Lee" },
+  customer: { name: "Acme" },
+};
+
+function memoryStorage() {
+  const data = new Map<string, string>();
+  return {
+    getItem: (k: string) => data.get(k) ?? null,
+    setItem: (k: string, v: string) => void data.set(k, String(v)),
+    removeItem: (k: string) => void data.delete(k),
+    clear: () => data.clear(),
+  };
+}
+
+beforeEach(() => {
+  vi.stubGlobal("localStorage", memoryStorage());
+  localStorage.setItem("monsoon.code", "acme");
+  vi.resetAllMocks();
+  vi.mocked(downsizeImage).mockResolvedValue(new Blob(["x"], { type: "image/jpeg" }));
+  m.loadEstates.mockResolvedValue({ status: 200, body: ESTATES } as never);
+  m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [], done: [] } } as never);
+  m.searchContacts.mockResolvedValue({ status: 200, body: { results: [] } } as never);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+async function ready() {
+  await screen.findByRole("button", { name: "Save" });
+  // The background To do read has settled, so nothing changes under the snapshot.
+  await waitFor(() => expect(m.loadTodos).toHaveBeenCalled());
+  await act(async () => {});
+}
+
+describe("the phone layout is unchanged", () => {
+  it("capture screen", async () => {
+    const { container } = render(<MonsoonApp />);
+    await ready();
+    expect(container.innerHTML).toMatchSnapshot();
+  });
+
+  it("to do tab", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<MonsoonApp />);
+    await ready();
+    await user.click(screen.getByRole("button", { name: "To do" }));
+    await screen.findByText(/Nothing to do yet/);
+    expect(container.innerHTML).toMatchSnapshot();
+  });
+
+  it("contacts tab", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<MonsoonApp />);
+    await ready();
+    await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await screen.findByLabelText("Search contacts");
+    await waitFor(() => expect(m.searchContacts).toHaveBeenCalled());
+    await act(async () => {});
+    expect(container.innerHTML).toMatchSnapshot();
+  });
+
+  it("ask window open", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<MonsoonApp />);
+    await ready();
+    await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
+    await screen.findByText("Try asking");
+    expect(container.innerHTML).toMatchSnapshot();
+  });
+});

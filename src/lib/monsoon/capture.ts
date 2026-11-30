@@ -1,6 +1,8 @@
 // Port of the CRM core's capture transaction (quantcloud/crm/db.py Crm.capture) plus the
 // monsoon additions in the spec, section 6.4. All SQL is parameterised and unnamed.
 import type { ClientBase } from "pg";
+import type { OfferedTodo } from "./refine";
+import { MAX_TODO_TITLE, todosReady, validDay } from "./todos";
 import { mergeFillEmpty, nameKey, similarOrgNames } from "./rules";
 
 export type CaptureKind = "card" | "badge" | "screen" | "other";
@@ -20,6 +22,7 @@ export type CaptureInput = {
   newOrg?: boolean;
   samePerson?: string | false; // person id, or false = a different person
   kind?: CaptureKind; // what the image was; sets the timeline wording
+  todos?: OfferedTodo[]; // written as open to-dos on the member, only when the CRM has the to-do table
 };
 
 // `name` is the name on file (a match by email can carry another spelling than the typed one).
@@ -37,11 +40,13 @@ export type CaptureResult =
 const SOURCE = "monsoon-app";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const KIND_TEXT: Record<CaptureKind, string> = {
-  card: "Card captured in person",
-  badge: "Badge captured in person",
-  screen: "Captured from a screenshot",
-  other: "Captured from a photo",
+  card: "Added from a photo of a business card",
+  badge: "Added from a photo of a badge",
+  screen: "Added from a screenshot",
+  other: "Added from a photo",
 };
+// A contact typed in by hand: no image, and nothing is assumed about having met.
+const TYPED_TEXT = "Added by hand";
 const PERSON_COLUMNS = ["title", "email", "phone", "linkedin_url"] as const;
 
 type PersonRow = {
@@ -118,7 +123,7 @@ export async function capture(db: ClientBase, input: CaptureInput, owner: string
     return r.rows[0];
   }
 
-  async function run(): Promise<CaptureResult> {
+  async function run(writeTodos: boolean): Promise<CaptureResult> {
     // 1. Lock on the capture id; an earlier capture with this id returns its result.
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [input.captureId]);
     const earlier = await db.query(
@@ -248,8 +253,8 @@ export async function capture(db: ClientBase, input: CaptureInput, owner: string
     );
 
     // 7. A meeting touch, also for an existing member.
-    const kindKey = input.kind ?? "card";
-    let summary = Object.hasOwn(KIND_TEXT, kindKey) ? KIND_TEXT[kindKey] : KIND_TEXT.card;
+    const kindKey = input.kind;
+    let summary = kindKey !== undefined && Object.hasOwn(KIND_TEXT, kindKey) ? KIND_TEXT[kindKey] : TYPED_TEXT;
     if (filedUnder) summary = `${person.name}: ${summary}`;
     if (notes) summary += `: ${notes}`;
     if (cardOrg) summary += ` (card shows ${cardOrg})`;
@@ -258,6 +263,35 @@ export async function capture(db: ClientBase, input: CaptureInput, owner: string
       owner,
       summary,
     ]);
+
+    // 8. Offered to-dos: plain inserts in this transaction (addTodo opens its own, which cannot nest).
+    // No timeline entry; the trigger sets the member's next action. Behind a savepoint: a to-do
+    // problem must never lose the contact, so on any error the to-dos are skipped and the
+    // capture still commits.
+    if (writeTodos) {
+      await db.query("SAVEPOINT capture_todos");
+      try {
+        for (const todo of input.todos ?? []) {
+          const title = typeof todo?.title === "string" ? todo.title.trim().slice(0, MAX_TODO_TITLE) : "";
+          if (!title) continue;
+          const due = typeof todo.due === "string" && validDay(todo.due) ? todo.due : null;
+          await db.query(
+            `INSERT INTO todos (title, due_date, member_id, about_person_id, owner, source)
+             VALUES ($1, $2::date, $3, $4, $5, 'notes')`,
+            [title, due, member.id, filedUnder ? person.id : null, owner],
+          );
+        }
+        await db.query("RELEASE SAVEPOINT capture_todos");
+      } catch (err) {
+        await db.query("ROLLBACK TO SAVEPOINT capture_todos");
+        const code = (err as { code?: unknown })?.code;
+        console.error(
+          "monsoon: capture to-dos skipped",
+          err instanceof Error ? err.name : "error",
+          typeof code === "string" ? code.slice(0, 5) : "",
+        );
+      }
+    }
 
     if (filedUnder) {
       return {
@@ -280,10 +314,12 @@ export async function capture(db: ClientBase, input: CaptureInput, owner: string
     };
   }
 
+  // Checked before the transaction: a missing version table is an error that would abort it.
+  const writeTodos = (input.todos?.length ?? 0) > 0 && (await todosReady(db));
   await db.query("BEGIN ISOLATION LEVEL READ COMMITTED");
   try {
     await db.query("SET LOCAL statement_timeout = '10s'");
-    const result = await run();
+    const result = await run(writeTodos);
     await db.query(result.outcome === "added" || result.outcome === "existing" || result.outcome === "filed"
         ? "COMMIT" : "ROLLBACK");
     return result;

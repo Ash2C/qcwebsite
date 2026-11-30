@@ -24,10 +24,30 @@ vi.mock("./api", () => ({
   loadClaudeKey: vi.fn(),
   saveClaudeKey: vi.fn(),
   testClaudeKey: vi.fn(),
+  loadUserPage: vi.fn(),
+  saveUserPage: vi.fn(),
+  addUserNote: vi.fn(),
+  loadGranolaKey: vi.fn(),
+  saveGranolaKey: vi.fn(),
+  testGranolaKey: vi.fn(),
+  disconnectGranolaKey: vi.fn(),
+  loadSignInOptions: vi.fn(),
+  loadRequests: vi.fn(),
+  actOnRequest: vi.fn(),
+  mapImportColumns: vi.fn(),
+  checkImportRows: vi.fn(),
+  saveImportRows: vi.fn(),
+  finishImport: vi.fn(),
+  loadImports: vi.fn(),
+  loadImportContacts: vi.fn(),
+  loadTodos: vi.fn(),
+  todoAction: vi.fn(),
 }));
 vi.mock("./image", () => ({
   downsizeImage: vi.fn(),
 }));
+// These suites cover the Ask button and window as on a computer; voice on phones is in MonsoonApp.voice.test.tsx.
+vi.mock("./askDevice", async (actual) => ({ ...(await actual<typeof import("./askDevice")>()), useIsPhone: () => false }));
 
 const m = vi.mocked(api);
 
@@ -38,6 +58,7 @@ const ESTATES = {
       label: "Traxo",
       defaultRole: "lp_prospect",
       available: true,
+      todos: true,
       roles: [
         { key: "lp_prospect", label: "LP prospect" },
         { key: "introducer", label: "Introducer" },
@@ -48,6 +69,7 @@ const ESTATES = {
       label: "Zero One",
       defaultRole: "investor",
       available: true,
+      todos: true,
       roles: [
         { key: "investor", label: "investor" },
         { key: "reader", label: "Reader" },
@@ -104,6 +126,8 @@ beforeEach(() => {
   localStorage.setItem("monsoon.code", "acme");
   vi.resetAllMocks();
   vi.mocked(downsizeImage).mockResolvedValue(new Blob(["x"], { type: "image/jpeg" }));
+  // A profile on a to-do CRM reads its contact's to-dos; most tests have none.
+  m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [], done: [] } } as never);
 });
 
 afterEach(() => {
@@ -123,6 +147,89 @@ describe("MonsoonApp", () => {
     await user.click(screen.getByRole("button", { name: "Unlock" }));
     expect(m.signIn).toHaveBeenCalledWith("acme", "a-long-passcode-here");
     await ready();
+  });
+
+  describe("Sign in with Google on the passcode screen", () => {
+    const locked = () => m.loadEstates.mockResolvedValue({ status: 401, body: { error: "unauthorized" } });
+    const googleLink = () => screen.queryByRole("link", { name: "Sign in with Google" });
+
+    it("with Google off the passcode screen is exactly as before: no button, no extra line", async () => {
+      locked();
+      m.loadSignInOptions.mockResolvedValue({ google: false, signups: false });
+      render(<MonsoonApp />);
+      const form = (await screen.findByLabelText("Passcode")).closest("form") as HTMLElement;
+      await waitFor(() => expect(m.loadSignInOptions).toHaveBeenCalledTimes(1));
+      expect(googleLink()).not.toBeInTheDocument();
+      expect(screen.queryByRole("link")).not.toBeInTheDocument();
+      expect(screen.queryByText("or use a company code")).not.toBeInTheDocument();
+      expect(screen.queryByText(/Google/)).not.toBeInTheDocument();
+      // Logo, the two fields in their card, and Unlock: nothing else.
+      expect(form.children).toHaveLength(3);
+      expect(screen.getByLabelText("Company code")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Unlock" })).toBeDisabled();
+    });
+
+    it("stays as before when the answer does not come, is not a clear yes, or fails", async () => {
+      locked();
+      for (const answer of [undefined, null, { google: "yes" }, {}]) {
+        m.loadSignInOptions.mockResolvedValue(answer as never);
+        render(<MonsoonApp />);
+        await screen.findByLabelText("Passcode");
+        await waitFor(() => expect(m.loadSignInOptions).toHaveBeenCalled());
+        await act(async () => {});
+        expect(googleLink()).not.toBeInTheDocument();
+        cleanup();
+        m.loadSignInOptions.mockClear();
+      }
+      m.loadSignInOptions.mockRejectedValue(new Error("net"));
+      render(<MonsoonApp />);
+      await screen.findByLabelText("Passcode");
+      await waitFor(() => expect(m.loadSignInOptions).toHaveBeenCalled());
+      await act(async () => {});
+      expect(googleLink()).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Unlock" })).toBeInTheDocument();
+    });
+
+    it("with Google on, shows a full-width link to start, above the code fields, with the or line between", async () => {
+      locked();
+      m.loadSignInOptions.mockResolvedValue({ google: true, signups: false });
+      render(<MonsoonApp />);
+      const link = await screen.findByRole("link", { name: "Sign in with Google" });
+      expect(link).toHaveAttribute("href", "/api/monsoon/google/start");
+      expect(link.className).toMatch(/\bw-full\b/);
+      expect(link.className).toMatch(/min-h-\[52px\]/);
+      // Readable in both modes: its own colours for light and for dark.
+      expect(link.className).toMatch(/\bbg-ms-blue/);
+      expect(link.className).toMatch(/dark:bg-ms-marigold/);
+      expect(link).not.toHaveAttribute("target");
+      const or = screen.getByText("or use a company code");
+      const code = screen.getByLabelText("Company code");
+      expect(link.compareDocumentPosition(or) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(or.compareDocumentPosition(code) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(document.querySelector("img[src*='google' i]")).toBeNull();
+    });
+
+    it("the passcode fields still sign in with the Google button showing", async () => {
+      const user = userEvent.setup();
+      m.loadEstates.mockResolvedValueOnce({ status: 401, body: { error: "unauthorized" } });
+      m.loadSignInOptions.mockResolvedValue({ google: true, signups: true });
+      m.signIn.mockResolvedValue({ status: 200, body: { ok: true } });
+      render(<MonsoonApp />);
+      await screen.findByRole("link", { name: "Sign in with Google" });
+      signedIn();
+      await user.type(screen.getByLabelText("Passcode"), "pw-123");
+      await user.click(screen.getByRole("button", { name: "Unlock" }));
+      expect(m.signIn).toHaveBeenCalledWith("acme", "pw-123");
+      await ready();
+      expect(googleLink()).not.toBeInTheDocument();
+    });
+
+    it("is not asked while signed in", async () => {
+      signedIn();
+      render(<MonsoonApp />);
+      await ready();
+      expect(m.loadSignInOptions).not.toHaveBeenCalled();
+    });
   });
 
   describe("company code sign-in", () => {
@@ -176,7 +283,7 @@ describe("MonsoonApp", () => {
       signedIn();
       m.loadEstates.mockResolvedValue({
         status: 200,
-        body: { ...ESTATES, person: { name: "Dana Lee" }, customer: { name: "Acme" } },
+        body: { ...ESTATES, person: { id: "p1", name: "Dana Lee" }, customer: { name: "Acme" } },
       } as never);
       render(<MonsoonApp />);
       expect(await screen.findByText("Dana Lee")).toBeInTheDocument();
@@ -259,7 +366,7 @@ describe("MonsoonApp", () => {
   });
 
   it("one estate shows no estate chooser; two are small text beside the person's name", async () => {
-    m.loadEstates.mockResolvedValue({ status: 200, body: { estates: [ESTATES.estates[0]], person: { name: "Dana Lee" } } });
+    m.loadEstates.mockResolvedValue({ status: 200, body: { estates: [ESTATES.estates[0]], person: { id: "p1", name: "Dana Lee" } } });
     const one = render(<MonsoonApp />);
     await ready();
     expect(screen.queryByRole("group", { name: "Estate" })).toBeNull();
@@ -267,7 +374,7 @@ describe("MonsoonApp", () => {
     expect(screen.getByText("Dana Lee")).toBeInTheDocument();
     one.unmount();
 
-    m.loadEstates.mockResolvedValue({ status: 200, body: { ...ESTATES, person: { name: "Dana Lee" } } });
+    m.loadEstates.mockResolvedValue({ status: 200, body: { ...ESTATES, person: { id: "p1", name: "Dana Lee" } } });
     render(<MonsoonApp />);
     await ready();
     const group = screen.getByRole("group", { name: "Estate" });
@@ -315,7 +422,7 @@ describe("MonsoonApp", () => {
     await pickPhoto(user);
     expect(
       await screen.findByText(
-        "Photos cannot be read yet: this account has no Claude API key. Add it with your Monsoon setup link. You can type the details instead.",
+        "Photos cannot be read yet: this account has no Claude API key. To add one, tap the status chip at the top of Monsoon. You can type the details instead.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Could not read the photo/)).not.toBeInTheDocument();
@@ -1160,6 +1267,118 @@ describe("MonsoonApp", () => {
       expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
     });
 
+    describe("offered to-dos", () => {
+      const SEND = { title: "Send the deck", due: "2026-11-27" };
+      const CALL = { title: "Call back", due: null };
+      const withTodos = (todos: { title: string; due: string | null }[], notes = "Now CIO.") =>
+        ({ status: 200, body: { fields: { ...FIELDS, title: "CIO" }, notes, todos } }) as never;
+      const added = { status: 200, body: { outcome: "added", person: "p", org: null } } as never;
+
+      it("shows what the tidy offered, and saving sends the ones left", async () => {
+        const user = userEvent.setup();
+        m.refineCard.mockResolvedValue(withTodos([SEND, CALL]));
+        m.saveCard.mockResolvedValue(added);
+        await loadCard(user);
+        await speak(user, "x");
+        expect(await screen.findByText("Send the deck · 27 Nov")).toBeInTheDocument();
+        expect(screen.getByText("Call back · no date")).toBeInTheDocument();
+        await user.click(screen.getByRole("button", { name: "Remove to-do: Call back" }));
+        await user.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(m.saveCard).toHaveBeenCalledTimes(1));
+        expect(m.saveCard.mock.calls[0][0].todos).toEqual([SEND]);
+        await screen.findByText(/Saved|saved|Added|added/);
+        expect(screen.queryByRole("heading", { name: "To do" })).toBeNull();
+        expect(screen.queryByText("Send the deck · 27 Nov")).toBeNull();
+      });
+
+      it("Undo brings a removed to-do back", async () => {
+        const user = userEvent.setup();
+        m.refineCard.mockResolvedValue(withTodos([SEND, CALL]));
+        m.saveCard.mockResolvedValue(added);
+        await loadCard(user);
+        await speak(user, "x");
+        await user.click(await screen.findByRole("button", { name: "Remove to-do: Send the deck" }));
+        const undos = screen.getAllByRole("button", { name: "Undo" });
+        await user.click(undos[0]);
+        await user.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(m.saveCard).toHaveBeenCalledTimes(1));
+        expect(m.saveCard.mock.calls[0][0].todos).toEqual([SEND, CALL]);
+      });
+
+      it("a second tidy offering the same title does not duplicate it", async () => {
+        const user = userEvent.setup();
+        m.refineCard
+          .mockResolvedValueOnce(withTodos([SEND]))
+          .mockResolvedValueOnce(withTodos([SEND, CALL], "More."));
+        await loadCard(user);
+        await speak(user, "x");
+        await screen.findByText("Send the deck · 27 Nov");
+        await speak(user, "y");
+        await screen.findByText("Call back · no date");
+        expect(screen.getAllByText("Send the deck · 27 Nov")).toHaveLength(1);
+      });
+
+      it("undoing the tidy takes the to-dos it offered away", async () => {
+        const user = userEvent.setup();
+        m.refineCard.mockResolvedValue(withTodos([SEND]));
+        await loadCard(user);
+        await speak(user, "x");
+        await screen.findByText("Send the deck · 27 Nov");
+        await user.click(screen.getByRole("button", { name: "Undo" }));
+        expect(screen.queryByText("Send the deck · 27 Nov")).toBeNull();
+      });
+
+      it("a failed save keeps them on screen, and the retry sends them again", async () => {
+        const user = userEvent.setup();
+        m.refineCard.mockResolvedValue(withTodos([SEND]));
+        m.saveCard
+          .mockResolvedValueOnce({ status: 500, body: { error: "no" } } as never)
+          .mockResolvedValueOnce(added);
+        await loadCard(user);
+        await speak(user, "x");
+        await screen.findByText("Send the deck · 27 Nov");
+        await user.click(screen.getByRole("button", { name: "Save" }));
+        await screen.findByText(/Could not save/);
+        expect(screen.getByText("Send the deck · 27 Nov")).toBeInTheDocument();
+        await user.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(m.saveCard).toHaveBeenCalledTimes(2));
+        expect(m.saveCard.mock.calls[1][0].todos).toEqual([SEND]);
+      });
+
+      it("keeps them when switching tab and back", async () => {
+        const user = userEvent.setup();
+        m.refineCard.mockResolvedValue(withTodos([SEND]));
+        m.searchContacts.mockResolvedValue({ status: 200, body: { results: [] } } as never);
+        await loadCard(user);
+        await speak(user, "x");
+        await screen.findByText("Send the deck · 27 Nov");
+        await user.click(screen.getByRole("button", { name: "Contacts" }));
+        await user.click(screen.getByRole("button", { name: "Capture" }));
+        expect(await screen.findByText("Send the deck · 27 Nov")).toBeInTheDocument();
+      });
+
+      it("shows nothing and sends nothing when the estate has no to-dos", async () => {
+        const user = userEvent.setup();
+        m.loadEstates.mockResolvedValue({
+          status: 200,
+          body: { ...ESTATES, estates: [{ ...ESTATES.estates[0], todos: false }, ESTATES.estates[1]] },
+        });
+        m.refineCard.mockResolvedValue(withTodos([SEND]));
+        m.saveCard.mockResolvedValue(added);
+        m.readCards.mockResolvedValue({ status: 200, body: { cards: [CARD] } });
+        render(<MonsoonApp />);
+        await ready();
+        await pickPhoto(user);
+        await waitFor(() => expect(screen.getByLabelText("Name")).toHaveValue("Jane Tan"));
+        await speak(user, "x");
+        await waitFor(() => expect(screen.getByLabelText("Title")).toHaveValue("CIO"));
+        expect(screen.queryByText("Send the deck · 27 Nov")).toBeNull();
+        await user.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(m.saveCard).toHaveBeenCalledTimes(1));
+        expect(m.saveCard.mock.calls[0][0]).not.toHaveProperty("todos");
+      });
+    });
+
     // Starts a tidy and leaves it pending; returns the function that finishes it.
     async function pendingTidy(user: User) {
       let resolve!: (v: never) => void;
@@ -1293,7 +1512,9 @@ describe("MonsoonApp", () => {
       await ready();
       await typeName(user);
       await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
-      expect(screen.getByRole("dialog", { name: "Ask" })).toHaveAttribute("aria-modal", "true");
+      // A floating window, not modal: the page behind stays reachable.
+      expect(screen.getByRole("dialog", { name: "Ask" })).not.toHaveAttribute("aria-modal");
+      expect(document.querySelector("[inert]")).toBeNull();
       // The form is still mounted underneath, not replaced.
       expect(screen.getByLabelText("Name")).toHaveValue("Jane Tan");
       expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
@@ -1303,6 +1524,13 @@ describe("MonsoonApp", () => {
       expect(screen.getByRole("button", { name: "Capture" })).toHaveAttribute("aria-pressed", "true");
     });
 
+    it("closing puts the keyboard focus back on the Ask button", async () => {
+      const user = userEvent.setup();
+      await openAsk(user);
+      await user.click(screen.getByRole("button", { name: "Close" }));
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Ask Monsoon" }));
+    });
+
     it("cannot be closed while an answer is on its way", async () => {
       const user = userEvent.setup();
       let resolve!: (v: never) => void;
@@ -1310,7 +1538,6 @@ describe("MonsoonApp", () => {
       await openAsk(user);
       await question(user, "Who?");
       await waitFor(() => expect(screen.getByRole("button", { name: "Close" })).toBeDisabled());
-      await user.click(screen.getByTestId("ask-backdrop"));
       await user.keyboard("{Escape}");
       expect(screen.getByRole("dialog", { name: "Ask" })).toBeInTheDocument();
       resolve(ANSWER);
@@ -1429,6 +1656,7 @@ describe("Contacts mode", () => {
     await ready();
     expect(within(screen.getByRole("group", { name: "Mode" })).getAllByRole("button").map((b) => b.textContent)).toEqual([
       "Capture",
+      "To do",
       "Contacts",
     ]);
     await typeName(user);
@@ -1445,6 +1673,20 @@ describe("Contacts mode", () => {
     await user.click(screen.getByRole("button", { name: "Close" }));
     await user.click(screen.getByRole("button", { name: "Capture" }));
     expect(screen.getByLabelText("Name")).toHaveValue("Jane Tan");
+  });
+
+  it("the Contacts tab, tapped while a contact is open, goes back to the list with its search and filters", async () => {
+    const user = userEvent.setup();
+    m.loadProfile.mockResolvedValue({ status: 404, body: { error: "Not found" } } as never);
+    await openContacts(user);
+    await user.click(await screen.findByRole("button", { name: /Jane Tan/ }));
+    await screen.findByText("That contact is no longer on file.");
+    expect(screen.queryByRole("textbox", { name: "Search contacts" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Contacts" }));
+    expect(await screen.findByRole("textbox", { name: "Search contacts" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "High priority" })).toBeInTheDocument();
+    expect(screen.queryByText("That contact is no longer on file.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Contacts" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("keeps an open profile when switching modes", async () => {
@@ -1555,6 +1797,198 @@ describe("Profile actions and links", () => {
     expect(screen.getByText("Who is warm?")).toBeInTheDocument();
   });
 
+  describe("To do tab", () => {
+    const TODAY = (() => {
+      const d = new Date();
+      const pad = (n: number) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    })();
+    const ROW = {
+      id: "t1", title: "Send deck", dueDate: TODAY, firstDueDate: TODAY, movedCount: 0, status: "open", outcome: null,
+      closedAt: null, owner: null, mine: true, due: "today",
+      contact: {
+        memberId: "m1", memberKind: "person", name: "Jane Tan", company: "Acme Capital", personId: "p1", orgId: "o1",
+        aboutPersonId: null, aboutName: null, stage: "lead", stageLabel: "Lead", priority: null, lastAction: null,
+      },
+    };
+    const listed = (...open: unknown[]) => ({ status: 200, body: { ready: true, open, done: [] } }) as never;
+
+    it("reads the list when the tab opens and shows it", async () => {
+      const user = userEvent.setup();
+      signedIn();
+      m.loadTodos.mockResolvedValue(listed(ROW));
+      render(<MonsoonApp />);
+      await ready();
+      await user.click(screen.getByRole("button", { name: "To do" }));
+      expect(screen.getByRole("button", { name: "To do" })).toHaveAttribute("aria-pressed", "true");
+      expect(await screen.findByText("Send deck")).toBeInTheDocument();
+      expect(m.loadTodos).toHaveBeenCalledWith("traxo");
+    });
+
+    it("reads the list in the background on opening, so it shows at once when To do is tapped", async () => {
+      const user = userEvent.setup();
+      signedIn();
+      m.loadTodos.mockResolvedValue(listed(ROW));
+      render(<MonsoonApp />);
+      await ready();
+      // Read before the tab is tapped.
+      await waitFor(() => expect(m.loadTodos).toHaveBeenCalledWith("traxo"));
+      // The tab's own read never answers: the list on screen is the one read in the background.
+      m.loadTodos.mockReturnValue(new Promise(() => {}) as never);
+      await user.click(screen.getByRole("button", { name: "To do" }));
+      expect(screen.getByText("Send deck")).toBeInTheDocument();
+      expect(screen.getByText("Send deck").closest("section")).not.toHaveClass("opacity-60");
+    });
+
+    it("a background reply that lands after the tab opened is left to the tab", async () => {
+      const user = userEvent.setup();
+      signedIn();
+      let answer: (v: unknown) => void = () => {};
+      m.loadTodos.mockReturnValueOnce(new Promise((r) => (answer = r)) as never);
+      m.loadTodos.mockResolvedValue(listed());
+      render(<MonsoonApp />);
+      await ready();
+      await user.click(screen.getByRole("button", { name: "To do" }));
+      expect(await screen.findByText(/Nothing to do yet/)).toBeInTheDocument();
+      await act(async () => answer(listed(ROW)));
+      expect(screen.queryByText("Send deck")).not.toBeInTheDocument();
+    });
+
+    it("keeps an open form when switching tabs and back", async () => {
+      const user = userEvent.setup();
+      signedIn();
+      m.loadTodos.mockResolvedValue(listed());
+      render(<MonsoonApp />);
+      await ready();
+      await user.click(screen.getByRole("button", { name: "To do" }));
+      await user.click(await screen.findByRole("button", { name: "Add" }));
+      await screen.findByLabelText("What");
+      await user.click(screen.getByRole("button", { name: "Capture" }));
+      await user.click(screen.getByRole("button", { name: "To do" }));
+      expect(await screen.findByLabelText("What")).toBeInTheDocument();
+    });
+
+    it("tapping the contact's name opens that profile in Contacts", async () => {
+      const user = userEvent.setup();
+      signedIn();
+      m.loadTodos.mockResolvedValue(listed(ROW));
+      m.loadProfile.mockResolvedValue({ status: 200, body: { profile: PROFILE } } as never);
+      render(<MonsoonApp />);
+      await ready();
+      await user.click(screen.getByRole("button", { name: "To do" }));
+      await user.click(await screen.findByRole("button", { name: "Jane Tan" }));
+      expect(await screen.findByRole("heading", { name: "Jane Tan" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Contacts" })).toHaveAttribute("aria-pressed", "true");
+      expect(m.loadProfile).toHaveBeenCalledWith("traxo", { memberId: undefined, personId: "p1", orgId: undefined }, expect.any(String));
+    });
+
+    const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const TODAY_LABEL = `${new Date().getDate()} ${MONTHS[new Date().getMonth()]}`;
+    const MESSAGE = `Prepare me for this to-do with Jane Tan: "Send deck", due ${TODAY_LABEL}.`;
+
+    async function prepareFromTab(user: User, row: unknown = ROW) {
+      signedIn();
+      m.loadTodos.mockResolvedValue(listed(row));
+      m.askCrm.mockResolvedValue({ status: 200, body: { answer: "Where things stand.", refs: [], proposals: [] } } as never);
+      render(<MonsoonApp />);
+      await ready();
+      await user.click(screen.getByRole("button", { name: "To do" }));
+      await user.click(await screen.findByRole("button", { name: /^Send deck/ }));
+      await user.click(screen.getByRole("button", { name: "Prepare me" }));
+    }
+
+    it("Prepare me opens Ask over the to-do and sends the fixed request once, viewing that contact", async () => {
+      const user = userEvent.setup();
+      await prepareFromTab(user);
+      const sheet = within(await screen.findByRole("dialog", { name: "Ask" }));
+      expect(await sheet.findByText("Where things stand.")).toBeInTheDocument();
+      expect(sheet.getByText(MESSAGE)).toBeInTheDocument();
+      expect(m.askCrm).toHaveBeenCalledTimes(1);
+      const body = m.askCrm.mock.calls[0][0];
+      expect(body.messages.at(-1)).toEqual({ role: "user", content: MESSAGE });
+      expect(body.viewing).toEqual({ personId: "p1" });
+      expect(sheet.getByText("Looking at Jane Tan · Acme Capital")).toBeInTheDocument();
+    });
+
+    it("closing and reopening the sheet does not send it again, and the contact is no longer being viewed", async () => {
+      const user = userEvent.setup();
+      await prepareFromTab(user);
+      await screen.findByText("Where things stand.");
+      await user.click(screen.getByRole("button", { name: "Close" }));
+      await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
+      expect(m.askCrm).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText(/Looking at/)).toBeNull();
+      // The conversation is still there.
+      expect(screen.getByText("Where things stand.")).toBeInTheDocument();
+    });
+
+    it("a to-do about a person under a company asks about the person; an undated one has no due part", async () => {
+      const user = userEvent.setup();
+      await prepareFromTab(user, {
+        ...ROW,
+        dueDate: null,
+        due: "undated",
+        contact: { ...ROW.contact, name: "Acme Capital", personId: null, aboutPersonId: "p9", aboutName: "Bob Lee" },
+      });
+      await screen.findByText("Where things stand.");
+      const body = m.askCrm.mock.calls[0][0];
+      expect(body.messages.at(-1)?.content).toBe('Prepare me for this to-do with Bob Lee: "Send deck".');
+      expect(body.viewing).toEqual({ personId: "p9" });
+    });
+
+    it("a profile shows its contact's to-dos, and Prepare me there asks about the same contact", async () => {
+      const user = userEvent.setup();
+      signedIn();
+      m.loadTodos.mockResolvedValue(listed(ROW));
+      m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [JANE] } } as never);
+      m.loadProfile.mockResolvedValue({ status: 200, body: { profile: PROFILE } } as never);
+      m.askCrm.mockResolvedValue({ status: 200, body: { answer: "Where things stand.", refs: [], proposals: [] } } as never);
+      render(<MonsoonApp />);
+      await ready();
+      await user.click(screen.getByRole("button", { name: "Contacts" }));
+      await user.click(await screen.findByRole("button", { name: /Jane Tan/ }));
+      expect(await screen.findByRole("heading", { name: "To do" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Next action/ })).toBeNull();
+      expect(m.loadTodos).toHaveBeenCalledWith("traxo", { member: "m1" });
+      await user.click(await screen.findByRole("button", { name: /^Send deck/ }));
+      await user.click(screen.getByRole("button", { name: "Prepare me" }));
+      await screen.findByText("Where things stand.");
+      expect(m.askCrm).toHaveBeenCalledTimes(1);
+      expect(m.askCrm.mock.calls[0][0].messages.at(-1)?.content).toBe(MESSAGE);
+    });
+
+    it("a change made on a profile shows on the To do tab the next time it opens", async () => {
+      const user = userEvent.setup();
+      signedIn();
+      m.loadTodos.mockImplementation(async (_estate, opts) =>
+        (opts?.member ? listed(ROW) : { status: 200, body: { ready: true, open: [], done: [] } }) as never,
+      );
+      m.todoAction.mockResolvedValue({ status: 200, body: { status: "ok", todo: { ...ROW, status: "done" } } } as never);
+      m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [JANE] } } as never);
+      m.loadProfile.mockResolvedValue({ status: 200, body: { profile: PROFILE } } as never);
+      render(<MonsoonApp />);
+      await ready();
+      await user.click(screen.getByRole("button", { name: "Contacts" }));
+      await user.click(await screen.findByRole("button", { name: /Jane Tan/ }));
+      await user.click(await screen.findByRole("button", { name: "Mark done: Send deck" }));
+      expect(await screen.findByRole("dialog", { name: "Done: Send deck" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Skip" }));
+      m.loadTodos.mockClear();
+      await user.click(screen.getByRole("button", { name: "To do" }));
+      await waitFor(() => expect(m.loadTodos).toHaveBeenCalledWith("traxo"));
+    });
+
+    it("a 401 from the list goes back to the passcode screen", async () => {
+      const user = userEvent.setup();
+      signedIn();
+      m.loadTodos.mockResolvedValue({ status: 401, body: { error: "unauthorized" } } as never);
+      render(<MonsoonApp />);
+      await ready();
+      await user.click(screen.getByRole("button", { name: "To do" }));
+      expect(await screen.findByLabelText("Passcode")).toBeInTheDocument();
+    });
+  });
+
   async function tapRunResearch(user: User) {
     m.askCrm.mockResolvedValue({
       status: 200,
@@ -1578,8 +2012,11 @@ describe("Profile actions and links", () => {
     await tapRunResearch(user);
     await waitFor(() => expect(m.loadProfile).toHaveBeenCalledTimes(1));
     await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
-    release({ status: 200, body: { profile: PROFILE } } as never);
-    await settle();
+    // The profile arrives while Ask is expanded over it; inside act, since it changes what is shown.
+    await act(async () => {
+      release({ status: 200, body: { profile: PROFILE } } as never);
+      await settle();
+    });
     await user.click(screen.getByRole("button", { name: "Close" }));
     await screen.findByRole("heading", { name: "Jane Tan" });
     await settle();
@@ -1689,7 +2126,7 @@ describe("Profile actions and links", () => {
     await openJane(user);
     await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
     await user.type(await screen.findByRole("textbox", { name: "Your question" }), "Who is warm?");
-    await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await user.click(screen.getByRole("button", { name: "Close" }));
     await user.click(await screen.findByRole("button", { name: "Ask about this contact" }));
     expect(await screen.findByRole("textbox", { name: "Your question" })).toHaveValue("Who is warm?\nAbout Jane Tan: ");
   });
@@ -1700,13 +2137,13 @@ describe("Profile actions and links", () => {
     await user.click(screen.getByRole("button", { name: "Ask about this contact" }));
     const box = await screen.findByRole("textbox", { name: "Your question" });
     await user.type(box, "is she warm?");
-    await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await user.click(screen.getByRole("button", { name: "Close" }));
     await user.click(await screen.findByRole("button", { name: "Ask about this contact" }));
     expect(await screen.findByRole("textbox", { name: "Your question" })).toHaveValue("About Jane Tan: is she warm?");
     // A bare line without the trailing space counts too.
     await user.clear(screen.getByRole("textbox", { name: "Your question" }));
     await user.type(screen.getByRole("textbox", { name: "Your question" }), "Who?{Shift>}{Enter}{/Shift}About Jane Tan:");
-    await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await user.click(screen.getByRole("button", { name: "Close" }));
     await user.click(await screen.findByRole("button", { name: "Ask about this contact" }));
     expect(await screen.findByRole("textbox", { name: "Your question" })).toHaveValue("Who?\nAbout Jane Tan:");
   });
@@ -1792,7 +2229,7 @@ describe("Profile actions and links", () => {
       expect(screen.queryByText(/Looking at/)).toBeNull();
     });
 
-    it("re-reads the profile underneath on Close after a change was confirmed in Ask, and not otherwise", async () => {
+    it("re-reads the profile underneath as soon as a change is confirmed in Ask, and not otherwise", async () => {
       const user = userEvent.setup();
       await openJane(user);
       expect(m.loadProfile).toHaveBeenCalledTimes(1);
@@ -1807,11 +2244,12 @@ describe("Profile actions and links", () => {
       await screen.findByText("Ready.");
       await user.click(within(screen.getByRole("dialog", { name: "Ask" })).getByRole("button", { name: "Confirm" }));
       await screen.findByText("Note added to Jane Tan.");
-      expect(m.loadProfile).toHaveBeenCalledTimes(1);
-      await user.click(screen.getByRole("button", { name: "Close" }));
+      // At once, with the window still open.
       await waitFor(() => expect(m.loadProfile).toHaveBeenCalledTimes(2));
+      expect(screen.getByRole("dialog", { name: "Ask" })).toBeInTheDocument();
       expect(screen.getByRole("heading", { name: "Jane Tan" })).toBeInTheDocument();
-      // Only once: opening and closing again does not read it a third time.
+      // Only once: closing, opening and closing again does not read it a third time.
+      await user.click(screen.getByRole("button", { name: "Close" }));
       await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
       await user.click(screen.getByRole("button", { name: "Close" }));
       expect(m.loadProfile).toHaveBeenCalledTimes(2);
@@ -2327,15 +2765,302 @@ describe("Match choice in the batch after an estate change", () => {
   });
 });
 
+describe("The user's own page", () => {
+  const DANA = { id: "p-dana", name: "Dana Lee" };
+  const BO = { id: "p-bo", name: "Bo Chen" };
+  const PAGE = {
+    person: { name: "Dana Lee", phone: "+31 6 1234 5678", email: null },
+    work: { company: "Acme Ltd", website: null, roleObjectives: null },
+    notes: [{ id: "n1", body: "Prefers short answers.", at: "2026-11-20T09:00:00Z" }],
+    notesTotal: 1,
+  };
+  const as = (person: { id: string; name: string }) => m.loadEstates.mockResolvedValue({ status: 200, body: { ...ESTATES, person } });
+  const pageHeading = () => screen.queryByRole("heading", { name: "Your page" });
+
+  async function openPage(user: User, name = "Dana Lee") {
+    await user.click(await screen.findByRole("button", { name: `${name}, your page` }));
+    await screen.findByRole("heading", { name: "You" });
+  }
+
+  // A save refused with a 401 brings up the passcode screen; this signs back in from it.
+  async function lockAndUnlock(user: User) {
+    m.saveUserPage.mockResolvedValueOnce({ status: 401, body: { error: "unauthorized" } });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.type(await screen.findByLabelText("Passcode"), "a-long-passcode-here");
+    m.signIn.mockResolvedValue({ status: 200, body: { ok: true } });
+    await user.click(screen.getByRole("button", { name: "Unlock" }));
+  }
+
+  beforeEach(() => {
+    as(DANA);
+    m.loadUserPage.mockResolvedValue({ status: 200, body: { page: PAGE } });
+  });
+
+  it("the name under the logo is a button that opens the page for the estate in use, and Back returns", async () => {
+    const user = userEvent.setup();
+    render(<MonsoonApp />);
+    await ready();
+    const name = screen.getByRole("button", { name: "Dana Lee, your page" });
+    expect(name).toHaveTextContent("Dana Lee");
+    expect(name.className).toContain("min-h-[44px]");
+    await user.click(name);
+    expect(await screen.findByRole("heading", { name: "Your work in Traxo" })).toBeInTheDocument();
+    expect(m.loadUserPage).toHaveBeenCalledWith("traxo");
+    // Its own screen: the capture form is not underneath, so "Phone" here is the user's own.
+    expect(screen.queryByText("Snap or choose a photo")).toBeNull();
+    expect(screen.getByLabelText("Phone")).toHaveValue("+31 6 1234 5678");
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(pageHeading()).toBeNull();
+    expect(screen.getByText("Snap or choose a photo")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Dana Lee, your page" })).toBeInTheDocument();
+  });
+
+  it("the name stays plain text when the estate in use is unavailable", async () => {
+    m.loadEstates.mockResolvedValue({
+      status: 200,
+      body: { estates: [{ ...ESTATES.estates[0], available: false }], person: DANA },
+    });
+    render(<MonsoonApp />);
+    await ready();
+    expect(screen.getByText("Dana Lee")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dana Lee, your page" })).toBeNull();
+  });
+
+  it("the Ask button stays at the bottom of the page and opens Ask over it", async () => {
+    const user = userEvent.setup();
+    render(<MonsoonApp />);
+    await ready();
+    await openPage(user);
+    await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
+    expect(await screen.findByRole("dialog", { name: "Ask" })).toBeInTheDocument();
+    expect(pageHeading()).toBeInTheDocument();
+  });
+
+  it("the page and its unsaved edits survive the passcode screen when the same person signs back in", async () => {
+    const user = userEvent.setup();
+    render(<MonsoonApp />);
+    await ready();
+    await openPage(user);
+    await user.type(screen.getByLabelText("Phone"), "9");
+    await user.type(screen.getByLabelText("New note"), "Half a note");
+    await lockAndUnlock(user);
+    await screen.findByRole("heading", { name: "You" });
+    expect(screen.getByLabelText("Phone")).toHaveValue("+31 6 1234 56789");
+    expect(screen.getByLabelText("New note")).toHaveValue("Half a note");
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("a different person signing in on the same phone finds the page closed and the draft gone", async () => {
+    const user = userEvent.setup();
+    render(<MonsoonApp />);
+    await ready();
+    await openPage(user);
+    await user.type(screen.getByLabelText("Phone"), "9");
+    await user.type(screen.getByLabelText("New note"), "Half a note");
+    as(BO);
+    m.loadUserPage.mockResolvedValue({
+      status: 200,
+      body: { page: { ...PAGE, person: { name: "Bo Chen", phone: null, email: null }, notes: [], notesTotal: 0 } },
+    });
+    await lockAndUnlock(user);
+    await screen.findByText("Snap or choose a photo");
+    expect(pageHeading()).toBeNull();
+    await openPage(user, "Bo Chen");
+    expect(screen.getByLabelText("Name")).toHaveValue("Bo Chen");
+    expect(screen.getByLabelText("Phone")).toHaveValue("");
+    expect(screen.getByLabelText("New note")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("a different person signing in finds no Ask conversation, Ask draft or open contact from the last person", async () => {
+    const user = userEvent.setup();
+    m.askCrm.mockResolvedValue({
+      status: 200,
+      body: { answer: "Given your objective, chase Jane.", refs: [], proposals: [] },
+    } as never);
+    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [] } } as never);
+    render(<MonsoonApp />);
+    await ready();
+    await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await user.type(await screen.findByRole("textbox", { name: "Search contacts" }), "jane");
+    await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
+    await user.type(screen.getByRole("textbox", { name: "Your question" }), "Who?");
+    await user.click(screen.getByRole("button", { name: "Send question" }));
+    await screen.findByText("Given your objective, chase Jane.");
+    // The session ends mid-question: the question goes back in the box and the passcode screen shows.
+    m.askCrm.mockResolvedValueOnce({ status: 401, body: { error: "unauthorized" } } as never);
+    await user.type(screen.getByRole("textbox", { name: "Your question" }), "half a question");
+    await user.click(screen.getByRole("button", { name: "Send question" }));
+    as(BO);
+    await user.type(await screen.findByLabelText("Passcode"), "a-long-passcode-here");
+    m.signIn.mockResolvedValue({ status: 200, body: { ok: true } });
+    await user.click(screen.getByRole("button", { name: "Unlock" }));
+    await screen.findByText("Snap or choose a photo");
+    // Back on Capture with no sheet: nothing of the last person's is on screen.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText("Given your objective, chase Jane.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
+    expect(screen.queryByText("Given your objective, chase Jane.")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Your question" })).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Contacts" }));
+    expect(await screen.findByRole("textbox", { name: "Search contacts" })).toHaveValue("");
+  });
+
+  it("the name under the logo changes as soon as a new one is saved", async () => {
+    const user = userEvent.setup();
+    render(<MonsoonApp />);
+    await ready();
+    await openPage(user);
+    await user.type(screen.getByLabelText("Name"), " Smith");
+    m.saveUserPage.mockResolvedValue({
+      status: 200,
+      body: { page: { ...PAGE, person: { ...PAGE.person, name: "Dana Lee Smith" } } },
+    });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved.");
+    expect(m.saveUserPage.mock.calls[0][0]).toBe("traxo");
+    expect(m.saveUserPage.mock.calls[0][1].name).toBe("Dana Lee Smith");
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("button", { name: "Dana Lee Smith, your page" })).toBeInTheDocument();
+  });
+
+  it("Back with unsaved edits asks; saying yes leaves, and the page opens clean the next time", async () => {
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      render(<MonsoonApp />);
+      await ready();
+      await openPage(user);
+      await user.type(screen.getByLabelText("Phone"), "9");
+      await user.click(screen.getByRole("button", { name: "Back" }));
+      expect(confirm).toHaveBeenCalledWith("Discard your unsaved changes?");
+      expect(pageHeading()).toBeNull();
+      await openPage(user);
+      expect(screen.getByLabelText("Phone")).toHaveValue("+31 6 1234 5678");
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
+  it("a contact opened from Ask over the page shows in Contacts, not behind the page", async () => {
+    const user = userEvent.setup();
+    m.askCrm.mockResolvedValue({
+      status: 200,
+      body: {
+        answer: "Jane is hot.",
+        refs: [{ memberId: "m1", name: "Jane Tan", company: "Acme Capital", kind: "person", personId: "p1" }],
+        proposals: [],
+      },
+    } as never);
+    m.loadProfile.mockResolvedValue({ status: 502, body: { error: "x" } });
+    render(<MonsoonApp />);
+    await ready();
+    await openPage(user);
+    await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
+    await user.type(await screen.findByRole("textbox", { name: "Your question" }), "Who?");
+    await user.click(screen.getByRole("button", { name: "Send question" }));
+    await user.click(await screen.findByRole("button", { name: "Jane Tan" }));
+    await waitFor(() => expect(pageHeading()).toBeNull());
+    expect(screen.getByRole("button", { name: "Contacts" })).toHaveAttribute("aria-pressed", "true");
+  });
+});
+
 describe("Monsoon branding", () => {
   it("shows the Monsoon logo as the screen heading, with a dark-mode version", async () => {
-    const { container } = render(<MonsoonApp />);
+    render(<MonsoonApp />);
     const heading = await screen.findByRole("heading", { level: 1, name: "Monsoon" });
-    const img = heading.querySelector("img");
-    expect(img).toHaveAttribute("src", "/monsoon/brand/monsoon-logo-on-light.svg");
-    expect(container.querySelector('source[media="(prefers-color-scheme: dark)"]')).toHaveAttribute(
-      "srcset",
-      "/monsoon/brand/monsoon-logo-on-dark.svg",
-    );
+    const [light, dark] = Array.from(heading.querySelectorAll("img"));
+    expect(light).toHaveAttribute("src", "/monsoon/brand/monsoon-logo-marigold-on-light.svg");
+    expect(light.className).toContain("dark:hidden");
+    expect(dark).toHaveAttribute("src", "/monsoon/brand/monsoon-logo-marigold-on-dark.svg");
+    expect(dark.className).toMatch(/(^| )hidden( |$)/);
+    expect(dark.className).toContain("dark:block");
+  });
+});
+
+describe("Importing contacts", () => {
+  const DANA = { id: "p-dana", name: "Dana Lee" };
+  const BO = { id: "p-bo", name: "Bo Chen" };
+  const PAGE = {
+    person: { name: "Dana Lee", phone: null, email: null },
+    work: { company: null, website: null, roleObjectives: null },
+    notes: [],
+    notesTotal: 0,
+  };
+  const as = (person: { id: string; name: string }) => m.loadEstates.mockResolvedValue({ status: 200, body: { ...ESTATES, person } });
+  const FILE = () =>
+    new File(["First Name,Last Name,Company,Connected On\nJane,Tan,Acme,12 Mar 2021\nRaj,Rao,Beta,13 Mar 2021\n"], "Connections.csv", { type: "text/csv" });
+  const added = (body: { rows: { rowNumber: number }[] }) =>
+    ({ status: 200, body: { results: body.rows.map((r) => ({ rowNumber: r.rowNumber, outcome: "added" })) } }) as never;
+
+  /** From the app to an import stopped by a 401 on its first save, with the passcode screen showing. */
+  async function importUntilSignedOut(user: User) {
+    await user.click(await screen.findByRole("button", { name: "Dana Lee, your page" }));
+    await user.click(await screen.findByRole("button", { name: "Import contacts" }));
+    await user.upload(screen.getByLabelText("Choose a file"), FILE());
+    await user.click(await screen.findByRole("button", { name: "Continue" }));
+    m.saveImportRows.mockResolvedValueOnce({ status: 401, body: { error: "unauthorized" } } as never);
+    await user.click(await screen.findByRole("button", { name: "Import 2 contacts" }));
+    await screen.findByLabelText("Passcode");
+  }
+  async function unlock(user: User) {
+    await user.type(screen.getByLabelText("Passcode"), "a-long-passcode-here");
+    m.signIn.mockResolvedValue({ status: 200, body: { ok: true } });
+    await user.click(screen.getByRole("button", { name: "Unlock" }));
+  }
+
+  beforeEach(() => {
+    as(DANA);
+    m.loadUserPage.mockResolvedValue({ status: 200, body: { page: PAGE } });
+    m.checkImportRows.mockImplementation(async (_pipeline, rows) => ({ status: 200, body: { classes: rows.map(() => "new") } }) as never);
+    m.saveImportRows.mockImplementation(async (body) => added(body));
+    m.finishImport.mockResolvedValue({ status: 200, body: { finished: true } });
+  });
+
+  it("opens from Your page for the pipeline in use, and Back returns to it", async () => {
+    const user = userEvent.setup();
+    render(<MonsoonApp />);
+    await ready();
+    await user.click(await screen.findByRole("button", { name: "Dana Lee, your page" }));
+    await user.click(await screen.findByRole("button", { name: "Import contacts" }));
+    expect(await screen.findByRole("heading", { name: "Import contacts" })).toBeInTheDocument();
+    expect(screen.getByText(/The contacts go into Traxo\./)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("heading", { name: "Your page" })).toBeInTheDocument();
+  });
+
+  it("an import stopped by the passcode screen is still there after signing in, and carries on with the same rows", async () => {
+    const user = userEvent.setup();
+    render(<MonsoonApp />);
+    await ready();
+    await importUntilSignedOut(user);
+    await unlock(user);
+    await user.click(await screen.findByRole("button", { name: "Continue the import" }));
+    expect(await screen.findByText("2 imported, 0 already here, 0 skipped, 0 could not be saved")).toBeInTheDocument();
+    expect(m.saveImportRows).toHaveBeenCalledTimes(2);
+    const [refused, sent] = m.saveImportRows.mock.calls.map(([b]) => b);
+    expect(sent.importId).toBe(refused.importId);
+    expect(sent.rows).toEqual(refused.rows);
+    expect(sent).toMatchObject({ pipeline: "traxo", first: true, includePossible: false });
+    expect(sent.label).toMatch(/^LinkedIn import, [A-Z][a-z]{2} \d{4}$/);
+    expect(sent.rows[0]).toEqual({ rowNumber: 0, contact: { name: "Jane Tan", org: "Acme", connectedOn: "2021-03-12" } });
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(await screen.findByRole("heading", { name: "Your page" })).toBeInTheDocument();
+  });
+
+  it("a different person signing in finds nothing of the last person's import", async () => {
+    const user = userEvent.setup();
+    render(<MonsoonApp />);
+    await ready();
+    await importUntilSignedOut(user);
+    as(BO);
+    await unlock(user);
+    await screen.findByText("Snap or choose a photo");
+    await user.click(await screen.findByRole("button", { name: "Bo Chen, your page" }));
+    await screen.findByRole("heading", { name: "You" });
+    expect(screen.queryByRole("heading", { name: "Import contacts" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Import contacts" }));
+    expect(await screen.findByLabelText("Choose a file")).toBeInTheDocument();
   });
 });

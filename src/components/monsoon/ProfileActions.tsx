@@ -10,6 +10,7 @@ import ChangeCard, { DETAIL_LABELS, MAX_NOTE } from "./ChangeCard";
 import ResearchCard from "./ResearchCard";
 import { card as cardClass, fieldInput, fieldLabel, primaryButton, secondaryButton } from "./styles";
 import { useCardConfirm, type AskCard } from "./useCardConfirm";
+import { useAskPage } from "./askPage";
 
 const FAILURE = "Could not reach the server. Check signal and try again.";
 const MAX_VALUE = 300;
@@ -59,72 +60,6 @@ function researchRoleLabel(estate: EstateInfo, key: string | null): string | und
   return key ? estate.roles.find((r) => r.key === key)?.label : undefined;
 }
 
-// The next action and its optional due date. It starts from what is on file; Save sends both, and
-// Clear sends a blank action (which clears the date too). Nothing is sent until one of them is tapped.
-function NextActionForm({
-  action,
-  date,
-  disabled,
-  onSave,
-  onCancel,
-}: {
-  action: string;
-  date: string;
-  disabled: boolean;
-  onSave: (action: string, date: string | null) => void;
-  onCancel: () => void;
-}) {
-  const ids = useId();
-  const [text, setText] = useState(action);
-  const [day, setDay] = useState(date);
-  const unchanged = text.trim() === action.trim() && day === date;
-  const inputClass =
-    "block min-h-[48px] w-full break-words rounded-xl bg-neutral-100 px-4 py-2.5 text-[17px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:bg-white/10 dark:text-white dark:placeholder:text-neutral-500";
-  return (
-    <div className={panelBox}>
-      <div className="flex flex-col gap-1">
-        <label htmlFor={`${ids}-next`} className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-          Next action
-        </label>
-        <input
-          id={`${ids}-next`}
-          type="text"
-          maxLength={300}
-          value={text}
-          disabled={disabled}
-          placeholder="e.g. Send the deck"
-          onChange={(e) => setText(e.target.value)}
-          className={inputClass}
-        />
-      </div>
-      <div className="flex flex-col gap-1">
-        <label htmlFor={`${ids}-due`} className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-          Due date (optional)
-        </label>
-        <input id={`${ids}-due`} type="date" value={day} disabled={disabled} onChange={(e) => setDay(e.target.value)} className={inputClass} />
-      </div>
-      <button
-        type="button"
-        className={primaryButton}
-        disabled={disabled || unchanged || text.trim() === ""}
-        onClick={() => onSave(text.trim(), day === "" ? null : day)}
-      >
-        Save next action
-      </button>
-      <div className={`grid gap-2 ${action.trim() !== "" ? "grid-cols-2" : "grid-cols-1"}`}>
-        {action.trim() !== "" && (
-          <button type="button" className={secondaryButton} disabled={disabled} onClick={() => onSave("", null)}>
-            Clear next action
-          </button>
-        )}
-        <button type="button" className={secondaryButton} disabled={disabled} onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-    </div>
-  );
-}
-
 export default function ProfileActions({
   estate,
   profile,
@@ -141,7 +76,7 @@ export default function ProfileActions({
   stagePick,
 }: {
   /** The stage chooser, opened by the stage bubble under the name and drawn into its slot there. */
-  stagePick?: { open: "role" | "stage" | "priority" | "next" | null; slot: HTMLElement | null; close: () => void };
+  stagePick?: { open: "role" | "stage" | "priority" | null; slot: HTMLElement | null; close: () => void };
   estate: EstateInfo;
   profile: Profile;
   reload: () => void;
@@ -223,6 +158,10 @@ export default function ProfileActions({
 
   const working = cardState?.state === "working";
   const busy = proposing || working || researching;
+  // The profile stays live under Ask: while Ask is busy nothing here may start a write or a model
+  // call (one write at a time). Not reported through onBusy: that is this view's own work.
+  const { askBusy } = useAskPage();
+  const held = busy || askBusy;
   // Research must not replace open work: an open card or an open note, stage or edit panel.
   const openWork = cardState?.state === "open" || panel !== null;
   useEffect(() => {
@@ -264,7 +203,7 @@ export default function ProfileActions({
   const offline = isCompany && p.member === null;
 
   async function propose(body: Omit<ProposeBody, "estate">) {
-    if (proposingRef.current || busy) return;
+    if (proposingRef.current || held) return;
     proposingRef.current = true;
     setProposing(true);
     setRefusal(null);
@@ -299,7 +238,7 @@ export default function ProfileActions({
   }
 
   async function research() {
-    if (researchingRef.current || busy || openWork || !p.personId) return;
+    if (researchingRef.current || held || openWork || !p.personId) return;
     researchingRef.current = true;
     setResearching(true);
     setResearchNote(null);
@@ -387,7 +326,7 @@ export default function ProfileActions({
         {refusal}
       </p>
       {refusal.includes(LOOKALIKE) && (
-        <button type="button" className={secondaryButton} disabled={busy} onClick={() => review(true)}>
+        <button type="button" className={secondaryButton} disabled={held} onClick={() => review(true)}>
           It&apos;s a different company
         </button>
       )}
@@ -410,13 +349,13 @@ export default function ProfileActions({
               aria-pressed={panel === b.key}
               disabled={busy}
               onClick={() => toggle(b.key)}
-              className={`${secondaryButton} !px-2 ${panel === b.key ? "ring-2 ring-[#0E7FA6] dark:ring-[#6AE6FF]" : ""}`}
+              className={`${secondaryButton} !px-2 ${panel === b.key ? "ring-2 ring-ms-blue dark:ring-ms-marigold" : ""}`}
             >
               {b.label}
             </button>
           ))}
           {!isCompany && (
-            <button type="button" disabled={busy || openWork} onClick={() => void research()} className={`${secondaryButton} !px-2`}>
+            <button type="button" disabled={held || openWork} onClick={() => void research()} className={`${secondaryButton} !px-2`}>
               Research
             </button>
           )}
@@ -426,7 +365,7 @@ export default function ProfileActions({
       {researching && (
         <p
           role="status"
-          className="flex items-center gap-3 break-words rounded-2xl border-2 border-[#0E7FA6]/40 bg-white p-4 text-[17px] font-medium text-neutral-900 dark:border-[#6AE6FF]/40 dark:bg-[#0E1822] dark:text-white"
+          className="flex items-center gap-3 break-words rounded-2xl border-2 border-ms-blue/40 bg-white p-4 text-[17px] font-medium text-neutral-900 dark:border-ms-marigold/40 dark:bg-ms-night-soft dark:text-white"
         >
           <MonsoonLoader className="h-10 w-10 shrink-0" />
           {`Researching ${p.name}${p.company ? ` at ${p.company}` : ""}...`}
@@ -442,7 +381,7 @@ export default function ProfileActions({
               : "border-amber-600/50 bg-amber-50 text-amber-950 dark:border-[#8A6A1F] dark:bg-[#2B2210] dark:text-[#F3E2B8]"
           }`}
         >
-          <p className="text-[13px] font-semibold uppercase tracking-wide">
+          <p className="text-[13px] font-semibold">
             {researchNote.error ? "Research did not run" : "Research finished: nothing to add"}
           </p>
           <p className="break-words text-[17px] font-medium leading-snug">{researchNote.text}</p>
@@ -468,7 +407,7 @@ export default function ProfileActions({
           <button
             type="button"
             className={primaryButton}
-            disabled={busy || noteBlank || noteTooLong}
+            disabled={held || noteBlank || noteTooLong}
             onClick={() => void propose({ kind: "add_note", target: timelineTarget, text: note.trim() })}
           >
             Save note
@@ -480,7 +419,7 @@ export default function ProfileActions({
       {stagePick?.open === "role" && stagePick.slot && p.memberOf === "self" && p.member
         ? createPortal(
             <div className={panelBox}>
-              <p className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Contact type</p>
+              <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">Contact type</p>
               <div className="flex flex-col gap-2">
                 {estate.roles.map((r) => {
                   const current = r.key === p.member?.role;
@@ -488,7 +427,7 @@ export default function ProfileActions({
                     <button
                       key={r.key}
                       type="button"
-                      disabled={busy || openWork}
+                      disabled={held || openWork}
                       onClick={() => {
                         stagePick.close();
                         // Choosing the type it already is keeps it: nothing is sent.
@@ -506,25 +445,10 @@ export default function ProfileActions({
             stagePick.slot,
           )
         : null}
-      {stagePick?.open === "next" && stagePick.slot && p.member
-        ? createPortal(
-            <NextActionForm
-              action={p.member.nextAction ?? ""}
-              date={p.member.nextActionDate ?? ""}
-              disabled={busy || openWork}
-              onCancel={stagePick.close}
-              onSave={(action, date) => {
-                stagePick.close();
-                void propose({ kind: "set_next_action", target: timelineTarget, action, date });
-              }}
-            />,
-            stagePick.slot,
-          )
-        : null}
       {stagePick?.open === "priority" && stagePick.slot && p.memberOf === "self" && p.member
         ? createPortal(
             <div className={panelBox}>
-              <p className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Priority</p>
+              <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">Priority</p>
               <div className="flex flex-col gap-2">
                 {PRIORITY_CHOICES.map((c) => {
                   const current = (p.member?.priority ?? null) === c.key;
@@ -532,7 +456,7 @@ export default function ProfileActions({
                     <button
                       key={c.label}
                       type="button"
-                      disabled={busy || openWork}
+                      disabled={held || openWork}
                       onClick={() => {
                         stagePick.close();
                         // Choosing the priority it already has keeps it: nothing is sent.
@@ -553,7 +477,7 @@ export default function ProfileActions({
       {stagePick?.open === "stage" && stagePick.slot && canMove
         ? createPortal(
             <div className={panelBox}>
-              <p className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Move to</p>
+              <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">Move to</p>
               <div className="flex flex-col gap-2">
                 {p.stages.map((s) => {
                   const current = s.key === p.member?.stage;
@@ -561,7 +485,7 @@ export default function ProfileActions({
                     <button
                       key={s.key}
                       type="button"
-                      disabled={busy || openWork || current}
+                      disabled={held || openWork || current}
                       onClick={() => {
                         stagePick.close();
                         void propose({ kind: "move_stage", target: timelineTarget, stage: s.key });
@@ -621,7 +545,7 @@ export default function ProfileActions({
             <button type="button" className={secondaryButton} disabled={busy} onClick={() => toggle("edit")}>
               Cancel
             </button>
-            <button type="button" className={secondaryButton} disabled={busy} onClick={() => review(false)}>
+            <button type="button" className={secondaryButton} disabled={held} onClick={() => review(false)}>
               Review changes
             </button>
           </div>
@@ -637,8 +561,9 @@ export default function ProfileActions({
           roleLabel={researchRoleLabel(estate, cardState.signed.proposal.addsToPipeline)}
           state={cardState.state}
           message={cardState.message}
+          blocked={askBusy}
           onSave={(ticked, summary) => {
-            if (cardRef.current?.state !== "open") return;
+            if (cardRef.current?.state !== "open" || askBusy) return;
             tickedRef.current = ticked;
             const next = { ...cardRef.current, text: summary };
             setCard(next);
@@ -654,7 +579,10 @@ export default function ProfileActions({
         <ChangeCard
           card={cardState}
           onText={(text) => patchCard(cardState.id, { text })}
-          onConfirm={() => void confirm(cardState)}
+          onConfirm={() => {
+            if (!askBusy) void confirm(cardState);
+          }}
+          blocked={askBusy}
           onCancel={() => {
             const open = cardRef.current;
             if (open?.state !== "open") return;

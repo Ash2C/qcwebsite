@@ -27,6 +27,10 @@ export function describeChange(c: AskCard): string {
   const p = c.signed.proposal;
   if (p.kind === "update_details") return `change the details of ${p.targetName}`;
   if (p.kind === "apply_research") return `save research about ${p.person.name}`;
+  if (p.kind === "add_todo") return `add the to-do "${p.title}"`;
+  if (p.kind === "complete_todo") return `tick off the to-do "${p.title}"`;
+  if (p.kind === "move_todo") return `move the to-do "${p.title}"`;
+  if (p.kind === "drop_todo") return `drop the to-do "${p.title}"`;
   if (p.kind === "set_next_action") return p.toAction ? `set the next action for ${p.memberName}` : `clear the next action for ${p.memberName}`;
   if (p.kind === "set_role") return `change the type of ${p.memberName} from ${stageLabel(p.fromRole)} to ${stageLabel(p.toRole)}`;
   if (p.kind === "set_priority") return `change the priority of ${p.memberName} from ${p.fromPriority ?? "none"} to ${p.toPriority ?? "none"}`;
@@ -41,11 +45,14 @@ export default function ChangeCard({
   onText,
   onConfirm,
   onCancel,
+  blocked = false,
 }: {
   card: AskCard;
   onText: (text: string) => void;
   onConfirm: () => void;
   onCancel: () => void;
+  /** Another write is in flight elsewhere: Confirm waits for it (one write at a time). */
+  blocked?: boolean;
 }) {
   const p = card.signed.proposal;
   const open = card.state === "open" || card.state === "working";
@@ -76,7 +83,7 @@ export default function ChangeCard({
         <button type="button" className={secondaryButton} disabled={working} onClick={onCancel}>
           Cancel
         </button>
-        <button type="button" className={secondaryButton} disabled={working || disabledConfirm} onClick={onConfirm}>
+        <button type="button" className={secondaryButton} disabled={working || blocked || disabledConfirm} onClick={onConfirm}>
           Confirm
         </button>
       </div>
@@ -88,7 +95,7 @@ export default function ChangeCard({
     const display = (v: string | null) => (v ? v : "(empty)");
     return (
       <div className={`${cardClass} flex min-w-0 flex-col gap-3 p-4`}>
-        <p className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Edit details</p>
+        <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">Edit details</p>
         <div className="flex min-w-0 flex-col">
           <p className="break-words text-[17px] font-semibold leading-snug">{p.targetName}</p>
           {p.target.type === "person" && p.company && (
@@ -116,11 +123,32 @@ export default function ChangeCard({
     );
   }
 
+  if (p.kind === "add_todo" || p.kind === "complete_todo" || p.kind === "move_todo" || p.kind === "drop_todo") {
+    const heading = { add_todo: "Add to-do", complete_todo: "Tick off to-do", move_todo: "Move to-do", drop_todo: "Drop to-do" }[p.kind];
+    const date = (v: string | null) => v ?? "No date";
+    const contact = p.kind === "add_todo" && p.about ? `${p.about} (${p.memberName})` : p.memberName;
+    const muted = "break-words text-[15px] text-neutral-500 dark:text-neutral-400";
+    return (
+      <div className={`${cardClass} flex min-w-0 flex-col gap-3 p-4`}>
+        <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">{heading}</p>
+        <div className="flex min-w-0 flex-col">
+          <p className="break-words text-[17px] font-semibold leading-snug">{p.title}</p>
+          {contact && <p className={muted}>{contact}</p>}
+        </div>
+        {p.kind === "add_todo" && <p className="break-words text-[17px]">{date(p.dueDate)}</p>}
+        {p.kind === "move_todo" && <p className="break-words text-[17px]">{`${date(p.fromDate)} → ${date(p.toDate)}`}</p>}
+        {p.kind === "complete_todo" && p.outcome && <p className="whitespace-pre-wrap break-words text-[17px]">{p.outcome}</p>}
+        {status}
+        {buttons(false)}
+      </div>
+    );
+  }
+
   const second = p.memberKind === "company" ? "company" : p.company;
 
   return (
     <div className={`${cardClass} flex min-w-0 flex-col gap-3 p-4`}>
-      <p className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+      <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
         {isNote ? "Add note" : p.kind === "set_priority" ? "Priority" : p.kind === "set_role" ? "Contact type" : p.kind === "set_next_action" ? "Next action" : "Move stage"}
       </p>
       <div className="flex min-w-0 flex-col">

@@ -26,7 +26,7 @@ function SourceLink({ url, text }: { url: string; text: string }) {
       href={url}
       target="_blank"
       rel="noopener noreferrer"
-      className="break-all text-[#0E7FA6] underline dark:text-[#6AE6FF]"
+      className="break-all text-ms-blue underline dark:text-ms-marigold"
     >
       {text}
     </a>
@@ -41,6 +41,7 @@ export default function ResearchCard({
   message,
   onSave,
   onDiscard,
+  blocked = false,
 }: {
   signed: SignedProposal;
   summary: string;
@@ -49,6 +50,8 @@ export default function ResearchCard({
   message?: string;
   onSave: (ticked: string[], summary: string) => void;
   onDiscard: () => void;
+  /** Another write is in flight elsewhere (Ask): Save waits for it. */
+  blocked?: boolean;
 }) {
   const ids = useId();
   const p = signed.proposal as Research;
@@ -74,7 +77,7 @@ export default function ResearchCard({
 
   return (
     <div className={`${cardClass} flex min-w-0 flex-col gap-3 p-4`}>
-      <p className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+      <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
         {`Research: ${p.person.name}`}
       </p>
       <p className="break-words text-[15px] text-neutral-600 dark:text-neutral-300">{p.identity}</p>
@@ -154,7 +157,7 @@ export default function ResearchCard({
           <button
             type="button"
             className={primaryButton + " !min-h-[44px] !rounded-xl !text-[16px]"}
-            disabled={working || empty || tooLong}
+            disabled={working || blocked || empty || tooLong}
             onClick={() =>
               onSave(
                 p.findings.map((f) => f.id).filter((id) => ticked.includes(id)),

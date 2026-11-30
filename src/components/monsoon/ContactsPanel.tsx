@@ -2,19 +2,23 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ContactHit } from "@/lib/monsoon/contacts";
-import type { SiftHit, Sort } from "@/lib/monsoon/sift";
+import type { ShownContact } from "@/lib/monsoon/ask/show";
+import type { ImportInfo, SiftHit, Sort, StageInfo } from "@/lib/monsoon/sift";
+import AskList from "./AskList";
 import MonsoonLoader from "./MonsoonLoader";
-import { searchContacts, type EstateInfo } from "./api";
+import { loadImportContacts, loadImports, searchContacts, type EstateInfo, type Sift, type Todo } from "./api";
 import type { AskViewing } from "./AskPanel";
 import ProfileActions, { type ProfileDraft } from "./ProfileActions";
 import ProfileView, { roleLabel } from "./ProfileView";
 import { stageLabel } from "./labels";
-import { card, secondaryButton } from "./styles";
+import { card, fieldInput, fieldLabel, secondaryButton } from "./styles";
 
 export type ContactTarget = { memberId?: string; personId?: string; orgId?: string };
 /** `draft` is what was typed in the open profile (an edit form or a note); it belongs to that contact only. */
 /** `autoResearch` asks the open profile to start research once it has loaded; the profile reports it consumed. */
 /** `high` and `sort` are how the list is sifted; they stay as set while the app is open. */
+/** `flip` runs the chosen sort the other way; `stage` keeps only the contacts in that stage (absent or null for all). */
+/** `importLabel` is the bulk import whose contacts are listed instead of everyone; absent or null for none. */
 export type ContactsState = {
   query: string;
   open: ContactTarget | null;
@@ -22,6 +26,11 @@ export type ContactsState = {
   autoResearch?: boolean;
   high?: boolean;
   sort?: Sort;
+  flip?: boolean;
+  stage?: string | null;
+  importLabel?: string | null;
+  /** Desktop layout: the contacts an Ask answer listed, shown in place of the search list; absent or null for none. */
+  askList?: { title: string; contacts: ShownContact[] } | null;
 };
 export const EMPTY_CONTACTS: ContactsState = { query: "", open: null, draft: null };
 
@@ -45,6 +54,12 @@ const SORT_LABELS: { key: Sort; label: string }[] = [
   { key: "last", label: "Last action" },
   { key: "stage", label: "Stage" },
 ];
+// Which way each sort runs: as first chosen, and reversed.
+const SORT_WAYS: Record<Exclude<Sort, "recent">, [string, string]> = {
+  next: ["Soonest first", "Furthest out first"],
+  last: ["Most recent first", "Longest ago first"],
+  stage: ["First stage first", "Last stage first"],
+};
 const DUE_WORDS: Partial<Record<string, string>> = { overdue: "overdue", today: "today" };
 
 /** "5 Mar" this year, "5 Mar 2025" otherwise. Takes a YYYY-MM-DD day or an ISO time. */
@@ -94,6 +109,8 @@ export default function ContactsPanel({
   onAsk,
   onViewing,
   reloadSignal,
+  onPrepare,
+  onAddTodo,
 }: {
   estate: EstateInfo;
   state: ContactsState;
@@ -107,14 +124,25 @@ export default function ContactsPanel({
   onViewing?: (viewing: AskViewing | null) => void;
   /** A change to this number re-reads what is on screen: the open profile, or the list. */
   reloadSignal?: number;
+  /** Prepare me on a to-do shown on a profile. */
+  onPrepare?: (todo: Todo) => void;
+  /** Add to-do on a row of the Ask list; absent for a CRM without to-dos. */
+  onAddTodo?: (contact: ShownContact) => void;
 }) {
   const [hits, setHits] = useState<SiftHit[]>([]);
   const [total, setTotal] = useState<number | null>(null);
   const high = state.high === true;
   const sort: Sort = state.sort ?? "recent";
-  const sifted = high || sort !== "recent";
+  const flip = state.flip === true && sort !== "recent";
+  const stage = state.stage || null;
+  const sifted = high || sort !== "recent" || stage !== null;
   const [phase, setPhase] = useState<Phase>("loading");
   const [tick, setTick] = useState(0);
+  // The pipeline's bulk imports, for the Imports control; empty until known, and then there is no control.
+  const [imports, setImports] = useState<ImportInfo[]>([]);
+  // The pipeline's stages, for the Stage filter; they arrive with the imports.
+  const [stages, setStages] = useState<StageInfo[]>([]);
+  const importLabel = state.importLabel ?? null;
   // A fresh callback each render must not restart the search.
   const unauthorizedRef = useRef(onUnauthorized);
   unauthorizedRef.current = onUnauthorized;
@@ -127,19 +155,50 @@ export default function ContactsPanel({
     shownEstate.current = estate.key;
     setHits([]);
     setPhase("loading");
-    onChange((s) => withOpen(s, null));
+    onChange((s) => ({ ...withOpen(s, null), importLabel: null, askList: null, stage: null }));
   });
+
+  // The imports are asked for when the tab opens (and for another estate). A failure of any kind
+  // leaves the tab without the control; the list itself says when the CRM cannot be reached.
+  useEffect(() => {
+    let live = true;
+    setImports([]);
+    setStages([]);
+    void (async () => {
+      try {
+        const res = await loadImports(estate.key);
+        if (!live || res?.status !== 200 || !res.body) return;
+        if ("imports" in res.body && Array.isArray(res.body.imports)) setImports(res.body.imports);
+        if ("stages" in res.body && Array.isArray(res.body.stages)) setStages(res.body.stages);
+      } catch {
+        // no control
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [estate.key]);
   const q = state.query.trim();
   const searching = q.length >= 2;
-  const listing = state.open === null && !estateChanged;
-  const term = searching ? q : "";
+  // What an Ask answer listed stands in for the whole list: nothing is searched while it shows.
+  const askList = !estateChanged && state.askList ? state.askList : null;
+  const listing = state.open === null && !estateChanged && askList === null;
+  // One import's contacts stand in for the list of everyone; the search does not apply to them.
+  const importing = importLabel !== null && !estateChanged;
+  const term = searching && !importing ? q : "";
 
   useEffect(() => {
     if (!listing) return;
     let live = true; // a response for an older query (or after leaving the list) is dropped
     setPhase("loading");
+    const sift: Sift = { high, sort, ...(flip ? { flip } : {}), ...(stage !== null ? { stage } : {}) };
     const run = () =>
-      (sifted ? searchContacts(estate.key, term, { high, sort }) : searchContacts(estate.key, term)).then(
+      (importLabel !== null
+        ? loadImportContacts(estate.key, importLabel, sift)
+        : sifted
+          ? searchContacts(estate.key, term, sift)
+          : searchContacts(estate.key, term)
+      ).then(
         (res) => {
           if (!live) return;
           if (res.status === 401) return unauthorizedRef.current();
@@ -160,7 +219,11 @@ export default function ContactsPanel({
       clearTimeout(timer);
     };
     // reloadSignal: a change confirmed in Ask makes the rows (stage, next and last action) stale.
-  }, [estate.key, term, tick, listing, high, sort, sifted, reloadSignal]);
+  }, [estate.key, term, tick, listing, high, sort, flip, stage, sifted, reloadSignal, importLabel]);
+
+  const stageName = stage === null ? null : (stages.find((s) => s.key === stage)?.label ?? stageLabel(stage));
+  // The empty list says what was asked for: "No high-priority contacts in Lead match ...".
+  const none = `No ${high ? "high-priority " : ""}contacts${stageName ? ` in ${stageName}` : ""}`;
 
   const rows = estateChanged ? [] : hits;
   if (state.open && !estateChanged) {
@@ -175,6 +238,7 @@ export default function ContactsPanel({
         onUnauthorized={onUnauthorized}
         onLoadFailed={() => onChange((s) => (s.autoResearch ? { ...s, autoResearch: false } : s))}
         reloadSignal={reloadSignal}
+        onPrepare={onPrepare}
         onLoaded={(p) => onViewing?.(p ? { target: open, name: p.name, company: p.kind === "person" ? p.company : null } : null)}
         actions={(profile, reload, setViewBusy, stagePick) => (
           <ProfileActions
@@ -197,8 +261,30 @@ export default function ContactsPanel({
     );
   }
 
+  if (askList) {
+    return (
+      <div className="flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <AskList
+          title={askList.title}
+          contacts={askList.contacts}
+          onOpen={(target) => onChange((s) => withOpen(s, target))}
+          onAddTodo={onAddTodo}
+          onClose={() => onChange((s) => ({ ...s, askList: null }))}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      {importing ? (
+        <div className="flex flex-col gap-2">
+          <p role="status" className="break-words px-1 text-[16px] font-medium text-neutral-900 dark:text-white">{`Showing: ${importLabel}`}</p>
+          <button type="button" className={secondaryButton} onClick={() => onChange((s) => ({ ...s, importLabel: null }))}>
+            Show all
+          </button>
+        </div>
+      ) : (
       <div className={`${card} flex items-center`}>
         <input
           type="text"
@@ -225,6 +311,7 @@ export default function ContactsPanel({
           </button>
         ) : null}
       </div>
+      )}
 
       <div className="flex flex-col gap-2">
         <button
@@ -233,12 +320,12 @@ export default function ContactsPanel({
           onClick={() => onChange((s) => ({ ...s, high: !high }))}
           className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl px-4 text-[16px] font-semibold ${
             high
-              ? "bg-[#0E7FA6] text-white dark:bg-[#6AE6FF] dark:text-[#04121A]"
+              ? "bg-ms-blue text-white dark:bg-ms-marigold dark:text-ms-on-marigold"
               : "bg-neutral-200/80 text-neutral-700 dark:bg-white/10 dark:text-neutral-200"
           }`}
         >
           <span>High priority</span>
-          <span aria-hidden="true" className="text-[14px] font-bold uppercase tracking-wide">
+          <span aria-hidden="true" className="text-[14px] font-bold">
             {high ? "On" : "Off"}
           </span>
         </button>
@@ -248,21 +335,72 @@ export default function ContactsPanel({
               key={o.key}
               type="button"
               aria-pressed={sort === o.key}
-              onClick={() => onChange((s) => ({ ...s, sort: o.key }))}
+              // The chosen sort tapped again runs the other way; another sort starts its usual way.
+              onClick={() => onChange((s) => ({ ...s, sort: o.key, flip: o.key !== "recent" && (s.sort ?? "recent") === o.key ? !s.flip : false }))}
               className={`min-h-[44px] rounded-lg px-1 text-[14px] font-semibold leading-tight ${
                 sort === o.key
-                  ? "bg-white text-neutral-900 shadow-sm dark:bg-[#1F3A4A] dark:text-white"
+                  ? "bg-white text-neutral-900 shadow-sm dark:bg-ms-night-line dark:text-white"
                   : "text-neutral-600 dark:text-neutral-300"
               }`}
             >
               {o.label}
+              {sort === o.key && o.key !== "recent" ? (
+                <span aria-hidden="true" className="ml-1 text-ms-blue dark:text-ms-marigold">
+                  {(o.key === "last") === flip ? "↑" : "↓"}
+                </span>
+              ) : null}
             </button>
           ))}
         </div>
+        {sort !== "recent" ? (
+          <p className="px-1 text-[14px] text-neutral-600 dark:text-neutral-400">{`${SORT_WAYS[sort][flip ? 1 : 0]}. Tap again to reverse.`}</p>
+        ) : null}
+        {stages.length > 0 || stage !== null ? (
+          <div className={card}>
+            <label htmlFor="contacts-stage" className={fieldLabel}>
+              Stage
+            </label>
+            <select
+              id="contacts-stage"
+              value={stage ?? ""}
+              onChange={(e) => onChange((s) => ({ ...s, stage: e.target.value === "" ? null : e.target.value }))}
+              className={`${fieldInput} appearance-none`}
+            >
+              <option value="">All stages</option>
+              {/* The stage being shown is always a choice, even before the stages have loaded. */}
+              {stage !== null && !stages.some((s) => s.key === stage) ? <option value={stage}>{stageName}</option> : null}
+              {stages.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
+        {imports.length > 0 || importing ? (
+          <div className={card}>
+            <label htmlFor="contacts-import" className={fieldLabel}>
+              Imports
+            </label>
+            <select
+              id="contacts-import"
+              value={importing ? importLabel : ""}
+              onChange={(e) => onChange((s) => ({ ...s, importLabel: e.target.value === "" ? null : e.target.value, query: "" }))}
+              className={`${fieldInput} appearance-none`}
+            >
+              <option value="">All contacts</option>
+              {/* The import being shown is always a choice, even before the list of imports has loaded. */}
+              {importing && !imports.some((i) => i.label === importLabel) ? <option value={importLabel}>{importLabel}</option> : null}
+              {imports.map((i) => (
+                <option key={i.label} value={i.label}>{`${i.label} (${i.count})`}</option>
+              ))}
+            </select>
+          </div>
+        ) : null}
       </div>
 
-      {!searching && !sifted ? (
-        <h2 className="px-1 text-sm font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+      {!searching && !sifted && !importing ? (
+        <h2 className="px-1 text-sm font-semibold text-neutral-500 dark:text-neutral-400">
           Recent
         </h2>
       ) : null}
@@ -283,13 +421,13 @@ export default function ContactsPanel({
         </p>
       ) : phase === "ready" && rows.length === 0 ? (
         <p className="px-1 text-neutral-500 dark:text-neutral-400">
-          {high
-            ? searching
-              ? `No high-priority contacts match "${q}".`
-              : "No high-priority contacts."
+          {importing
+            ? `${none} in this import.`
             : searching
-              ? `No contacts match "${q}".`
-              : "No contacts yet."}
+              ? `${none} match "${q}".`
+              : high || stage !== null
+                ? `${none}.`
+                : "No contacts yet."}
         </p>
       ) : (
         <ul className={`${card} divide-y divide-black/5 overflow-hidden dark:divide-white/10 ${phase === "loading" ? "opacity-60" : ""}`}>
@@ -303,7 +441,7 @@ export default function ContactsPanel({
                   <span className="flex items-center gap-2">
                     <span className="break-words text-[17px] font-semibold text-neutral-900 dark:text-white">{hit.name}</span>
                     {hit.work?.priority === "high" ? (
-                      <span className="shrink-0 rounded-full bg-[#0E7FA6] px-2 py-0.5 text-[12px] font-bold uppercase tracking-wide text-white dark:bg-[#6AE6FF] dark:text-[#04121A]">
+                      <span className="shrink-0 rounded-full bg-ms-blue px-2 py-0.5 text-[12px] font-bold text-white dark:bg-ms-marigold dark:text-ms-on-marigold">
                         High
                       </span>
                     ) : null}
@@ -339,7 +477,9 @@ export default function ContactsPanel({
         </ul>
       )}
       {phase === "ready" && total !== null && total > rows.length && rows.length > 0 ? (
-        <p className="px-1 text-[14px] text-neutral-600 dark:text-neutral-400">{`Showing ${rows.length} of ${total}. Search to find the rest.`}</p>
+        <p className="px-1 text-[14px] text-neutral-600 dark:text-neutral-400">
+          {importing ? `Showing the first ${rows.length} of ${total}.` : `Showing ${rows.length} of ${total}. Search to find the rest.`}
+        </p>
       ) : null}
     </div>
   );

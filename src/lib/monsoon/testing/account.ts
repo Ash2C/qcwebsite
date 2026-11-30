@@ -11,7 +11,8 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { Client } from "pg";
 import { vi } from "vitest";
 import type { Account, PipelineInfo } from "../accounts/account";
-import { NotConnected } from "../accounts/not-connected";
+import type { Viewer } from "../todos";
+import { NotConnected, TrialPaused } from "../accounts/not-connected";
 
 type Refusal = () => Response;
 
@@ -26,18 +27,27 @@ export type FakeAccountOptions = {
   pipelines?: PipelineInfo[];
   /** Passed to every withDb callback (for a connected pipeline). */
   db?: unknown;
-  /** Returned by anthropic(). Without it anthropic() throws NotConnected. */
+  /** Returned by anthropic() once beginAi() has been awaited. Without it anthropic() throws NotConnected. */
   claude?: unknown;
   model?: string;
   /** Whether this person may change the Claude key (default false). */
   canChangeKey?: boolean;
+  /** Owner keys of the customer's active people (default: only this person, so a solo account). */
+  people?: string[];
 };
 
 export function fakeAccount(over: FakeAccountOptions = {}): Account {
   const pipelines = over.pipelines ?? [{ key: "main", label: "Main", defaultRole: "investor", connected: true }];
   const model = over.model ?? "claude-haiku-5-5";
   const pipeline = (key: unknown) => (typeof key === "string" ? pipelines.find((p) => p.key === key) : undefined);
+  // Like the real account: no Claude client before the AI gate. A route that forgets the gate fails its tests.
+  let began = false;
   return {
+    async viewer(): Promise<Viewer> {
+      const ownerKey = (over.person?.ownerKey ?? "VF") as string;
+      const keys = [...new Set([ownerKey, ...(over.people ?? [])])];
+      return { ownerKey, appOwnerKeys: keys, solo: keys.length === 1 };
+    },
     customer: { id: "00000000-0000-4000-8000-000000000001", code: "test-co", name: "Test Co", model, ...over.customer },
     person: { id: "00000000-0000-4000-8000-000000000002", name: "Vincent", ownerKey: "VF", ...over.person },
     pipelines,
@@ -46,14 +56,22 @@ export function fakeAccount(over: FakeAccountOptions = {}): Account {
       if (!pipeline(key)?.connected) throw new NotConnected("Pipeline");
       return fn(over.db as Client);
     },
+    beginAi: vi.fn(async () => {
+      began = true;
+    }),
     anthropic() {
+      if (!began) throw new Error("beginAi() was not awaited before anthropic()");
       if (over.claude === undefined) throw new NotConnected("Claude key");
       return over.claude as Anthropic;
     },
     model: () => model,
     record: vi.fn(async () => undefined),
+    countInLastDay: vi.fn(async () => 0),
+    reserveSpeak: vi.fn(async () => true),
+    feedback: vi.fn(async () => true),
     canChangeKey: over.canChangeKey ?? false,
     noteClaude: vi.fn(async () => undefined),
+    aiError: vi.fn((err: unknown) => err),
   };
 }
 
@@ -72,6 +90,7 @@ export function signOut(refusal: Refusal = unauthorized): void {
 export function mockRequireAccount() {
   return {
     NotConnected,
+    TrialPaused,
     CRM_SCHEMA_VERSION: 1,
     requireAccount: vi.fn(async (_request: Request) =>
       typeof current === "function"

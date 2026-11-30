@@ -46,13 +46,13 @@ export default function UpdateBanner({ mine = MINE }: { mine?: string }) {
   return (
     <div
       role="status"
-      className="sticky top-0 z-20 flex items-center justify-between gap-3 bg-[#0E7FA6] px-4 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] text-white dark:bg-[#123847]"
+      className="sticky top-0 z-20 flex items-center justify-between gap-3 bg-ms-blue px-4 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] text-white dark:bg-ms-night-line"
     >
       <span className="text-[15px] font-medium">A new version of Monsoon is ready.</span>
       <button
         type="button"
         onClick={() => window.location.reload()}
-        className="min-h-[44px] shrink-0 rounded-xl bg-white px-4 text-[15px] font-semibold text-[#0B4F68]"
+        className="min-h-[44px] shrink-0 rounded-xl bg-white px-4 text-[15px] font-semibold text-ms-blue"
       >
         Update
       </button>

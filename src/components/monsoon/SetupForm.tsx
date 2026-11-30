@@ -68,7 +68,7 @@ export default function SetupForm({ token }: { token: string }) {
       {message && (
         <p
           role={message.ok ? "status" : "alert"}
-          className={`text-[17px] font-medium ${message.ok ? "text-[#0E7FA6] dark:text-[#6AE6FF]" : "text-red-600 dark:text-red-400"}`}
+          className={`text-[17px] font-medium ${message.ok ? "text-ms-blue dark:text-ms-marigold" : "text-red-600 dark:text-red-400"}`}
         >
           {message.text}
         </p>

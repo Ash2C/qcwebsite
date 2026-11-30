@@ -1,11 +1,26 @@
-// The assistant's toolbox: twelve fixed tools. Eight read the CRM; three only prepare a change and
-// return a signed proposal; one offers research, which the user starts with a button. Nothing in this
+// The assistant's toolbox: twelve fixed tools, and six more to-do tools on a CRM with the to-do table.
+// Eight of the twelve read the CRM; three only prepare a change and return a signed proposal; one
+// offers research, which the user starts with a button. The six: two read to-dos and nudges, four
+// prepare a to-do change. Nothing in this
 // file writes to the database, searches the web or calls a model.
+// A person who has connected their own Granola key gets three more, which only read their meetings
+// through the Granola client. They exist for nobody else: not in the list sent to the model and not
+// in runTool.
+// The Gmail owner, with a Gmail link for the pipeline Ask is open on, gets three email tools (search,
+// read a thread, save a draft; never send). They are made per request by gmail/ask-tools.ts and run
+// through the same runTool; for everyone else they do not exist either.
+import { BULK_TODO_TOOLS, BULK_TOOLS, runBulkTool, type BulkGroup } from "./bulk";
+import { SHOW_NAMES, SHOW_TODO_TOOLS, SHOW_TOOLS, runShowTool, type AnyToolDef, type View } from "./show";
 import type { ClientBase } from "pg";
+import { GMAIL_TOOL_NAMES, type GmailAsk } from "../gmail/ask-tools";
 import { DETAIL_LABELS, proposeDetails, type DetailInput } from "../details";
+import { GRANOLA_TIMEOUT_MS, getGranolaNote, searchGranolaNotes, searchGranolaTranscripts, type GranolaFailure } from "../granola/client";
+import { listNudges, type Nudge } from "../nudges";
 import { readSubject } from "../research-subject";
-import { proposeNote, proposeStage, type Target } from "./actions";
+import { listTodos, type TodoContact, type Viewer } from "../todos";
+import { proposeNote, proposeStage, resolve, type Target } from "./actions";
 import type { DetailField, SignedProposal } from "./proposal";
+import { proposeAddTodo, proposeCompleteTodo, proposeDropTodo, proposeMoveTodo } from "./todo-actions";
 import {
   chaseList,
   findContacts,
@@ -26,6 +41,13 @@ import {
  * and on a person filed under their company, never on a person with their own pipeline entry.
  */
 export type Ref = { memberId: string; name: string; company: string | null; kind: MemberKind; personId?: string; orgId?: string };
+/** The signed-in person's own Granola key, and where a refusal of it is reported. */
+export type GranolaAccess = {
+  key: string;
+  onStatus?: (status: "key_rejected" | "no_access") => void;
+  /** Set once Granola fails to answer in this request; later meeting calls then skip it. */
+  down?: boolean;
+};
 export type ToolContext = {
   db: ClientBase;
   /** The signed-in customer's id; every proposal is bound to it. Never from a request body. */
@@ -38,12 +60,21 @@ export type ToolContext = {
   nowMs: number;
   /** Milliseconds left in the request; bounds each query's statement timeout. */
   remainingMs?: () => number;
+  /** Set only when the person has a Granola key on file; without it the meeting tools do not exist. */
+  granola?: GranolaAccess;
+  /** Set only when the CRM has the to-do table; without it the six to-do tools do not exist. */
+  todos?: { viewer: Viewer };
+  /** Set only for a request from the desktop layout; without it the show tools do not exist. */
+  show?: boolean;
+  /** Set only for the Gmail owner with a link for this pipeline; without it the email tools do not exist. */
+  gmail?: GmailAsk;
 };
 /** An offer to research one person; the user runs it from the profile. */
 export type ResearchOffer = { personId: string; name: string; company: string | null };
-export type ToolOutcome = { result: unknown; refs: Ref[]; proposal?: SignedProposal; research?: ResearchOffer };
+/** `view`: what a show tool put in the left pane of the screen. `bulk`: one change prepared for several contacts. */
+export type ToolOutcome = { result: unknown; refs: Ref[]; proposal?: SignedProposal; research?: ResearchOffer; view?: View; bulk?: BulkGroup };
 
-type Prop = { type: "string" | "integer"; description: string; enum?: string[] };
+type Prop = { type: "string" | "integer"; description: string; enum?: string[]; allowBlank?: boolean };
 export type ToolDef = {
   name: string;
   description: string;
@@ -51,6 +82,11 @@ export type ToolDef = {
 };
 
 const DUE = ["overdue", "today", "week", "later", "undated", "none"];
+const TODO_DUE = ["overdue", "today", "week", "later", "undated"];
+/** The most characters of one tool result the loop passes on; a bigger one is replaced by an error. */
+export const MAX_RESULT_CHARS = 24_000;
+// What list_todos fills with rows: well under the limit, leaving room for the totals and the note.
+const TODO_BUDGET = MAX_RESULT_CHARS - 5_000;
 const MEMBER_ID: Prop = { type: "string", description: "A member id taken from an earlier tool result." };
 const PERSON_ID: Prop = { type: "string", description: "A person id taken from an earlier tool result." };
 const ORG_ID: Prop = { type: "string", description: "A company id (orgId) taken from an earlier tool result." };
@@ -85,12 +121,15 @@ export const TOOLS: ToolDef[] = [
   ),
   tool(
     "list_pipeline",
-    "List pipeline members, at most 50, optionally filtered by stage key, role key, owner key or due bucket. Use it for questions about who is in a stage, role or due window.",
+    "List pipeline members, at most 50, optionally filtered by stage key, role key, owner key, due bucket, priority, how long they have been quiet, or having no open to-do. Each row carries its priority and last action. Use it for questions about who is in a stage, role or due window, and use priority, quiet_days and no_todo to find who needs attention.",
     {
       stage: { type: "string", description: "A stage key." },
       role: { type: "string", description: "A role key." },
       owner: { type: "string", description: "An owner key." },
       due: { type: "string", description: "A due bucket.", enum: DUE },
+      priority: { type: "string", description: "A priority; none means no priority set.", enum: ["high", "medium", "low", "none"] },
+      quiet_days: { type: "integer", description: "Only members with no logged contact in at least this many days (never contacted counts)." },
+      no_todo: { type: "string", description: "Pass yes for only members with no open to-do. Works only where the CRM has to-dos.", enum: ["yes"] },
     },
   ),
   tool("pipeline_summary", "Count pipeline members by stage, role and due bucket. Use it for how-many and overview questions.", {}),
@@ -152,9 +191,121 @@ export const TOOLS: ToolDef[] = [
   ),
 ];
 
-const SCHEMAS = new Map(TOOLS.map((t) => [t.name, t.input_schema]));
+const MEETING_ID: Prop = { type: "string", description: "A meeting id taken from an earlier meeting tool result." };
+const PARTICIPANT: Prop = {
+  type: "string",
+  description: "A name, email address, company or email domain of someone invited to the meeting.",
+};
+const FROM_DATE: Prop = { type: "string", description: "Only meetings on or after this day, written YYYY-MM-DD." };
+const TO_DATE: Prop = { type: "string", description: "Only meetings on or before this day, written YYYY-MM-DD." };
+
+/** Offered only to a person with a Granola key on file. They read that person's meetings and nothing else. */
+export const GRANOLA_TOOLS: ToolDef[] = [
+  tool(
+    "search_meetings",
+    "Search the user's own Granola meeting notes by topic, participant or date. Returns at most 10 meetings with id, title and date. Use it when the user asks about a meeting or a call, or about what was discussed or agreed.",
+    {
+      keywords: { type: "string", description: "Words or short phrases to look for in meeting notes, separated by commas; at most five." },
+      participant: PARTICIPANT,
+      from_date: FROM_DATE,
+      to_date: TO_DATE,
+    },
+  ),
+  tool(
+    "get_meeting",
+    "Get one Granola meeting: its title, date, attendees, summary and a link. Use it after a search to read what a meeting was about.",
+    { meeting_id: MEETING_ID },
+    ["meeting_id"],
+  ),
+  tool(
+    "search_meeting_transcripts",
+    "Find where given words were said in the user's Granola meeting transcripts. Returns at most 10 meetings, each with short matching passages. Use it for what was actually said: a number, a name, a reason or a commitment.",
+    {
+      keywords: { type: "string", description: "Words or short phrases likely to have been spoken, separated by commas; at most five." },
+      participant: PARTICIPANT,
+      meeting_id: MEETING_ID,
+      from_date: FROM_DATE,
+      to_date: TO_DATE,
+    },
+    ["keywords"],
+  ),
+];
+const GRANOLA_NAMES = new Set(GRANOLA_TOOLS.map((t) => t.name));
+const WITH_GRANOLA: ToolDef[] = [...TOOLS, ...GRANOLA_TOOLS];
+
+/**
+ * The tools sent to the model: the twelve, plus the three meeting tools with a Granola key, plus
+ * the six to-do tools when the CRM has the to-do table. Ask has no other way to change a to-do or a
+ * next action, so the model never has two ways to do the same thing.
+ */
+export function toolsFor(granola: boolean, todos = false, show = false, gmail?: GmailAsk): (ToolDef | AnyToolDef)[] {
+  const base = granola && todos ? WITH_BOTH : granola ? WITH_GRANOLA : todos ? WITH_TODOS : TOOLS;
+  // The desktop layout only: the tools that put something in the left pane, and the one that
+  // prepares a change for several contacts at once.
+  const withShow = show ? [...base, ...SHOW_TOOLS, ...(todos ? SHOW_TODO_TOOLS : []), ...(todos ? BULK_TODO_TOOLS : BULK_TOOLS)] : base;
+  // The Gmail owner only: the three email tools, last, so every other list is unchanged.
+  return gmail ? [...withShow, ...gmail.tools] : withShow;
+}
+
+const TODO_ID: Prop = { type: "string", description: "A to-do id taken from a list_todos result." };
+
+/** Offered only when the CRM has the to-do table. Two read the viewer's to-dos; four prepare a change. */
+export const TODO_TOOLS: ToolDef[] = [
+  tool(
+    "list_todos",
+    "List the user's open to-dos, at most 50, in due order, each with its id, due date, due bucket (overdue, today, week, later, undated), how many times it was moved, and its contact with stage, priority and last contact. Optionally only one due bucket, or only one contact's to-dos. Use it for what the user has to do.",
+    { due: { type: "string", description: "A due bucket.", enum: TODO_DUE }, member_id: MEMBER_ID, person_id: PERSON_ID },
+  ),
+  tool(
+    "list_nudges",
+    "List contacts that need a next step: those with no open to-do, and important contacts who have gone quiet. Both lists with totals. Use it after list_todos for what to do today, or when asked who needs attention.",
+    {},
+  ),
+  tool(
+    "propose_todo",
+    "Prepare adding a to-do for the user to confirm. Nothing is saved until the user confirms. Use it only when the user asks in their current message to add a to-do or reminder. Give member_id or person_id when it is about a contact.",
+    {
+      title: { type: "string", description: "What to do, 1 to 300 characters." },
+      due_date: { type: "string", description: "The due day, written YYYY-MM-DD. Leave it out for no date.", allowBlank: true },
+      member_id: MEMBER_ID,
+      person_id: PERSON_ID,
+    },
+    ["title"],
+  ),
+  tool(
+    "propose_complete_todo",
+    "Prepare ticking a to-do off for the user to confirm, with an optional outcome. Nothing changes until the user confirms. Use it only when the user asks in their current message to tick off or complete a to-do.",
+    { todo_id: TODO_ID, outcome: { type: "string", description: "What came of it, up to 2,000 characters. Leave it out for none." } },
+    ["todo_id"],
+  ),
+  tool(
+    "propose_move_todo",
+    "Prepare moving a to-do to another day for the user to confirm. Nothing changes until the user confirms. Use it only when the user asks in their current message to move, postpone or reschedule a to-do.",
+    {
+      todo_id: TODO_ID,
+      due_date: { type: "string", description: "The new due day, written YYYY-MM-DD. An empty string clears the date.", allowBlank: true },
+    },
+    ["todo_id", "due_date"],
+  ),
+  tool(
+    "propose_drop_todo",
+    "Prepare dropping a to-do (it no longer needs doing) for the user to confirm. Nothing changes until the user confirms. Use it only when the user asks in their current message to drop or cancel a to-do.",
+    { todo_id: TODO_ID },
+    ["todo_id"],
+  ),
+];
+const TODO_NAMES = new Set(TODO_TOOLS.map((t) => t.name));
+const WITH_TODOS: ToolDef[] = [...TOOLS, ...TODO_TOOLS];
+const WITH_BOTH: ToolDef[] = [...TOOLS, ...GRANOLA_TOOLS, ...TODO_TOOLS];
+
+const SCHEMAS = new Map(WITH_BOTH.map((t) => [t.name, t.input_schema]));
+const DATE_KEYS = new Set(["from_date", "to_date"]);
+const isDay = (v: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`));
 
 const FAILED = "That lookup failed.";
+const GMAIL_NAMES: ReadonlySet<string> = new Set(GMAIL_TOOL_NAMES);
+const GMAIL_FAILED = "Gmail could not be reached.";
+const MAX_GMAIL_MS = 8_000; // each email tool call, and never more than the request has left
 const fail = (error: string): ToolOutcome => ({ result: { error }, refs: [] });
 
 /** Hand validation against the tool's schema: required keys present, types right, enums respected. */
@@ -172,9 +323,13 @@ function validate(name: string, input: unknown): { ok: true; args: Record<string
     }
     if (prop.type === "string") {
       if (typeof v !== "string") return { ok: false, error: `${key} must be a string.` };
-      if (schema.required.includes(key) && v.trim() === "") return { ok: false, error: `${key} must not be empty.` };
+      if (schema.required.includes(key) && !prop.allowBlank && v.trim() === "") return { ok: false, error: `${key} must not be empty.` };
       if (v.length > 4000) return { ok: false, error: `${key} is too long.` };
       if (prop.enum && !prop.enum.includes(v)) return { ok: false, error: `${key} must be one of: ${prop.enum.join(", ")}.` };
+      if (DATE_KEYS.has(key)) {
+        if (v.trim() === "") continue; // a blank date is a date left out
+        if (!isDay(v)) return { ok: false, error: `${key} must be a date written YYYY-MM-DD.` };
+      }
     } else if (typeof v !== "number" || !Number.isInteger(v)) {
       return { ok: false, error: `${key} must be a whole number.` };
     }
@@ -232,6 +387,18 @@ export function extractRefs(result: unknown): Ref[] {
 
 function describeChange(p: SignedProposal): string {
   const x = p.proposal;
+  if (x.kind === "add_todo") {
+    const who = x.memberName ? ` for ${x.about ? `${x.about} (${x.memberName})` : x.memberName}` : "";
+    return clip(`Add a to-do${who}: ${x.title}${x.dueDate ? ` (due ${x.dueDate})` : ""}`, 600) as string;
+  }
+  if (x.kind === "complete_todo") {
+    return clip(`Tick off the to-do "${x.title}"${x.memberName ? ` for ${x.memberName}` : ""}${x.outcome ? `, outcome: ${x.outcome}` : ""}`, 600) as string;
+  }
+  if (x.kind === "move_todo") {
+    const to = x.toDate ? `to ${x.toDate}` : "to no date";
+    return clip(`Move the to-do "${x.title}"${x.memberName ? ` for ${x.memberName}` : ""} from ${x.fromDate ?? "no date"} ${to}`, 600) as string;
+  }
+  if (x.kind === "drop_todo") return clip(`Drop the to-do "${x.title}"${x.memberName ? ` for ${x.memberName}` : ""}`, 600) as string;
   if (x.kind === "update_details") {
     const list = x.changes.map((c) => `${DETAIL_LABELS[c.field]}: ${c.from ?? "(empty)"} → ${c.to ?? "(empty)"}`).join("; ");
     return clip(`Update the details of ${x.targetName}: ${list}`, 600) as string;
@@ -294,6 +461,10 @@ async function dispatch(ctx: ToolContext, name: string, a: Record<string, string
       return read(r ?? { error: "No such person." });
     }
     case "list_pipeline": {
+      if (a.quiet_days !== undefined && ((a.quiet_days as number) < 1 || (a.quiet_days as number) > 3650)) {
+        return fail("quiet_days must be between 1 and 3650.");
+      }
+      if (a.no_todo === "yes" && !ctx.todos) return fail("This CRM has no to-dos.");
       const r = await listPipeline(
         db,
         {
@@ -301,6 +472,9 @@ async function dispatch(ctx: ToolContext, name: string, a: Record<string, string
           ...(a.role !== undefined ? { role: a.role as string } : {}),
           ...(a.owner !== undefined ? { owner: a.owner as string } : {}),
           ...(a.due !== undefined ? { due: a.due as "overdue" } : {}),
+          ...(a.priority !== undefined ? { priority: a.priority as "high" } : {}),
+          ...(a.quiet_days !== undefined ? { quietDays: a.quiet_days as number } : {}),
+          ...(a.no_todo === "yes" ? { noTodo: true } : {}),
         },
         today,
         opts,
@@ -394,12 +568,246 @@ async function dispatch(ctx: ToolContext, name: string, a: Record<string, string
   }
 }
 
+const TODO_ROWS = 50;
+
+/** A contact as the model reads it. A person filed under a company is named by the person, with the company beside. */
+function contactRow(c: TodoContact): Record<string, unknown> {
+  const filed = c.aboutPersonId !== null && c.aboutName !== null;
+  return {
+    memberId: c.memberId,
+    memberKind: c.memberKind,
+    name: filed ? c.aboutName : c.name,
+    company: filed ? c.name : c.company,
+    personId: filed ? c.aboutPersonId : c.personId,
+    ...(c.memberKind === "company" && !filed && c.orgId ? { orgId: c.orgId } : {}),
+    stage: c.stageLabel,
+    priority: c.priority,
+    lastContact: c.lastAction ? `${c.lastAction.kind} ${c.lastAction.at.slice(0, 10)}` : "never",
+  };
+}
+
+const nudgeRow = (n: Nudge): Record<string, unknown> => ({ ...contactRow(n.contact), reason: n.kind, quietDays: n.quietDays });
+
+/** The six to-do tools. They read the viewer's to-dos or prepare a signed proposal; nothing is written. */
+async function todoTool(ctx: ToolContext, viewer: Viewer, name: string, a: Record<string, string | number>): Promise<ToolOutcome> {
+  const { db, today } = ctx;
+  const bind = { customer: ctx.customerId, estate: ctx.estate };
+  const opts = ctx.remainingMs ? { timeoutMs: Math.max(1000, ctx.remainingMs() - 3000) } : undefined;
+  const read = (result: unknown): ToolOutcome => ({ result, refs: extractRefs(result) });
+  const target: Target = {
+    ...(typeof a.member_id === "string" ? { memberId: a.member_id } : {}),
+    ...(typeof a.person_id === "string" ? { personId: a.person_id } : {}),
+  };
+  const hasTarget = target.memberId !== undefined || target.personId !== undefined;
+  const text = (key: string): string | null => (typeof a[key] === "string" && (a[key] as string).trim() !== "" ? (a[key] as string).trim() : null);
+  const proposed = (r: Awaited<ReturnType<typeof proposeAddTodo>>): ToolOutcome => {
+    if (!r.ok) return fail(r.reason);
+    return {
+      result: { status: "shown to the user for confirmation; not done yet", change: describeChange(r.signed) },
+      refs: [],
+      proposal: r.signed,
+    };
+  };
+  switch (name) {
+    case "list_todos": {
+      let memberId: string | undefined;
+      let aboutOnly: string | undefined;
+      if (hasTarget) {
+        const found = await resolve(db, target);
+        if (!found.ok) return fail(found.reason);
+        memberId = found.member.memberId;
+        if (found.member.about !== null && typeof target.personId === "string") aboutOnly = target.personId;
+      }
+      const { open } = await listTodos(db, viewer, today, { ...(memberId ? { memberId } : {}), ...opts });
+      const rows = open.filter(
+        (t) => (a.due === undefined || t.due === a.due) && (aboutOnly === undefined || t.contact?.aboutPersonId === aboutOnly),
+      );
+      // Overdue first, then today: the ones the user needs when the list is cut. Stable within a bucket.
+      const rank = (d: string) => (d === "overdue" ? 0 : d === "today" ? 1 : 2);
+      const ordered = rows.map((t, i) => ({ t, i })).sort((x, y) => rank(x.t.due) - rank(y.t.due) || x.i - y.i).map((x) => x.t);
+      // Rows are added until the next would pass the budget, so the result always fits the loop's limit.
+      const shown: unknown[] = [];
+      let size = 0;
+      for (const t of ordered.slice(0, TODO_ROWS)) {
+        const row = slim({
+          id: t.id,
+          title: t.title,
+          dueDate: t.dueDate,
+          due: t.due,
+          ...(t.movedCount > 0 ? { movedCount: t.movedCount } : {}),
+          ...(t.contact ? contactRow(t.contact) : {}),
+        });
+        const chars = JSON.stringify(row).length + 1;
+        if (size + chars > TODO_BUDGET) break;
+        size += chars;
+        shown.push(row);
+      }
+      return read({
+        todos: shown,
+        total: rows.length,
+        ...(rows.length > shown.length ? { note: `Showing the first ${shown.length} of ${rows.length}; ${rows.length - shown.length} not shown.` } : {}),
+      });
+    }
+    case "list_nudges": {
+      const r = await listNudges(db, viewer, today, opts);
+      return read({
+        noNextStep: slim(r.noNextStep.map(nudgeRow)),
+        quiet: slim(r.quiet.map(nudgeRow)),
+        noNextStepTotal: r.noNextStepTotal,
+        quietTotal: r.quietTotal,
+      });
+    }
+    case "propose_todo":
+      return proposed(await proposeAddTodo(db, bind, hasTarget ? target : undefined, a.title as string, text("due_date"), ctx.nowMs));
+    case "propose_complete_todo":
+      return proposed(await proposeCompleteTodo(db, bind, viewer, a.todo_id as string, text("outcome"), ctx.nowMs));
+    case "propose_move_todo":
+      return proposed(await proposeMoveTodo(db, bind, viewer, a.todo_id as string, text("due_date"), ctx.nowMs));
+    case "propose_drop_todo":
+      return proposed(await proposeDropTodo(db, bind, viewer, a.todo_id as string, ctx.nowMs));
+    default:
+      return fail("Unknown tool.");
+  }
+}
+
+const GRANOLA_REFUSED = "The Granola key was refused.";
+const GRANOLA_DOWN = "Granola could not be reached.";
+const NO_MEETING = "No such meeting.";
+const MAX_KEYWORDS = 5;
+const MAX_KEYWORD_CHARS = 100;
+// Ten meetings of three passages always fit the loop's cap on one result.
+const PASSAGES_PER_MEETING = 3;
+
+/**
+ * The three meeting tools. They read the person's own Granola and nothing else: no CRM query, no
+ * contact refs, never a proposal. Every failure is a plain sentence the model can relay.
+ */
+async function meetingTool(ctx: ToolContext, granola: GranolaAccess, name: string, a: Record<string, string | number>): Promise<ToolOutcome> {
+  // A Granola that did not answer once is not waited on again in this request: the time is the CRM's.
+  if (granola.down) return fail(GRANOLA_DOWN);
+  // Eight seconds, or what is left of the request less three; with none left the client asks nothing.
+  const opts = { timeoutMs: Math.min(GRANOLA_TIMEOUT_MS, (ctx.remainingMs ? ctx.remainingMs() : Infinity) - 3000) };
+  const given = (key: string): string | undefined => {
+    const v = a[key];
+    return typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
+  };
+  const keywords = (given("keywords") ?? "")
+    .split(",")
+    .map((k) => k.trim().slice(0, MAX_KEYWORD_CHARS))
+    .filter((k) => k !== "")
+    .slice(0, MAX_KEYWORDS);
+  const participant = given("participant");
+  const fromDate = given("from_date");
+  const toDate = given("to_date");
+  const filters = {
+    ...(participant !== undefined ? { participant } : {}),
+    ...(fromDate !== undefined ? { fromDate } : {}),
+    ...(toDate !== undefined ? { toDate } : {}),
+  };
+  /** `one`: the call named a single meeting, so "not found" is about that meeting. */
+  const refused = (failure: GranolaFailure, one: boolean): ToolOutcome => {
+    if (failure === "busy") {
+      granola.down = true;
+      return fail(GRANOLA_DOWN);
+    }
+    if (failure === "not_found") return fail(one ? NO_MEETING : GRANOLA_REFUSED);
+    try {
+      granola.onStatus?.(failure);
+    } catch {
+      // Recording the refusal is a courtesy to the person's page; it must not cost the answer.
+    }
+    return fail(GRANOLA_REFUSED);
+  };
+  const done = (result: Record<string, unknown>): ToolOutcome => ({ result: { source: "Granola", ...result }, refs: [] });
+
+  switch (name) {
+    case "search_meetings": {
+      const r = await searchGranolaNotes(granola.key, { ...(keywords.length > 0 ? { keywords } : {}), ...filters }, opts);
+      if (!r.ok) return refused(r.failure, false);
+      return done({ meetings: r.meetings.map((m) => ({ meeting_id: m.id, title: m.title, date: m.date })) });
+    }
+    case "get_meeting": {
+      const r = await getGranolaNote(granola.key, a.meeting_id as string, opts);
+      if (!r.ok) return refused(r.failure, true);
+      const n = r.note;
+      return done({
+        meeting: {
+          title: n.title,
+          date: n.date,
+          attendees: n.attendees.map((p) => ({ name: p.name, email: p.email })),
+          ...(n.moreAttendees > 0 ? { attendees_not_shown: n.moreAttendees } : {}),
+          summary: n.summary,
+          link: n.url,
+        },
+      });
+    }
+    case "search_meeting_transcripts": {
+      if (keywords.length === 0) return fail("keywords must not be empty.");
+      const meetingId = given("meeting_id");
+      const r = await searchGranolaTranscripts(
+        granola.key,
+        { keywords, ...(meetingId !== undefined ? { noteIds: [meetingId] } : {}), ...filters },
+        opts,
+      );
+      if (!r.ok) return refused(r.failure, meetingId !== undefined);
+      return done({
+        meetings: r.meetings.map((m) => ({
+          meeting_id: m.id,
+          title: m.title,
+          date: m.date,
+          passages: m.passages.slice(0, PASSAGES_PER_MEETING).map((p) => ({ text: p.text, start_time: p.start_time })),
+        })),
+      });
+    }
+    default:
+      return fail("Unknown tool.");
+  }
+}
+
 /** Runs one tool. Never throws; a failure is returned as `{ error }` and never carries the thrown message. */
 export async function runTool(ctx: ToolContext, name: string, input: unknown): Promise<ToolOutcome> {
+  // Without a key the meeting tools are not tools at all, whatever the model asks for.
+  const granola = GRANOLA_NAMES.has(name) ? (ctx.granola?.key ? ctx.granola : null) : undefined;
+  if (granola === null) return fail("Unknown tool.");
+  // Likewise the to-do tools exist only when the CRM has the to-do table.
+  if (TODO_NAMES.has(name) && !ctx.todos) return fail("Unknown tool.");
+  // The email tools exist only for the Gmail owner with a link (the route decides; see gmail/owner.ts).
+  // They check their own inputs, and never throw; a throw still comes back as a plain failure.
+  if (GMAIL_NAMES.has(name)) {
+    if (!ctx.gmail) return fail("Unknown tool.");
+    const left = ctx.remainingMs ? ctx.remainingMs() : MAX_GMAIL_MS;
+    try {
+      return { result: await ctx.gmail.run(name, input, Math.min(MAX_GMAIL_MS, left)), refs: [] };
+    } catch {
+      return fail(GMAIL_FAILED);
+    }
+  }
+  // The show tools exist only for the desktop layout (and the to-do one only with the to-do table).
+  // Their inputs hold lists, so they are checked by their own code, not by validate below.
+  if (SHOW_NAMES.has(name)) {
+    if (!ctx.show || (name === "show_todos" && !ctx.todos)) return fail("Unknown tool.");
+    try {
+      return await runShowTool(ctx, name, input);
+    } catch (err) {
+      console.error("monsoon: ask tool failed", name, err instanceof Error ? err.name : "error");
+      return fail(FAILED);
+    }
+  }
+  // Likewise the bulk change: desktop layout only, checked by its own code (its input holds a list).
+  if (name === "propose_bulk") {
+    if (!ctx.show) return fail("Unknown tool.");
+    try {
+      return await runBulkTool(ctx, input);
+    } catch (err) {
+      console.error("monsoon: ask tool failed", name, err instanceof Error ? err.name : "error");
+      return fail(FAILED);
+    }
+  }
   const v = validate(name, input);
   if (!v.ok) return fail(v.error);
   try {
-    return await dispatch(ctx, name, v.args);
+    if (TODO_NAMES.has(name) && ctx.todos) return await todoTool(ctx, ctx.todos.viewer, name, v.args);
+    return granola ? await meetingTool(ctx, granola, name, v.args) : await dispatch(ctx, name, v.args);
   } catch (err) {
     // Tool name, error name and a numeric code or status only: never the message or the arguments.
     const e = err as { code?: unknown; status?: unknown };

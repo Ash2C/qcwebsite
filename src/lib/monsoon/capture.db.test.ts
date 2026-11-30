@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { capture, type CaptureInput } from "./capture";
 import { ensureOwner } from "./owners";
-import { testDb } from "./testing/db";
+import { makeV1TestDb, testDb } from "./testing/db";
 
 function input(over: Partial<CaptureInput> = {}): CaptureInput {
   return { captureId: randomUUID(), name: "Jane Tan", role: "investor", ...over };
@@ -60,12 +60,12 @@ describe.skipIf(!testDb.available)("capture transaction (real Postgres)", () => 
     expect(c.person_id).toBe(r.person);
     expect(c.org_id).not.toBeNull();
     const t = (await db.query("SELECT * FROM touches")).rows[0];
-    expect(t).toMatchObject({ kind: "meeting", by_whom: "VF", summary: "Card captured in person: met at SFF" });
+    expect(t).toMatchObject({ kind: "meeting", by_whom: "VF", summary: "Added by hand: met at SFF" });
   });
 
-  it('touch summary without notes is exactly "Card captured in person"', async () => {
+  it('touch summary without notes is exactly "Added by hand"', async () => {
     await capture(db, input({ org: "Acme Capital" }), "VF");
-    expect(await touchSummaries()).toEqual(["Card captured in person"]);
+    expect(await touchSummaries()).toEqual(["Added by hand"]);
   });
 
   it("stores rawText and extracted on the capture row", async () => {
@@ -137,7 +137,7 @@ describe.skipIf(!testDb.available)("capture transaction (real Postgres)", () => 
       expect(r).toMatchObject({ outcome: "existing", org: "Acme Capital", filled: ["phone"] });
       expect(await count("orgs")).toBe(1);
       const s = await touchSummaries();
-      expect(s[s.length - 1]).toBe("Card captured in person (card shows Borealis Partners)");
+      expect(s[s.length - 1]).toBe("Added by hand (card shows Borealis Partners)");
     });
 
     it("different person creates a second one", async () => {
@@ -195,7 +195,7 @@ describe.skipIf(!testDb.available)("capture transaction (real Postgres)", () => 
       const id = await seed("jon@acme.com", true);
       const r = await capture(db, input({ name: "Jon Poe", email: "jon@acme.com", samePerson: id }), "VF");
       expect(r).toMatchObject({ outcome: "filed", name: "Jonathan Poe" });
-      expect(await touchSummaries()).toEqual(["Jonathan Poe: Card captured in person"]);
+      expect(await touchSummaries()).toEqual(["Jonathan Poe: Added by hand"]);
     });
 
     it("a stored email with no email on the card is invalid and writes nothing", async () => {
@@ -224,7 +224,7 @@ describe.skipIf(!testDb.available)("capture transaction (real Postgres)", () => 
 
   it("an odd kind such as toString falls back to the card wording", async () => {
     await capture(db, input({ kind: "toString" as unknown as "card" }), "VF");
-    expect(await touchSummaries()).toEqual(["Card captured in person"]);
+    expect(await touchSummaries()).toEqual(["Added by hand"]);
   });
 
   it("samePerson with a different name and a different email is invalid", async () => {
@@ -256,7 +256,7 @@ describe.skipIf(!testDb.available)("capture transaction (real Postgres)", () => 
       expect(await count("people")).toBe(1);
       expect(await count("members")).toBe(1);
       const t = (await db.query("SELECT member_id, summary FROM touches")).rows;
-      expect(t).toEqual([{ member_id: memberId, summary: "Omar Reyes: Card captured in person" }]);
+      expect(t).toEqual([{ member_id: memberId, summary: "Omar Reyes: Added by hand" }]);
       expect((await db.query("SELECT notes FROM members")).rows[0].notes).toBe("company note");
       const c = (await db.query("SELECT person_id, org_id FROM captures")).rows[0];
       expect(c.person_id).toBe((r as { person: string }).person);
@@ -273,7 +273,7 @@ describe.skipIf(!testDb.available)("capture transaction (real Postgres)", () => 
       expect(await count("people")).toBe(1);
       expect(await count("members")).toBe(1);
       const s = await touchSummaries();
-      expect(s[s.length - 1]).toBe("Omar Reyes: Badge captured in person: met at SFF");
+      expect(s[s.length - 1]).toBe("Omar Reyes: Added from a photo of a badge: met at SFF");
       expect((await db.query("SELECT notes FROM members")).rows[0].notes).toBe("company note");
     });
 
@@ -290,7 +290,7 @@ describe.skipIf(!testDb.available)("capture transaction (real Postgres)", () => 
       const r = await capture(db, input({ name: "Omar Reyes", org: "Northwind Capital" }), "VF");
       expect(r).toMatchObject({ outcome: "existing", role: "introducer" });
       expect((await db.query("SELECT member_id, summary FROM touches")).rows).toEqual([
-        { member_id: own.id, summary: "Card captured in person" },
+        { member_id: own.id, summary: "Added by hand" },
       ]);
     });
 
@@ -322,11 +322,11 @@ describe.skipIf(!testDb.available)("capture transaction (real Postgres)", () => 
   });
 
   it.each([
-    ["badge", "Badge captured in person"],
-    ["screen", "Captured from a screenshot"],
-    ["other", "Captured from a photo"],
-    ["card", "Card captured in person"],
-    [undefined, "Card captured in person"],
+    ["badge", "Added from a photo of a badge"],
+    ["screen", "Added from a screenshot"],
+    ["other", "Added from a photo"],
+    ["card", "Added from a photo of a business card"],
+    [undefined, "Added by hand"],
   ] as const)("timeline wording for kind %s", async (kind, text) => {
     await capture(db, input({ org: "Acme Capital", kind }), "VF");
     expect(await touchSummaries()).toEqual([text]);
@@ -408,5 +408,86 @@ describe.skipIf(!testDb.available)("capture transaction (real Postgres)", () => 
     expect(r.outcome).toBe("added");
     expect((await db.query("SELECT owner FROM members")).rows).toEqual([{ owner: "AB" }]);
     expect((await db.query("SELECT by_whom FROM touches")).rows).toEqual([{ by_whom: "AB" }]);
+  });
+
+  describe("offered to-dos", () => {
+    const offered = [
+      { title: "Send her the deck", due: "2026-12-01" },
+      { title: "Intro her to Sam", due: null },
+    ];
+    const todoRows = async () =>
+      (await db.query("SELECT t.title, t.due_date::text AS due, t.status, t.source, t.owner, t.member_id, t.about_person_id FROM todos t ORDER BY t.created_at, t.id")).rows;
+
+    it("writes them as open to-dos on the new contact's member, source notes, owned by the capture's owner", async () => {
+      const r = await capture(db, input({ org: "Acme Capital", todos: offered }), "VF");
+      expect(r.outcome).toBe("added");
+      const m = (await db.query("SELECT id, next_action, next_action_date::text AS d FROM members")).rows[0];
+      expect(await todoRows()).toEqual([
+        { title: "Send her the deck", due: "2026-12-01", status: "open", source: "notes", owner: "VF", member_id: m.id, about_person_id: null },
+        { title: "Intro her to Sam", due: null, status: "open", source: "notes", owner: "VF", member_id: m.id, about_person_id: null },
+      ]);
+      // The trigger sets the member's next action; no timeline entry beyond the meeting touch.
+      expect(m.next_action).toBe("Send her the deck");
+      expect(m.d).toBe("2026-12-01");
+      expect(await count("touches")).toBe(1);
+    });
+
+    it("sets about_person_id when the person sits under a member company", async () => {
+      const org = (
+        await db.query("INSERT INTO orgs (name, name_key, source) VALUES ('Northwind Capital', 'northwind capital', 'test') RETURNING id")
+      ).rows[0];
+      const memberId = (
+        await db.query("INSERT INTO members (org_id, role, stage, owner, source) VALUES ($1, 'investor', 'uncontacted', 'VF', 'test') RETURNING id", [org.id])
+      ).rows[0].id;
+      const r = await capture(db, input({ name: "Omar Reyes", org: "Northwind Capital", todos: [offered[0]] }), "VF");
+      expect(r.outcome).toBe("filed");
+      expect(await todoRows()).toEqual([
+        { title: "Send her the deck", due: "2026-12-01", status: "open", source: "notes", owner: "VF", member_id: memberId, about_person_id: (r as { person: string }).person },
+      ]);
+    });
+
+    it("writes none for a duplicate capture", async () => {
+      const i = input({ org: "Acme Capital", todos: [offered[0]] });
+      await capture(db, i, "VF");
+      expect((await capture(db, i, "VF")).outcome).toBe("duplicate");
+      expect(await count("todos")).toBe(1);
+    });
+
+    it("writes none when the capture is not saved", async () => {
+      const r = await capture(db, input({ role: "nope", todos: offered }), "VF");
+      expect(r.outcome).toBe("invalid");
+      expect(await count("todos")).toBe(0);
+    });
+
+    it("a failing to-do insert never loses the contact: the capture commits with no to-do", async () => {
+      // A real database error inside the transaction, with no trigger: every to-do row breaks a check.
+      await db.query("ALTER TABLE todos ADD CONSTRAINT no_todos_for_this_test CHECK (false) NOT VALID");
+      const logged: unknown[][] = [];
+      const spy = vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => void logged.push(a));
+      try {
+        const r = await capture(db, input({ org: "Acme Capital", todos: offered }), "VF");
+        expect(r.outcome).toBe("added");
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await counts()).toEqual([1, 1, 1, 1, 1]);
+      expect(await count("todos")).toBe(0);
+      expect((await db.query("SELECT next_action FROM members")).rows).toEqual([{ next_action: null }]);
+      // Only the error's name and code, never a title or the contact's details.
+      expect(logged).toEqual([["monsoon: capture to-dos skipped", "error", "23514"]]);
+    });
+
+    it("on a CRM still at schema version 1 the capture succeeds and writes none", async () => {
+      const v1 = makeV1TestDb("capture_v1");
+      await v1.reset();
+      const old = await v1.connect();
+      try {
+        const r = await capture(old, input({ org: "Acme Capital", todos: offered }), "VF");
+        expect(r.outcome).toBe("added");
+        expect((await old.query("SELECT count(*)::int AS n FROM members")).rows[0].n).toBe(1);
+      } finally {
+        await old.end();
+      }
+    });
   });
 });

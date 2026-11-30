@@ -4,7 +4,7 @@
   "start_url": "/monsoon",
   "scope": "/monsoon",
   "display": "standalone",
-  "background_color": "#07090C",
+  "background_color": "#0C1A33",
   "theme_color": "#FFFFFF",
   "icons": [
     {

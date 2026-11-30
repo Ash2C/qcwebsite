@@ -18,7 +18,36 @@ export type ActivityAction =
   | "replace"
   | "host"
   | "key"
+  | "profile"
+  | "granola"
+  | "google_link"
+  | "approve"
+  | "speak"
   | "gmail";
+
+export type FeedbackKind =
+  | "up"
+  | "down"
+  | "no_speech"
+  | "mic_blocked"
+  | "unsupported"
+  | "replay"
+  | "stopped"
+  | "typed_instead";
+
+export const FEEDBACK_KINDS: readonly FeedbackKind[] = [
+  "up",
+  "down",
+  "no_speech",
+  "mic_blocked",
+  "unsupported",
+  "replay",
+  "stopped",
+  "typed_instead",
+];
+
+/** Feedback rows one person may add in 24 hours. */
+export const FEEDBACK_DAILY_LIMIT = 300;
 
 export type PipelineRow = {
   id: string;
@@ -27,6 +56,8 @@ export type PipelineRow = {
   defaultRole: string;
   position: number;
   dbUrlEnc: string | null;
+  /** The client's schema in the shared database; null for a pipeline with a database of its own. */
+  sharedSchema: string | null;
 };
 
 export type CustomerRow = {
@@ -50,7 +81,8 @@ export type PersonRow = {
   customerId: string;
   displayName: string;
   ownerKey: string;
-  passcodeHash: string;
+  /** Null for a person who signed up with Google: they cannot use the code screen. */
+  passcodeHash: string | null;
   sessionNo: number;
   status: "active" | "suspended";
 };
@@ -74,12 +106,12 @@ export async function withAccountsDb<T>(fn: (db: Client) => Promise<T>): Promise
   }
 }
 
-const CUSTOMER_COLUMNS = "id, code, name, status, model, claude_key_enc, key_person_id, claude_status, claude_checked_at";
-const PERSON_COLUMNS = "id, customer_id, display_name, owner_key, passcode_hash, session_no, status";
+export const CUSTOMER_COLUMNS = "id, code, name, status, model, claude_key_enc, key_person_id, claude_status, claude_checked_at";
+export const PERSON_COLUMNS = "id, customer_id, display_name, owner_key, passcode_hash, session_no, status";
 
 type Raw = Record<string, unknown>;
 
-function toCustomer(r: Raw): CustomerRow {
+export function toCustomer(r: Raw): CustomerRow {
   return {
     id: r.id as string,
     code: r.code as string,
@@ -93,13 +125,13 @@ function toCustomer(r: Raw): CustomerRow {
   };
 }
 
-function toPerson(r: Raw): PersonRow {
+export function toPerson(r: Raw): PersonRow {
   return {
     id: r.id as string,
     customerId: r.customer_id as string,
     displayName: r.display_name as string,
     ownerKey: r.owner_key as string,
-    passcodeHash: r.passcode_hash as string,
+    passcodeHash: (r.passcode_hash as string | null) ?? null,
     sessionNo: r.session_no as number,
     status: r.status as PersonRow["status"],
   };
@@ -113,6 +145,7 @@ function toPipeline(r: Raw): PipelineRow {
     defaultRole: r.default_role as string,
     position: r.position as number,
     dbUrlEnc: (r.db_url_enc as string | null) ?? null,
+    sharedSchema: (r.shared_schema as string | null) ?? null,
   };
 }
 
@@ -171,7 +204,7 @@ export async function loadAccountRows(customerId: string, personId: string): Pro
     ]);
     if (c.rowCount === 0 || p.rowCount === 0) return null;
     const pl = await db.query(
-      "SELECT id, key, label, default_role, position, db_url_enc FROM pipelines WHERE customer_id = $1 ORDER BY position, key",
+      "SELECT id, key, label, default_role, position, db_url_enc, shared_schema FROM pipelines WHERE customer_id = $1 ORDER BY position, key",
       [customerId],
     );
     return { customer: toCustomer(c.rows[0]), person: toPerson(p.rows[0]), pipelines: pl.rows.map(toPipeline) };
@@ -235,6 +268,14 @@ export async function settleAttempt(db: Client, id: string, ok: true | null, per
   await db.query("UPDATE sign_in_attempts SET ok = $2, person_id = $3 WHERE id = $1", [id, ok, personId]);
 }
 
+/** The owner keys of a customer's active people: one query. */
+export async function activeOwnerKeys(customerId: string): Promise<string[]> {
+  return withAccountsDb(async (db) => {
+    const r = await db.query("SELECT owner_key FROM people WHERE customer_id = $1 AND status = 'active'", [customerId]);
+    return r.rows.map((row) => row.owner_key as string);
+  });
+}
+
 /** Never throws; logs the error class name only. */
 export async function recordActivity(a: {
   customerId: string;
@@ -254,4 +295,71 @@ export async function recordActivity(a: {
   } catch (err) {
     console.error(`monsoon: recordActivity failed (${err instanceof Error ? err.constructor.name : "Error"})`);
   }
+}
+
+/** Rows of this action by this person in the last 24 hours. */
+export async function activityInLastDay(customerId: string, personId: string, action: ActivityAction): Promise<number> {
+  return withAccountsDb(async (db) => {
+    const r = await db.query(
+      "SELECT count(*)::int AS n FROM activity WHERE customer_id = $1 AND person_id = $2 AND action = $3 AND at > now() - interval '24 hours'",
+      [customerId, personId, action],
+    );
+    return r.rows[0].n as number;
+  });
+}
+
+/**
+ * Runs a conditional insert for one person with that person's per-person lock held. The lock is taken in its own
+ * statement before the insert: under READ COMMITTED the insert then takes a fresh snapshot after any wait, so it sees
+ * every row a concurrent request committed. Without that, two requests could both read the count below the limit.
+ * Rolls back and releases the connection on any failure.
+ */
+async function insertUnderPersonLimit(personId: string, sql: string, params: unknown[]): Promise<boolean> {
+  return withAccountsDb(async (db) => {
+    await db.query("BEGIN");
+    try {
+      await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [personId]);
+      const r = await db.query(sql, params);
+      await db.query("COMMIT");
+      return r.rowCount === 1;
+    } catch (err) {
+      try {
+        await db.query("ROLLBACK");
+      } catch {
+        // the connection is closed by withAccountsDb either way
+      }
+      throw err;
+    }
+  });
+}
+
+/** Inserts a 'speak' activity row only while this person has fewer than `limit` in the last 24 hours, serialised per person. True when the row was written. */
+export async function reserveSpeak(a: { customerId: string; personId: string; pipelineKey: string | null; limit: number }): Promise<boolean> {
+  return insertUnderPersonLimit(
+    a.personId,
+    `INSERT INTO activity (customer_id, person_id, pipeline_key, action)
+     SELECT $1, $2, $3, 'speak'
+      WHERE (SELECT count(*) FROM activity
+              WHERE customer_id = $1 AND person_id = $2 AND action = 'speak' AND at > now() - interval '24 hours') < $4`,
+    [a.customerId, a.personId, a.pipelineKey, a.limit],
+  );
+}
+
+/** Appends one row; false (and nothing written) once the person has FEEDBACK_DAILY_LIMIT rows in 24 hours. Serialised per person. */
+export async function recordFeedback(a: {
+  customerId: string;
+  personId: string;
+  pipelineKey: string | null;
+  kind: FeedbackKind;
+  mode: "voice" | "typed";
+  detail: string | null;
+}): Promise<boolean> {
+  return insertUnderPersonLimit(
+    a.personId,
+    `INSERT INTO ask_feedback (customer_id, person_id, pipeline_key, kind, mode, detail)
+     SELECT $1, $2, $3, $4, $5, $6
+      WHERE (SELECT count(*) FROM ask_feedback
+              WHERE customer_id = $1 AND person_id = $2 AND at > now() - interval '24 hours') < $7`,
+    [a.customerId, a.personId, a.pipelineKey, a.kind, a.mode, a.detail, FEEDBACK_DAILY_LIMIT],
+  );
 }

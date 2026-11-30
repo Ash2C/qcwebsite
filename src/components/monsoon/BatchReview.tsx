@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CardFields, CardKind } from "@/lib/monsoon/extract";
 import type { CardMatch } from "@/lib/monsoon/match";
-import type { RefineOutput } from "@/lib/monsoon/refine";
+import type { OfferedTodo, RefineOutput } from "@/lib/monsoon/refine";
 import { saveCard, type EstateInfo, type SaveBody } from "./api";
 import { changedClass, notesRows, Was } from "./Highlight";
 import { describeResult, type SavePrompt } from "./outcomes";
@@ -11,6 +11,7 @@ import MatchLine, { type MatchChoice } from "./MatchLine";
 import { changeOf, choiceAfter, confidentId, matchTag, NEEDS_CHOICE_HINT, needsChoice } from "./matchState";
 import PromptButtons from "./PromptButtons";
 import { mergeRefine, type Snapshot } from "./merge";
+import OfferedTodos, { appendOffered } from "./OfferedTodos";
 import SpeakNotes from "./SpeakNotes";
 import { card, fieldInput, fieldLabel, FIELD_ROWS, primaryButton, secondaryButton, type FieldKey } from "./styles";
 
@@ -35,7 +36,9 @@ export type BatchRow = {
   spoken?: string; // dictation draft for this card
   // Snapshot taken by the first spoken-notes apply, for Undo. `notes` is the override then
   // (undefined = the batch note); `changed` lists the fields still highlighted.
-  before?: { fields: Record<FieldKey, string>; notes?: string; changed: (FieldKey | "notes")[] };
+  before?: { fields: Record<FieldKey, string>; notes?: string; changed: (FieldKey | "notes")[]; offered?: OfferedTodo[] };
+  // To-dos a tidy offered for this card; sent with its save, and gone with a discarded card.
+  offered?: OfferedTodo[];
 };
 export type Batch = { rows: BatchRow[]; role: string; note: string };
 
@@ -110,6 +113,7 @@ export default function BatchReview({
   onClose,
   onRunning,
   onOpenProfile,
+  held = false,
 }: {
   estate: EstateInfo;
   batch: Batch;
@@ -120,6 +124,8 @@ export default function BatchReview({
   onRunning?: (running: boolean) => void;
   // Switches to the Contacts tab on that person; the batch stays open underneath.
   onOpenProfile?: (personId: string) => void;
+  // Ask is busy over this page: saves and tidies wait (one write at a time).
+  held?: boolean;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
@@ -191,7 +197,7 @@ export default function BatchReview({
         if (r.id !== id || r.status === "saving" || r.status === "saved") return r;
         const nowNotes = r.notes ?? prev.note;
         const next = mergeRefine({ fields: r.fields, notes: nowNotes }, sent, result);
-        const base = r.before ?? { fields: r.fields, notes: r.notes, changed: [] };
+        const base = r.before ?? { fields: r.fields, notes: r.notes, changed: [], offered: r.offered };
         const wasNotes = base.notes ?? prev.note;
         const changed: (FieldKey | "notes")[] = FIELD_ROWS.map((f) => f.key).filter(
           (k) => next.fields[k] !== base.fields[k],
@@ -216,7 +222,8 @@ export default function BatchReview({
           fields: { ...next.fields },
           // Notes equal to what the card already shows stay on "Same as batch".
           notes: next.notes === nowNotes ? r.notes : next.notes,
-          before: { fields: base.fields, notes: base.notes, changed },
+          before: { fields: base.fields, notes: base.notes, changed, offered: base.offered },
+          ...(estate.todos ? { offered: appendOffered(r.offered ?? [], result.todos) } : {}),
         };
       }),
     }));
@@ -237,7 +244,7 @@ export default function BatchReview({
             samePerson: choiceAfter(row.samePerson, change === "same" ? "person" : change),
           }
         : {};
-    patchRow(row.id, { ...reset, ...stale, fields: row.before.fields, notes: row.before.notes, before: undefined });
+    patchRow(row.id, { ...reset, ...stale, fields: row.before.fields, notes: row.before.notes, offered: row.before.offered, before: undefined });
   }
 
   // Saves one row. Resolves false when the loop must stop (401).
@@ -262,6 +269,7 @@ export default function BatchReview({
       newOrg: row.newOrg || undefined,
       // A prompt answer wins over the match choice; nothing chosen sends nothing.
       samePerson: row.samePerson ?? row.choice,
+      ...(estate.todos && row.offered?.length ? { todos: row.offered } : {}),
     };
     const failed = (message: string) => patchRow(row.id, { status: "failed", message });
     try {
@@ -290,7 +298,7 @@ export default function BatchReview({
           estateLabel: estate.label,
           roleLabel: (key) => estate.roles.find((r) => r.key === key)?.label ?? key,
         });
-        if (out.kind === "done") patchRow(row.id, { status: "saved", message: out.text, before: undefined, spoken: undefined });
+        if (out.kind === "done") patchRow(row.id, { status: "saved", message: out.text, before: undefined, spoken: undefined, offered: undefined });
         else if (out.kind === "prompt") patchRow(row.id, { status: "needs", message: out.text, prompt: out.prompt });
         else patchRow(row.id, { status: "needs", message: out.text });
       } else if (res.status === 400) {
@@ -306,7 +314,7 @@ export default function BatchReview({
 
   // One run at a time, whether it is Save all or a single prompt answer.
   async function run(rows: BatchRow[]) {
-    if (runRef.current || rows.length === 0) return;
+    if (runRef.current || held || rows.length === 0) return;
     runRef.current = true;
     setRunning(true);
     try {
@@ -332,7 +340,7 @@ export default function BatchReview({
 
   return (
     <div className="flex flex-col gap-4">
-      <h2 className="px-1 text-2xl font-bold tracking-tight">
+      <h2 className="px-1 font-display text-2xl font-normal">
         {batch.rows.length === 1 ? "1 card found" : `${batch.rows.length} cards found`}
       </h2>
 
@@ -408,7 +416,7 @@ export default function BatchReview({
                 <div className="px-4 pb-3">
                   <PromptButtons
                     prompt={row.prompt}
-                    disabled={running || tidying}
+                    disabled={running || tidying || held}
                     onUseOrg={(org) =>
                       void run([{ ...row, fields: { ...row.fields, org }, newOrg: undefined }])
                     }
@@ -424,6 +432,7 @@ export default function BatchReview({
                   running={running}
                   tidying={(tidyCounts[row.id] ?? 0) > 0}
                   anyTidying={tidying}
+                  held={held}
                   canOpen={!running && !!onOpenProfile}
                   onOpenProfile={(id) => onOpenProfile?.(id)}
                   batchNote={batch.note}
@@ -436,6 +445,7 @@ export default function BatchReview({
                   onApply={(next, sent) => applyRefine(row.id, next, sent)}
                   onBusy={(b) => setRowBusy(row.id, b)}
                   onUndo={() => undoRefine(row)}
+                  onOffered={(offered) => patchRow(row.id, { offered })}
                   onUnauthorized={onUnauthorized}
                   onRemove={() => remove(row)}
                 />
@@ -451,7 +461,7 @@ export default function BatchReview({
         </p>
       )}
 
-      <div className="sticky bottom-0 -mx-4 mt-auto flex flex-col gap-2 bg-[#f2f2f7]/90 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur dark:bg-[#07090C]/90">
+      <div className="sticky bottom-0 -mx-4 mt-auto flex flex-col gap-2 bg-ms-paper/90 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur dark:bg-ms-night/90">
         {allSaved ? (
           <button type="button" className={primaryButton} onClick={() => onClose(savedText)}>
             Done
@@ -460,7 +470,7 @@ export default function BatchReview({
           <button
             type="button"
             className={primaryButton}
-            disabled={eligible === 0 || running || tidying}
+            disabled={eligible === 0 || running || tidying || held}
             onClick={() => void run(batch.rows.filter(isEligible))}
           >
             {running ? "Saving…" : `Save all (${eligible})`}
@@ -481,6 +491,7 @@ function RowEditor({
   running,
   tidying,
   anyTidying,
+  held,
   canOpen,
   onOpenProfile,
   batchNote,
@@ -492,6 +503,7 @@ function RowEditor({
   onApply,
   onBusy,
   onUndo,
+  onOffered,
   onUnauthorized,
   onRemove,
 }: {
@@ -500,6 +512,7 @@ function RowEditor({
   running: boolean;
   tidying: boolean; // this card has a tidy request in flight
   anyTidying: boolean; // some card does
+  held: boolean; // Ask is busy: no tidy starts
   canOpen: boolean; // no batch save is running
   onOpenProfile: (personId: string) => void;
   batchNote: string;
@@ -511,6 +524,7 @@ function RowEditor({
   onApply: (next: RefineOutput, sent: Snapshot) => void;
   onBusy: (busy: boolean) => void;
   onUndo: () => void;
+  onOffered: (todos: OfferedTodo[]) => void;
   onUnauthorized: () => void;
   onRemove: () => void;
 }) {
@@ -589,6 +603,13 @@ function RowEditor({
       </div>
       {row.status !== "saved" && (
         <div className="flex flex-col gap-2 p-3">
+          {estate.todos && (
+            <OfferedTodos
+              todos={row.offered ?? []}
+              onChange={onOffered}
+              disabled={running || row.status === "saving" || tidying}
+            />
+          )}
           <SpeakNotes
             fields={row.fields}
             notes={row.notes ?? batchNote}
@@ -597,7 +618,7 @@ function RowEditor({
             onApply={onApply}
             onUnauthorized={onUnauthorized}
             onBusy={onBusy}
-            disabled={running || row.status === "saving" || tidying}
+            disabled={running || row.status === "saving" || tidying || held}
           />
           {row.before && (
             <button type="button" disabled={running || tidying} className={secondaryButton} onClick={onUndo}>

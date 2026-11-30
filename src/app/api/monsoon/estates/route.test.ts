@@ -49,12 +49,12 @@ describe("GET /api/monsoon/estates", () => {
     expect("claude" in (await res.json())).toBe(false);
   });
 
-  it("lists the account's pipelines with roles, plus person and customer names", async () => {
+  it("lists the account's pipelines with roles, plus the person (id and name) and the customer name", async () => {
     signInAs(fakeAccount({ pipelines: PIPELINES, db: dbWith(1) }));
     const res = await GET(request());
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.person).toEqual({ name: "Vincent" });
+    expect(body.person).toEqual({ id: "00000000-0000-4000-8000-000000000002", name: "Vincent" });
     expect(body.customer).toEqual({ name: "Test Co" });
     expect(body.estates[0]).toEqual({
       key: "a",
@@ -62,8 +62,19 @@ describe("GET /api/monsoon/estates", () => {
       defaultRole: "lp_prospect",
       available: true,
       roles: ROLES,
+      todos: false,
     });
     expect(body.estates.map((e: { key: string }) => e.key)).toEqual(["a", "b"]);
+  });
+
+  it("says a pipeline has to-dos only when its CRM is at schema version 2 or more", async () => {
+    for (const [version, todos] of [[1, false], [2, true], [3, true]] as const) {
+      signInAs(fakeAccount({ pipelines: PIPELINES, db: dbWith(version) }));
+      const body = await (await GET(request())).json();
+      expect(body.estates[0], `version ${version}`).toMatchObject({ available: true, todos });
+    }
+    signInAs(fakeAccount({ pipelines: [{ ...PIPELINES[0], connected: false }, PIPELINES[1]], db: dbWith(2) }));
+    expect((await (await GET(request())).json()).estates[0]).toMatchObject({ available: false, todos: false });
   });
 
   it("reports not_connected for a pipeline with no database, without connecting", async () => {

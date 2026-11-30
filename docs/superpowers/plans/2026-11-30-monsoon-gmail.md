@@ -60,23 +60,23 @@
 - [ ] **Step 4: Run the same command.** Expected: PASS. Run `npx vitest run src/lib/monsoon/no-delete.test.ts` and expect PASS.
 - [ ] **Step 5: Commit** `feat(monsoon): gmail owner gate and never-send build check`
 
-### Task 2: Accounts schema version 4, activity action, forget
+### Task 2: Accounts schema version 9, activity action, forget
 
 **Files:**
-- Modify: `src/lib/monsoon/accounts/schema.sql` (append version 4)
+- Modify: `src/lib/monsoon/accounts/schema.sql` (append version 9, after the main branch's version 8)
 - Modify: `src/lib/monsoon/testing/accounts-schema-v1.sql` (activity check copy)
 - Modify: `src/lib/monsoon/accounts/store.ts:6-20` (`ActivityAction` gains `"gmail"`)
-- Modify: `scripts/monsoon/admin-commands.ts` (`migrate` checks version 4; `forget` clears the Gmail link)
+- Modify: `scripts/monsoon/admin-commands.ts` (`migrate` checks version 9; `forget` clears the Gmail link)
 - Test: `src/lib/monsoon/accounts/schema.db.test.ts`, `scripts/monsoon/admin.db.test.ts`
 
 **Interfaces:**
 - Produces table `gmail_link`: `person_id UUID PRIMARY KEY REFERENCES people(id)`, `refresh_token_enc TEXT NULL`, `mailbox TEXT NOT NULL`, `history_id TEXT NULL`, `last_run_at TIMESTAMPTZ NULL`, `last_ok_at TIMESTAMPTZ NULL`, `last_error TEXT NULL CHECK (last_error IN ('token_rejected','busy','failed'))`, `set_at TIMESTAMPTZ NOT NULL DEFAULT now()`. Activity check list gains `'gmail'`.
 
-- [ ] **Step 1: Write failing tests.** Schema test: after applying `schema.sql`, `accounts_migrations` contains 4, `gmail_link` exists, inserting activity `'gmail'` succeeds, `last_error 'other'` is rejected. Admin test: `migrate` on a v4 database prints `Schema already applied (version 4).`; `forget quantcloud` sets `refresh_token_enc` to NULL and prints `Gmail: cleared.` (or `Gmail: was not set.`).
+- [ ] **Step 1: Write failing tests.** Schema test: after applying `schema.sql`, `accounts_migrations` contains 9, `gmail_link` exists, inserting activity `'gmail'` succeeds, `last_error 'other'` is rejected. Admin test: `migrate` on a v9 database prints `Schema already applied (version 9).`; `forget quantcloud` sets `refresh_token_enc` to NULL and prints `Gmail: cleared.` (or `Gmail: was not set.`).
 - [ ] **Step 2: Run** `npx vitest run src/lib/monsoon/accounts/schema.db.test.ts scripts/monsoon/admin.db.test.ts`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Version 4 block re-states the full activity check list (copy the v2 list and add `'gmail'`), creates `gmail_link`, enables nothing else. `forget` runs `UPDATE gmail_link SET refresh_token_enc = NULL WHERE person_id IN (SELECT id FROM people WHERE customer_id = $1)` inside its existing transaction.
+- [ ] **Step 3: Implement.** Version 9 block re-states the full activity check list (main's v8 list plus `'gmail'`) and the setup_links purpose list plus `'gmail'`; every earlier copy of both lists also names `'gmail'`, because the whole file re-runs on each migrate, creates `gmail_link`, enables nothing else. `forget` runs `UPDATE gmail_link SET refresh_token_enc = NULL WHERE person_id IN (SELECT id FROM people WHERE customer_id = $1)` inside its existing transaction.
 - [ ] **Step 4: Run the same command** and expect PASS, then `npm test` and expect PASS.
-- [ ] **Step 5: Commit** `feat(monsoon): accounts schema v4 for the gmail link`
+- [ ] **Step 5: Commit** `feat(monsoon): accounts schema v9 for the gmail link`
 
 ### Task 3: Gmail client, address parsing, MIME and plain text
 
@@ -108,17 +108,17 @@
 
 ### Task 3b: Mailbox per pipeline (amends Tasks 1-3)
 
-Vincent changed the design after Tasks 1-3 were written: one mailbox per pipeline. Accounts schema v4 is not deployed anywhere, so the v4 block is edited in place.
+Vincent changed the design after Tasks 1-3 were written: one mailbox per pipeline. Accounts schema v9 is not deployed anywhere, so the v9 block is edited in place. (It was written as v4; merging main, which took versions 4-8, renumbered it to v9.)
 
 **Files:**
 - Modify: `src/lib/monsoon/gmail/owner.ts`, `owner.test.ts`
-- Modify: `src/lib/monsoon/accounts/schema.sql` (v4 block), `schema.db.test.ts`, `scripts/monsoon/admin-commands.ts` (`forget`), `scripts/monsoon/admin.db.test.ts`
+- Modify: `src/lib/monsoon/accounts/schema.sql` (v9 block), `schema.db.test.ts`, `scripts/monsoon/admin-commands.ts` (`forget`), `scripts/monsoon/admin.db.test.ts`
 - Modify: `src/lib/monsoon/gmail/mail.ts`, `mail.test.ts` (and any caller of `GMAIL_MAILBOX` / `isInternal`)
 
 **Interfaces:**
 - Produces (`owner.ts`): remove `GMAIL_MAILBOX`; add `type GmailMailbox = { pipelineKey: string; address: string; internalDomains: readonly string[] }`, `GMAIL_MAILBOXES: readonly GmailMailbox[]` = `[{ pipelineKey: "zeroone", address: "vincent@01.co", internalDomains: ["01.co"] }]` (the traxo entry is added when Vincent supplies the address), `mailboxFor(pipelineKey: string): GmailMailbox | undefined` (exact key match).
 - Produces (`mail.ts`): `isInternal(addr: string, domains: readonly string[]): boolean` (exact domain match, lowercased).
-- Produces (schema v4): `gmail_link` gains `pipeline_key TEXT NOT NULL`; primary key becomes `(person_id, pipeline_key)`; `mailbox` stays. `forget` still nulls every token for the customer's people.
+- Produces (schema v9): `gmail_link` gains `pipeline_key TEXT NOT NULL`; primary key becomes `(person_id, pipeline_key)`; `mailbox` stays. `forget` still nulls every token for the customer's people.
 
 - [ ] **Step 1: Update tests first:** `mailboxFor("zeroone")?.address === "vincent@01.co"`; `mailboxFor("traxo")` is undefined until configured; `mailboxFor("ZeroOne")` undefined; `isInternal("a@01.co", ["01.co"])` true; `isInternal("a@01.co", ["traxocapital.com"])` false; schema test inserts two `gmail_link` rows for the same person with different `pipeline_key`, and a duplicate `(person_id, pipeline_key)` fails with 23505.
 - [ ] **Step 2: Run** `npx vitest run src/lib/monsoon/gmail src/lib/monsoon/accounts/schema.db.test.ts scripts/monsoon/admin.db.test.ts`. Expected: FAIL.
@@ -275,7 +275,7 @@ Do **not** add `vercel.json` crons in this task; that is rollout step 6.
 ### Task 10: Rollout (each step needs Vincent's go-ahead)
 
 - [ ] **Step 1 (Vincent):** in a Google Cloud project owned by the 01.co organisation, enable the Gmail API, set the OAuth consent screen to **Internal**, create a **Desktop app** OAuth client. Put `GMAIL_OAUTH_CLIENT_ID_ZEROONE` / `GMAIL_OAUTH_CLIENT_SECRET_ZEROONE` in the local env and in Vercel. Repeat in the Traxo Google Workspace for the Traxo mailbox (`..._TRAXO`). Add `CRON_SECRET` (random, 32+ characters) to Vercel.
-- [ ] **Step 2:** `npm run monsoon:admin -- migrate` on the accounts database. Expected: `Schema applied (version 4).`
+- [ ] **Step 2:** `npm run monsoon:admin -- migrate` on the accounts database. Expected: `Schema applied (version 9).`
 - [ ] **Step 3 (Vincent consents):** `npm run monsoon:admin -- gmail connect zeroone`. Expected: `Gmail connected: vincent@01.co -> zeroone.` When the Traxo address is supplied: add its entry to `GMAIL_MAILBOXES` (commit), set up OAuth for its domain (see Step 1), then `gmail connect traxo`.
 - [ ] **Step 4:** push to main (Vercel deploys). No cron yet. (Must happen before Step 3: connect goes through the live server.)
 - [ ] **Step 5:** `npm run monsoon:admin -- gmail sync --days 7`, Vincent checks; then `gmail sync --days 90` and repeat `gmail sync` until it no longer reports stopped early (or let the hourly cron finish it).

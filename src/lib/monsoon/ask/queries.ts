@@ -3,7 +3,7 @@
 // timeout, uses unnamed statements only (safe on a transaction-mode pooler), and leaves the
 // connection outside a transaction whether it returns or throws.
 import type { ClientBase } from "pg";
-import { dueBucket, lastAction, type DueBucket } from "../rules";
+import { actionLabel, dueBucket, lastAction, type DueBucket } from "../rules";
 
 export type MemberKind = "person" | "company";
 export type MemberRef = { memberId: string; memberKind: MemberKind; role: string; stage: string };
@@ -30,6 +30,7 @@ export type PipelineRow = {
   role: string;
   stage: string;
   owner: string | null;
+  priority: string | null;
   lastActionAt: string | null;
   lastActionKind: string | null;
   nextAction: string | null;
@@ -177,6 +178,7 @@ type MemberRow = {
   stage: string;
   terminal: boolean;
   owner: string | null;
+  priority: string | null;
   next_action: string | null;
   next_action_date: string | null;
   created_at: Date | null;
@@ -193,26 +195,26 @@ const MEMBER_COLUMNS = `
   m.id, CASE WHEN m.person_id IS NOT NULL THEN 'person' ELSE 'company' END AS kind,
   COALESCE(p.name, o.name) AS name,
   CASE WHEN m.person_id IS NOT NULL THEN po.name END AS company,
-  m.role, m.stage, s.terminal, m.owner, m.next_action,
+  m.role, m.stage, s.terminal, m.owner, m.priority, m.next_action,
   m.next_action_date::text AS next_action_date, m.created_at`;
 
 const MEMBER_ORDER = "ORDER BY s.ord, m.created_at, m.id";
 
-type ActionTouch = { member_id: string; at: string; kind: string };
+export type ActionTouch = { member_id: string; at: string; kind: string; summary: string };
 
 /** Action entries (note, email, call, meeting) for the members, `at` as ISO so they compare in time order. */
-async function actionTouches(db: ClientBase, ids: string[]): Promise<Map<string, ActionTouch[]>> {
+export async function actionTouches(db: ClientBase, ids: string[]): Promise<Map<string, ActionTouch[]>> {
   const out = new Map<string, ActionTouch[]>();
   if (ids.length === 0) return out;
   const r = await db.query(
-    `SELECT member_id, at, kind FROM touches
+    `SELECT member_id, at, kind, summary FROM touches
       WHERE member_id = ANY($1::uuid[]) AND kind IN ('note', 'email', 'call', 'meeting')
       ORDER BY member_id, at, id`,
     [ids],
   );
   for (const row of r.rows) {
     const list = out.get(row.member_id) ?? [];
-    list.push({ member_id: row.member_id, at: (row.at as Date).toISOString(), kind: row.kind });
+    list.push({ member_id: row.member_id, at: (row.at as Date).toISOString(), kind: row.kind, summary: row.summary ?? "" });
     out.set(row.member_id, list);
   }
   return out;
@@ -228,8 +230,10 @@ function toPipelineRow(m: MemberRow, touches: ActionTouch[], today: string): Pip
     role: m.role,
     stage: m.stage,
     owner: m.owner,
+    priority: m.priority ?? null,
     lastActionAt: last ? last.at : null,
-    lastActionKind: last ? last.kind : null,
+    // "photo capture" or "added" when the newest entry only records the contact being added.
+    lastActionKind: last ? actionLabel(last.kind, last.summary) : null,
     nextAction: m.next_action,
     nextActionDate: m.next_action_date,
     due: dueBucket(m, today),
@@ -374,7 +378,8 @@ export function getContact(
       people,
       timeline: tl.rows.map((t) => ({
         at: iso(t.at) as string,
-        kind: t.kind,
+        // Ask must not read "this contact was added" as "they met".
+        kind: actionLabel(t.kind, t.summary),
         by: t.by_whom,
         summary: clip(t.summary, SUMMARY_MAX) as string,
       })),
@@ -417,24 +422,60 @@ export function getPerson(db: ClientBase, personId: string, opts?: QueryOptions)
   }, opts);
 }
 
+
+/** The pipeline rows for these member ids, in the order given; ids that are not there are left out. */
+export function membersByIds(db: ClientBase, ids: string[], today: string, opts?: QueryOptions): Promise<PipelineRow[]> {
+  const wanted = [...new Set(ids.filter((id) => UUID_RE.test(id)).map((id) => id.toLowerCase()))];
+  if (wanted.length === 0) return Promise.resolve([]);
+  return readOnly(db, async () => {
+    const r = await db.query(`SELECT ${MEMBER_COLUMNS} ${MEMBER_FROM} WHERE m.id = ANY($1::uuid[])`, [wanted]);
+    const byId = new Map((r.rows as MemberRow[]).map((m) => [m.id, m]));
+    const members = wanted.map((id) => byId.get(id)).filter((m): m is MemberRow => m !== undefined);
+    return pipelineRows(db, members, today);
+  }, opts);
+}
+
+export type PipelineFilter = {
+  stage?: string;
+  role?: string;
+  owner?: string;
+  due?: DueBucket;
+  /** `none`: no priority set. */
+  priority?: "high" | "medium" | "low" | "none";
+  /** No note, email, call or meeting in at least this many days; a member never touched counts as quiet. */
+  quietDays?: number;
+  /** No open to-do filed under the member. Only for a CRM with the to-do table. */
+  noTodo?: boolean;
+};
+
 export function listPipeline(
   db: ClientBase,
-  filter: { stage?: string; role?: string; owner?: string; due?: DueBucket },
+  filter: PipelineFilter,
   today: string,
   opts?: QueryOptions,
 ): Promise<{ rows: PipelineRow[]; total: number }> {
+  // The to-do table exists only from CRM version 2, so it is named only when the filter is asked for.
+  const noTodo = filter.noTodo === true ? "AND NOT EXISTS (SELECT 1 FROM todos t WHERE t.member_id = m.id AND t.status = 'open')" : "";
   return readOnly(db, async () => {
     const r = await db.query(
       `SELECT ${MEMBER_COLUMNS} ${MEMBER_FROM}
         WHERE ($1::text IS NULL OR m.stage = $1)
           AND ($2::text IS NULL OR m.role = $2)
           AND ($3::text IS NULL OR m.owner = $3)
+          AND ($4::text IS NULL OR ($4 = 'none' AND m.priority IS NULL) OR m.priority = $4)
+          ${noTodo}
         ${MEMBER_ORDER}`,
-      [filter.stage ?? null, filter.role ?? null, filter.owner ?? null],
+      [filter.stage ?? null, filter.role ?? null, filter.owner ?? null, filter.priority ?? null],
     );
     let members = r.rows as MemberRow[];
     if (filter.due) members = members.filter((m) => dueBucket(m, today) === filter.due);
-    return { rows: await pipelineRows(db, members.slice(0, LIST_MAX), today), total: members.length };
+    if (filter.quietDays === undefined) {
+      return { rows: await pipelineRows(db, members.slice(0, LIST_MAX), today), total: members.length };
+    }
+    // Quiet is judged on the last action, which lives in the timeline: read it for everyone left, then cut.
+    const cutoff = cutoffIso(today, filter.quietDays);
+    const quiet = (await pipelineRows(db, members, today)).filter((row) => row.lastActionAt === null || row.lastActionAt < cutoff);
+    return { rows: quiet.slice(0, LIST_MAX), total: quiet.length };
   }, opts);
 }
 

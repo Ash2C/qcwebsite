@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAccount } from "@/lib/monsoon/accounts/account";
 import { claudeFailureResponse } from "@/lib/monsoon/claude-failure";
 import { readJson } from "@/lib/monsoon/body";
+import { resolveToday } from "@/lib/monsoon/today";
 import {
   MAX_FIELD,
   MAX_NOTES,
@@ -50,10 +51,12 @@ export async function POST(request: Request) {
   }
 
   try {
+    await account.beginAi("tidy"); // one AI use
     const out = await refineContact(account.anthropic({ timeout: 25_000 }), account.model(), {
       fields,
       notes: b.notes,
       spoken: b.spoken,
+      today: resolveToday(b.today, Date.now()),
     });
     await account.noteClaude();
     await account.record("tidy");
@@ -67,6 +70,6 @@ export async function POST(request: Request) {
       typeof status === "number" ? status : "",
     );
     await account.noteClaude(err);
-    return claudeFailureResponse(err) ?? NextResponse.json({ error: "Could not tidy the notes" }, { status: 502 });
+    return claudeFailureResponse(account.aiError(err)) ?? NextResponse.json({ error: "Could not tidy the notes" }, { status: 502 });
   }
 }

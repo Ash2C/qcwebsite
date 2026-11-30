@@ -20,7 +20,7 @@ const DUPLICATE_WINDOW = "2 minutes";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NO_CONTACT = "No such contact.";
 
-type Resolved = {
+export type Resolved = {
   memberId: string;
   memberKind: MemberKind;
   memberName: string;
@@ -32,7 +32,7 @@ type Resolved = {
   nextAction: string | null;
   nextDate: string | null;
 };
-type Resolution = { ok: true; member: Resolved } | { ok: false; reason: string };
+export type Resolution = { ok: true; member: Resolved } | { ok: false; reason: string };
 
 const MEMBER_SELECT = `SELECT m.id, m.stage, m.role, m.priority, m.next_action, m.next_action_date::text AS next_action_date, o.name AS org_name, p.name AS person_name, po.name AS person_company
                          FROM members m
@@ -62,7 +62,7 @@ function resolved(row: Record<string, string | null>, about: string | null): Res
 }
 
 /** Read-only: the member a change applies to, from a member id or a person id. */
-async function resolve(db: ClientBase, target: Target): Promise<Resolution> {
+export async function resolve(db: ClientBase, target: Target): Promise<Resolution> {
   const { memberId, personId } = target;
   if (typeof memberId === "string") {
     if (!UUID_RE.test(memberId)) return { ok: false, reason: NO_CONTACT };
@@ -92,7 +92,27 @@ async function resolve(db: ClientBase, target: Target): Promise<Resolution> {
   return { ok: false, reason: NO_CONTACT };
 }
 
-function sign(
+/**
+ * The members for these ids in one read-only query, keyed by id in lower case; ids that are not
+ * UUID-shaped, or not in this CRM, are simply absent. For a change prepared for several contacts.
+ */
+export async function resolveMany(db: ClientBase, memberIds: string[], opts?: { timeoutMs?: number }): Promise<Map<string, Resolved>> {
+  const ids = [...new Set(memberIds.filter((id) => UUID_RE.test(id)).map((id) => id.toLowerCase()))];
+  const out = new Map<string, Resolved>();
+  if (ids.length === 0) return out;
+  await readOnly(
+    db,
+    async () => {
+      const r = await db.query(`${MEMBER_SELECT} WHERE m.id = ANY($1::uuid[])`, [ids]);
+      for (const row of r.rows) out.set(String(row.id).toLowerCase(), resolved(row, null));
+    },
+    opts,
+  );
+  return out;
+}
+
+/** The signed proposal for one member: a stage, role, next-action or priority change (a note with no `extra`). */
+export function signFor(
   member: Resolved,
   bind: Binding,
   nowMs: number,
@@ -123,6 +143,7 @@ function sign(
         : { kind: "set_priority", ...base, ...extra };
   return { proposal, signature: signProposal(proposal) };
 }
+const sign = signFor;
 
 /** True when `text` begins with `name` (any case) followed by something other than a letter, or by nothing. */
 function startsWithName(text: string, name: string): boolean {
@@ -227,7 +248,7 @@ export async function proposePriority(
 }
 
 /** Run `fn` in one read-committed transaction; commit when it asks to, otherwise roll back. */
-async function transaction<T>(db: ClientBase, fn: () => Promise<{ value: T; commit: boolean }>): Promise<T> {
+export async function transaction<T>(db: ClientBase, fn: () => Promise<{ value: T; commit: boolean }>): Promise<T> {
   await db.query("BEGIN ISOLATION LEVEL READ COMMITTED");
   try {
     await db.query("SET LOCAL statement_timeout = '10s'");

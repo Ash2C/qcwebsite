@@ -1,13 +1,16 @@
 import { NextResponse } from "next/server";
-import { requireAccount } from "@/lib/monsoon/accounts/account";
+import { requireAccount, type Account } from "@/lib/monsoon/accounts/account";
 import { claudeFailureResponse } from "@/lib/monsoon/claude-failure";
 import type { Client } from "pg";
-import { runAsk, type AskMessage, type ModelClient, type Viewing } from "@/lib/monsoon/ask/loop";
+import { runAsk, type AboutUser, type AskMessage, type ModelClient, type Screen, type Viewing } from "@/lib/monsoon/ask/loop";
+import { loadAskContext, type AskContext, type UserPage, type Who } from "@/lib/monsoon/accounts/profile";
+import { readGranolaKeyForAsk, recordGranolaStatus } from "@/lib/monsoon/accounts/granola-key";
 import { getProfile } from "@/lib/monsoon/contacts";
 import type { Ref } from "@/lib/monsoon/ask/tools";
+import { captionsFor, MAX_SPOKEN_CHARS, speak, speechConfigured, SPOKEN_DAILY_LIMIT, type Caption, speechAllowedFor } from "@/lib/monsoon/ask/speech";
 import { readJson } from "@/lib/monsoon/body";
 import { resolveToday } from "@/lib/monsoon/today";
-import type { Account } from "@/lib/monsoon/accounts/account";
+import { todosReady } from "@/lib/monsoon/todos";
 import { withAccountsDb } from "@/lib/monsoon/accounts/store";
 import { contactEmails, makeGmailAsk, type GmailAsk } from "@/lib/monsoon/gmail/ask-tools";
 import { createDraft, getMessage, getThread, listMessages, refreshAccessToken } from "@/lib/monsoon/gmail/client";
@@ -88,6 +91,24 @@ const VIEWING_TIMEOUT_MS = 3000;
 
 type ViewingTarget = { memberId?: string; personId?: string; orgId?: string };
 
+const SCREEN_TABS = new Set(["capture", "todo", "contacts"]);
+const MAX_SCREEN_TITLE = 80;
+const MAX_SCREEN_IDS = 25;
+
+/** What the desktop layout says its left pane shows: a known tab, and for a list its title and UUID-shaped member ids. */
+function cleanScreen(value: unknown): Screen | undefined {
+  if (!isObj(value) || typeof value.tab !== "string" || !SCREEN_TABS.has(value.tab)) return undefined;
+  const screen: Screen = { tab: value.tab as Screen["tab"] };
+  const ids = Array.isArray(value.listMemberIds)
+    ? value.listMemberIds.filter((id): id is string => typeof id === "string" && UUID_RE.test(id)).slice(0, MAX_SCREEN_IDS)
+    : [];
+  if (typeof value.listTitle === "string" && value.listTitle.trim() !== "" && ids.length > 0) {
+    screen.listTitle = value.listTitle.slice(0, MAX_SCREEN_TITLE);
+    screen.listMemberIds = ids;
+  }
+  return screen;
+}
+
 /** The one id the phone says is open on screen: the first UUID-shaped one, nothing else from the body. */
 function cleanViewing(value: unknown): ViewingTarget | null {
   if (!isObj(value)) return null;
@@ -114,6 +135,22 @@ async function resolveViewing(db: Client, target: ViewingTarget | null, today: s
     };
   } catch {
     return undefined;
+  }
+}
+
+// Like the contact lookup, the user's own page is a help, not a need: capped, and silent when it fails.
+const ABOUT_TIMEOUT_MS = 3000;
+
+/**
+ * The user's own page and their colleagues' account names, or null. Never rejects: a slow or
+ * unreachable accounts database must not stop the answer, and nothing is logged (an error from
+ * there can carry what the person wrote).
+ */
+async function askContext(who: Who, estateKey: string): Promise<AskContext | null> {
+  try {
+    return await loadAskContext(who, estateKey, { timeoutMs: ABOUT_TIMEOUT_MS });
+  } catch {
+    return null;
   }
 }
 
@@ -169,6 +206,65 @@ function gmailAsk(setup: GmailSetup, db: Client): GmailAsk {
   });
 }
 
+// The person's Granola key is a help too: the same cap, and silence when it cannot be read.
+const GRANOLA_KEY_TIMEOUT_MS = 3000;
+
+/**
+ * The signed-in person's own Granola key, or null. Never rejects and never logs: without it Ask
+ * answers from the CRM exactly as it does for someone who has not connected Granola.
+ */
+async function granolaKey(who: Who): Promise<string | null> {
+  try {
+    const key = await readGranolaKeyForAsk(who, { timeoutMs: GRANOLA_KEY_TIMEOUT_MS });
+    return typeof key === "string" && key !== "" ? key : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Where the meeting tools report a refused key: recorded once per request, never awaited, never throwing. */
+function granolaStatusRecorder(who: Who): (status: "key_rejected" | "no_access") => void {
+  let recorded = false;
+  return (status) => {
+    if (recorded || (status !== "key_rejected" && status !== "no_access")) return;
+    recorded = true;
+    try {
+      void Promise.resolve(recordGranolaStatus(who, status)).catch(() => undefined);
+    } catch {
+      // The status on the person's page is a courtesy; the answer does not depend on it.
+    }
+  };
+}
+
+/** What the prompt is told about the user. Their name is not here: it comes from the session. */
+function aboutOf(page: UserPage): AboutUser {
+  return {
+    phone: page.person.phone,
+    email: page.person.email,
+    company: page.work.company,
+    website: page.work.website,
+    roleObjectives: page.work.roleObjectives,
+    notes: page.notes.map((n) => ({ body: n.body, at: n.at })),
+    notesTotal: page.notesTotal,
+  };
+}
+
+/** Audio when allowed and available, else captions timed by length. Never throws, never logs the answer. */
+async function spokenReply(account: Account, estateKey: string, answer: string, sound: boolean): Promise<{ audio: string | null; captions: Caption[] }> {
+  const captionsOnly = () => ({ audio: null, captions: captionsFor(answer, null) });
+  // Audio is switched on per customer (SPEECH_CUSTOMERS): anyone else gets captions, and no slot is spent.
+  if (!speechAllowedFor(account.customer.code)) return captionsOnly();
+  // Without the voice settings no synthesis is attempted, so no slot is spent.
+  if (!sound || answer.length > MAX_SPOKEN_CHARS || !speechConfigured(process.env)) return captionsOnly();
+  try {
+    // Reserved before speaking and never given back: a failed synthesis still spends one of the day's slots.
+    if (!(await account.reserveSpeak(estateKey, SPOKEN_DAILY_LIMIT))) return captionsOnly();
+  } catch {
+    return captionsOnly(); // a reservation that cannot be made counts as over the cap
+  }
+  return speak(answer, { env: process.env });
+}
+
 export async function POST(request: Request) {
   const startedAt = Date.now(); // the loop's deadline counts from here, database connection included
   const auth = await requireAccount(request);
@@ -186,14 +282,37 @@ export async function POST(request: Request) {
   if (typeof messages === "string") return bad(messages);
   const today = resolveToday(b.today, startedAt);
   const viewingTarget = cleanViewing(b.viewing);
+  // Only the literal booleans count; anything else is as if the field were absent.
+  const spoken = b.spoken === true;
+  const sound = b.sound !== false;
+  // Only the desktop layout says so, and only then are the show tools offered and the screen read.
+  const show = b.surface === "desktop";
+  const screen = show ? cleanScreen(b.screen) : undefined;
 
   try {
-    // The customer's own key and model; the customer id comes from the session, never the body.
+    // One AI use for the whole question, however many rounds the loop takes. The customer's own
+    // key (or its free trial) and model; the customer id comes from the session, never the body.
+    await account.beginAi("ask");
     const client = account.anthropic({ timeout: 20_000 }).messages as unknown as ModelClient;
     const model = account.model();
-    const gmail = gmailSetup(account, estate.key);
+    // Started before the CRM connection and awaited inside it, so the two waits overlap. The person
+    // and customer come from the session, never the body.
+    const who: Who = { customerId: account.customer.id, personId: account.person.id };
+    const pendingContext = askContext(who, estate.key);
+    // The person's own Granola key, read alongside: with one, Ask can also consult their meetings.
+    const pendingGranola = granolaKey(who);
+    // The Gmail link, for the Gmail owner only (null for everyone else), read alongside too.
+    const pendingGmail = gmailSetup(account, estate.key);
     const result = await account.withDb(estate.key, async (db) => {
-      const setup = await gmail;
+      const [viewing, context, granola, gmail] = await Promise.all([
+        resolveViewing(db, viewingTarget, today),
+        pendingContext,
+        pendingGranola,
+        pendingGmail,
+      ]);
+      // With the to-do table, Ask is offered the to-do tools for this viewer. A failed check is an
+      // error (answered below), never "not ready".
+      const todos = (await todosReady(db)) ? { viewer: await account.viewer() } : undefined;
       return runAsk(
         {
           db,
@@ -207,20 +326,27 @@ export async function POST(request: Request) {
           client,
           now: () => Date.now(),
           startedAt,
-          viewing: await resolveViewing(db, viewingTarget, today),
-          ...(setup ? { gmail: gmailAsk(setup, db) } : {}),
+          viewing,
+          ...(spoken ? { spoken: true } : {}),
+          ...(show ? { show: true } : {}),
+          ...(screen ? { screen } : {}),
+          ...(context ? { about: aboutOf(context.page), ownerNames: context.ownerNames } : {}),
+          ...(todos ? { todos } : {}),
+          ...(granola !== null ? { granola: { key: granola, onStatus: granolaStatusRecorder(who) } } : {}),
+          ...(gmail ? { gmail: gmailAsk(gmail, db) } : {}),
         },
         messages,
       );
     });
     await account.noteClaude();
     await account.record("ask", estate.key);
-    return NextResponse.json(result);
+    if (!spoken) return NextResponse.json(result);
+    return NextResponse.json({ ...result, ...(await spokenReply(account, estate.key, result.answer, sound)) });
   } catch (err) {
     // Name and status only: messages can carry questions, contact data or connection details.
     const status = (err as { status?: unknown })?.status;
     console.error("monsoon: ask failed", err instanceof Error ? err.name : "error", ...(typeof status === "number" ? [status] : []));
     await account.noteClaude(err);
-    return claudeFailureResponse(err) ?? NextResponse.json({ error: "Could not get an answer" }, { status: 502 });
+    return claudeFailureResponse(account.aiError(err)) ?? NextResponse.json({ error: "Could not get an answer" }, { status: 502 });
   }
 }

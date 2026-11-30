@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Profile } from "@/lib/monsoon/contacts";
+import { actionLabel } from "@/lib/monsoon/rules";
 import MonsoonLoader from "./MonsoonLoader";
-import { loadProfile, type EstateInfo } from "./api";
+import { loadProfile, type EstateInfo, type Todo } from "./api";
+import ProfileTodos from "./ProfileTodos";
 import { localDate } from "./AskPanel";
 import type { ContactTarget } from "./ContactsPanel";
 import { stageLabel } from "./labels";
@@ -37,10 +39,10 @@ function webHref(value: string): string | null {
   }
 }
 
-const linkClass = "text-[#0E7FA6] underline-offset-2 hover:underline dark:text-[#6AE6FF]";
-const sectionHeading = "px-1 text-sm font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400";
+const linkClass = "text-ms-blue underline-offset-2 hover:underline dark:text-ms-marigold";
+const sectionHeading = "px-1 text-sm font-semibold text-neutral-500 dark:text-neutral-400";
 const chip =
-  "break-words rounded-full bg-[#0E7FA6]/10 px-3 py-1 text-sm font-semibold text-[#0E7FA6] dark:bg-[#6AE6FF]/15 dark:text-[#6AE6FF]";
+  "break-words rounded-full bg-ms-blue/10 px-3 py-1 text-sm font-semibold text-ms-blue dark:bg-ms-marigold/15 dark:text-ms-marigold";
 
 const ADDRESS_BAD = /[\s@?&#<>"',;\u0000-\u001f\u007f]/;
 
@@ -166,7 +168,7 @@ type Phase = "loading" | "ready" | "missing" | "failed";
 function Detail({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex min-h-[44px] flex-col justify-center px-4 py-2">
-      <dt className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">{label}</dt>
+      <dt className="text-xs font-medium text-neutral-500 dark:text-neutral-400">{label}</dt>
       <dd className="break-words text-[17px] text-neutral-900 dark:text-white">{children}</dd>
     </div>
   );
@@ -185,7 +187,7 @@ function ExternalLink({ value }: { value: string }) {
 
 /** Which chooser is open (the type bubble's or the stage bubble's) and where it is drawn: right under the bubbles. */
 export type StagePick = { open: Picking; slot: HTMLElement | null; close: () => void };
-type Picking = "role" | "stage" | "priority" | "next" | null;
+type Picking = "role" | "stage" | "priority" | null;
 
 /** "High priority", "Medium priority", "Low priority" or "No priority". */
 export function priorityLabel(priority: string | null | undefined): string {
@@ -202,6 +204,7 @@ export default function ProfileView({
   actions,
   onLoaded,
   reloadSignal,
+  onPrepare,
 }: {
   estate: EstateInfo;
   target: ContactTarget;
@@ -216,6 +219,8 @@ export default function ProfileView({
   onLoaded?: (profile: Profile | null) => void;
   /** A change to this number re-reads the profile. */
   reloadSignal?: number;
+  /** Prepare me on one of this contact's to-dos. */
+  onPrepare?: (todo: Todo) => void;
 }) {
   // The stage bubble under the name opens the stage chooser right there. The chooser itself is drawn
   // by the actions (they own the change), into `stageSlot`.
@@ -268,7 +273,8 @@ export default function ProfileView({
 
   const loadedRef = useRef(onLoaded);
   loadedRef.current = onLoaded;
-  const shownProfile = phase === "ready" ? profile : null;
+  // Whatever profile is on screen, including one kept after a failed refresh.
+  const shownProfile = phase === "missing" ? null : profile;
   useEffect(() => {
     loadedRef.current?.(shownProfile);
   }, [shownProfile]);
@@ -279,7 +285,7 @@ export default function ProfileView({
       type="button"
       onClick={onBack}
       disabled={actionBusy}
-      className="-ml-2 min-h-[44px] self-start px-2 text-[17px] font-medium text-[#0E7FA6] disabled:opacity-50 dark:text-[#6AE6FF]"
+      className="-ml-2 min-h-[44px] self-start px-2 text-[17px] font-medium text-ms-blue disabled:opacity-50 dark:text-ms-marigold"
     >
       ‹ Contacts
     </button>
@@ -335,14 +341,14 @@ export default function ProfileView({
           <p role="alert" className="text-red-700 dark:text-red-300">
             Could not refresh. Check signal.
           </p>
-          <button type="button" onClick={reload} className="min-h-[44px] px-3 font-medium text-[#0E7FA6] dark:text-[#6AE6FF]">
+          <button type="button" onClick={reload} className="min-h-[44px] px-3 font-medium text-ms-blue dark:text-ms-marigold">
             Retry
           </button>
         </div>
       ) : null}
 
       <header className="flex flex-col gap-2 px-1">
-        <h2 className="break-words text-[28px] font-bold leading-tight text-neutral-900 dark:text-white">{p.name}</h2>
+        <h2 className="break-words font-display text-[28px] font-normal leading-tight text-neutral-900 dark:text-white">{p.name}</h2>
         {p.kind === "company" ? (
           <p className="text-[17px] text-neutral-600 dark:text-neutral-300">Company</p>
         ) : subtitle ? (
@@ -372,7 +378,7 @@ export default function ProfileView({
                   aria-label={`Type: ${roleLabel(estate, member.role)}. Change type`}
                   disabled={actionBusy}
                   onClick={() => setPicking((o) => (o === "role" ? null : "role"))}
-                  className={`${chip} flex min-h-[36px] items-center gap-1 ring-1 ring-[#0E7FA6]/50 disabled:opacity-50 dark:ring-[#6AE6FF]/50`}
+                  className={`${chip} flex min-h-[36px] items-center gap-1 ring-1 ring-ms-blue/50 disabled:opacity-50 dark:ring-ms-marigold/50`}
                 >
                   {roleLabel(estate, member.role)}
                   <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -389,7 +395,7 @@ export default function ProfileView({
                   aria-label={`Stage: ${p.stages?.find((s) => s.key === member.stage)?.label ?? stageLabel(member.stage)}. Change stage`}
                   disabled={actionBusy}
                   onClick={() => setPicking((o) => (o === "stage" ? null : "stage"))}
-                  className={`${chip} flex min-h-[36px] items-center gap-1 ring-1 ring-[#0E7FA6]/50 disabled:opacity-50 dark:ring-[#6AE6FF]/50`}
+                  className={`${chip} flex min-h-[36px] items-center gap-1 ring-1 ring-ms-blue/50 disabled:opacity-50 dark:ring-ms-marigold/50`}
                 >
                   {p.stages?.find((s) => s.key === member.stage)?.label ?? stageLabel(member.stage)}
                   <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -406,8 +412,8 @@ export default function ProfileView({
                   aria-label={`${priorityLabel(member.priority)}. Change priority`}
                   disabled={actionBusy}
                   onClick={() => setPicking((o) => (o === "priority" ? null : "priority"))}
-                  className={`${chip} flex min-h-[36px] items-center gap-1 ring-1 ring-[#0E7FA6]/50 disabled:opacity-50 dark:ring-[#6AE6FF]/50 ${
-                    member.priority === "high" ? "!bg-[#0E7FA6] !text-white dark:!bg-[#6AE6FF] dark:!text-[#04121A]" : ""
+                  className={`${chip} flex min-h-[36px] items-center gap-1 ring-1 ring-ms-blue/50 disabled:opacity-50 dark:ring-ms-marigold/50 ${
+                    member.priority === "high" ? "!bg-ms-blue !text-white dark:!bg-ms-marigold dark:!text-ms-on-marigold" : ""
                   }`}
                 >
                   {priorityLabel(member.priority)}
@@ -431,7 +437,7 @@ export default function ProfileView({
                   aria-label={`${companyName ?? "Company"} stage: ${p.stages?.find((s) => s.key === member.stage)?.label ?? stageLabel(member.stage)}. Change stage`}
                   disabled={actionBusy}
                   onClick={() => setPicking((o) => (o === "stage" ? null : "stage"))}
-                  className={`${chip} flex min-h-[36px] items-center gap-1 ring-1 ring-[#0E7FA6]/50 disabled:opacity-50 dark:ring-[#6AE6FF]/50`}
+                  className={`${chip} flex min-h-[36px] items-center gap-1 ring-1 ring-ms-blue/50 disabled:opacity-50 dark:ring-ms-marigold/50`}
                 >
                   {p.stages?.find((s) => s.key === member.stage)?.label ?? stageLabel(member.stage)}
                   <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -444,35 +450,22 @@ export default function ProfileView({
             <span className="text-[15px] text-neutral-600 dark:text-neutral-300">Not on the pipeline</span>
           )}
         </div>
-        {/* The next action: always shown for a contact on the pipeline, and tapped to set or change it. */}
-        {actions && member ? (
-          <button
-            type="button"
-            aria-expanded={picking === "next"}
-            aria-label={
-              member.nextAction
-                ? `Next action: ${member.nextAction}${member.nextActionDate ? `, due ${formatDate(member.nextActionDate)}` : ""}. Change next action`
-                : "Next action: none set. Set next action"
-            }
-            disabled={actionBusy}
-            onClick={() => setPicking((o) => (o === "next" ? null : "next"))}
-            className={`${card} flex min-h-[52px] w-full items-center justify-between gap-3 px-4 py-2 text-left ring-1 ring-[#0E7FA6]/50 disabled:opacity-50 dark:ring-[#6AE6FF]/50`}
-          >
-            <span className="flex min-w-0 flex-col">
-              <span className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Next action</span>
-              <span className={`break-words text-[17px] ${member.nextAction ? "text-neutral-900 dark:text-white" : "text-neutral-500 dark:text-neutral-400"}`}>
-                {member.nextAction
-                  ? `${member.nextAction}${member.nextActionDate ? ` · due ${formatDate(member.nextActionDate)}` : ""}`
-                  : "None set. Tap to add one."}
-              </span>
-            </span>
-            <svg aria-hidden="true" className="shrink-0 text-[#0E7FA6] dark:text-[#6AE6FF]" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d={picking === "next" ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"} />
-            </svg>
-          </button>
-        ) : null}
         <div ref={setStageSlot} />
       </header>
+
+      {/* The contact's to-dos take the place of the old single next action line. */}
+      {estate.todos && member ? (
+        <ProfileTodos
+          key={`${estate.key}|${member.memberId}|${personId ?? ""}`}
+          estate={estate}
+          memberId={member.memberId}
+          target={p.kind === "person" && p.personId ? { personId: p.personId } : { memberId: member.memberId }}
+          name={p.name}
+          onPrepare={onPrepare}
+          onUnauthorized={onUnauthorized}
+          reloadSignal={(reloadSignal ?? 0) + tick}
+        />
+      ) : null}
 
       <dl className={`${card} divide-y divide-black/5 dark:divide-white/10`}>
         <Detail label="Email">
@@ -508,7 +501,7 @@ export default function ProfileView({
         <Detail label="LinkedIn">{p.linkedin ? <ExternalLink value={p.linkedin} /> : "(none)"}</Detail>
         <Detail label="Country">{p.country || "(none)"}</Detail>
         <Detail label="Website">{p.website ? <ExternalLink value={p.website} /> : "(none)"}</Detail>
-        {member?.nextAction && !actions ? (
+        {member?.nextAction && !estate.todos ? (
           <Detail label="Next">
             {`${member.nextAction}${member.nextActionDate ? ` · due ${formatDate(member.nextActionDate)}` : ""}`}
           </Detail>
@@ -562,7 +555,7 @@ export default function ProfileView({
             {p.timeline.map((t, i) => (
               <li key={i} className="px-4 py-3">
                 <p className="whitespace-pre-wrap break-words text-[16px] text-neutral-900 dark:text-white">
-                  {`${formatDate(t.at)} · ${t.kind} · ${t.summary}`}
+                  {`${formatDate(t.at)} · ${actionLabel(t.kind, t.summary)} · ${t.summary}`}
                 </p>
                 {t.by ? <p className="text-[14px] text-neutral-500 dark:text-neutral-400">{`by ${t.by}`}</p> : null}
               </li>

@@ -4,6 +4,7 @@ import { signProposal, type Proposal } from "@/lib/monsoon/ask/proposal";
 
 const addNote = vi.fn();
 const moveStage = vi.fn();
+const setPriority = vi.fn();
 const vocabulary = vi.fn();
 const applyDetails = vi.fn();
 vi.mock("@/lib/monsoon/details", async (importOriginal) => ({
@@ -24,6 +25,7 @@ vi.mock("@/lib/monsoon/accounts/account", async () =>
 vi.mock("@/lib/monsoon/ask/actions", () => ({
   addNote: (...args: unknown[]) => addNote(...args),
   moveStage: (...args: unknown[]) => moveStage(...args),
+  setPriority: (...args: unknown[]) => setPriority(...args),
 }));
 vi.mock("@/lib/monsoon/ask/queries", () => ({
   vocabulary: (...args: unknown[]) => vocabulary(...args),
@@ -478,5 +480,141 @@ describe("apply_research", () => {
     (body.proposal as unknown as { findings: { to: string }[] }).findings[0].to = "CEO";
     expect((await POST(post(body))).status).toBe(403);
     nothingCalled();
+  });
+});
+
+describe("POST /api/monsoon/act with a batch", () => {
+  const M2 = "22222222-2222-4222-8222-222222222222";
+  const item = (proposal: Proposal) => ({ proposal, signature: signProposal(proposal) });
+  const batch = (...items: unknown[]) => post({ estate: "traxo", batch: items });
+  const priorityProposal = (over: Record<string, unknown> = {}): Proposal =>
+    ({
+      kind: "set_priority", customer: CUSTOMER, estate: "traxo", memberId: MEMBER, memberKind: "person", memberName: "Li Wei",
+      company: "Acme Capital", about: null, fromPriority: null, toPriority: "high", expires: Date.now() + 10 * 60 * 1000, ...over,
+    }) as Proposal;
+  const REFUSED = { status: "refused", message: "This change has expired. Ask again." };
+
+  beforeEach(() => {
+    moveStage.mockResolvedValue({ status: "moved", stage: "engaged" });
+    setPriority.mockReset().mockResolvedValue({ status: "set", priority: "high" });
+  });
+
+  it("applies each proposal on one connection and answers one result each, in order", async () => {
+    const res = await POST(batch(item(stageProposal()), item(stageProposal({ memberId: M2, memberName: "Jo Park" }))));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      results: [
+        { status: "moved", message: "Done. Li Wei moved to Engaged." },
+        { status: "moved", message: "Done. Jo Park moved to Engaged." },
+      ],
+    });
+    expect(withDb).toHaveBeenCalledTimes(1);
+    expect(ensureOwner).toHaveBeenCalledTimes(1);
+    expect(moveStage).toHaveBeenCalledTimes(2);
+    expect(moveStage.mock.calls[1]).toEqual([fakeClient, M2, "contacted", "engaged", "AB"]);
+  });
+
+  it("refuses an expired, a tampered and a foreign proposal one by one, and still applies the good one", async () => {
+    const expired = item(stageProposal({ expires: Date.now() - 1 }));
+    const tampered = { ...item(stageProposal({ memberId: M2 })), signature: "0".repeat(64) };
+    const foreign = item(stageProposal({ customer: OTHER_CUSTOMER }));
+    const otherPipeline = item(stageProposal({ estate: "zeroone" }));
+    const res = await POST(batch(expired, tampered, item(stageProposal()), foreign, otherPipeline, "junk", {}));
+    expect((await res.json()).results).toEqual([REFUSED, REFUSED, { status: "moved", message: "Done. Li Wei moved to Engaged." }, REFUSED, REFUSED, REFUSED, REFUSED]);
+    expect(moveStage).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a kind that is not a bulk change", async () => {
+    const res = await POST(batch(item(noteProposal()), item(detailsProposal())));
+    expect((await res.json()).results).toEqual([REFUSED, REFUSED]);
+    expect(addNote).not.toHaveBeenCalled();
+    expect(applyDetails).not.toHaveBeenCalled();
+    expect(withDb).not.toHaveBeenCalled();
+    expect(account.record).not.toHaveBeenCalled();
+  });
+
+  it("one that fails to save does not stop the others", async () => {
+    moveStage.mockRejectedValueOnce(new Error("boom")).mockResolvedValueOnce({ status: "moved", stage: "engaged" });
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await POST(batch(item(stageProposal()), item(stageProposal({ memberId: M2, memberName: "Jo Park" }))));
+    expect((await res.json()).results).toEqual([
+      { status: "failed", message: "Could not save this one." },
+      { status: "moved", message: "Done. Jo Park moved to Engaged." },
+    ]);
+    expect(JSON.stringify(spy.mock.calls)).not.toContain("boom");
+  });
+
+  it("answers 400 for a batch that is not a list of 1 to 25", async () => {
+    for (const bad of [[], "x", {}, Array.from({ length: 26 }, () => item(stageProposal()))]) {
+      const res = await POST(post({ estate: "traxo", batch: bad }));
+      expect(res.status).toBe(400);
+    }
+    expect(withDb).not.toHaveBeenCalled();
+  });
+
+  it("records activity once per kind of change, not once per contact", async () => {
+    await POST(batch(item(stageProposal()), item(stageProposal({ memberId: M2 }))));
+    expect(account.record).toHaveBeenCalledTimes(1);
+    expect(account.record).toHaveBeenCalledWith("act_stage", "traxo");
+    vi.mocked(account.record).mockClear();
+    await POST(batch(item(stageProposal()), item(priorityProposal())));
+    expect(vi.mocked(account.record).mock.calls.map((c) => c[0]).sort()).toEqual(["act_details", "act_stage"]);
+  });
+
+  it("answers 401 without a session", async () => {
+    const res = await POST(post({ estate: "traxo", batch: [item(stageProposal())] }, false));
+    expect(res.status).toBe(401);
+    expect(moveStage).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/monsoon/act with a batch: limits", () => {
+  const M2 = "22222222-2222-4222-8222-222222222222";
+  const M3 = "33333333-3333-4333-8333-333333333333";
+  const item = (proposal: Proposal) => ({ proposal, signature: signProposal(proposal) });
+  const batch = (...items: unknown[]) => post({ estate: "traxo", batch: items });
+
+  beforeEach(() => {
+    moveStage.mockResolvedValue({ status: "moved", stage: "engaged" });
+  });
+
+  it("reads the stage names once for the whole batch, not once per contact", async () => {
+    await POST(batch(item(stageProposal()), item(stageProposal({ memberId: M2 })), item(stageProposal({ memberId: M3 }))));
+    expect(moveStage).toHaveBeenCalledTimes(3);
+    expect(vocabulary).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses the same signed change given twice in one batch", async () => {
+    const same = item(stageProposal());
+    const res = await POST(batch(same, same, item(stageProposal({ memberId: M2, memberName: "Jo Park" })), same));
+    expect((await res.json()).results.map((r: { status: string }) => r.status)).toEqual(["moved", "refused", "moved", "refused"]);
+    expect(moveStage).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops starting changes after 45 seconds and says which were not attempted", async () => {
+    const start = Date.now();
+    let clock = start;
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    moveStage.mockImplementation(async () => {
+      clock += 46_000; // each save is very slow
+      return { status: "moved", stage: "engaged" };
+    });
+    const res = await POST(batch(item(stageProposal()), item(stageProposal({ memberId: M2 })), item(stageProposal({ memberId: M3 }))));
+    expect(res.status).toBe(200);
+    expect((await res.json()).results).toEqual([
+      { status: "moved", message: "Done. Li Wei moved to Engaged." },
+      { status: "skipped", message: "Not saved: out of time. Ask again for the rest." },
+      { status: "skipped", message: "Not saved: out of time. Ask again for the rest." },
+    ]);
+    expect(moveStage).toHaveBeenCalledTimes(1);
+  });
+
+  it("still answers with the results when the activity log cannot be written", async () => {
+    vi.mocked(account.record).mockRejectedValueOnce(new Error("accounts down"));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await POST(batch(item(stageProposal())));
+    expect(res.status).toBe(200);
+    expect((await res.json()).results).toEqual([{ status: "moved", message: "Done. Li Wei moved to Engaged." }]);
+    expect(JSON.stringify(spy.mock.calls)).not.toContain("accounts down");
   });
 });

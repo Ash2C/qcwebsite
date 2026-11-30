@@ -49,7 +49,8 @@ async function main(): Promise<number> {
     return await runAdmin(process.argv.slice(2), {
       db,
       out: (l) => console.log(l),
-      env: process.env,
+      // Settings in monsoon-accounts.env count too (shared admin address, owner passwords); the real environment wins.
+      env: { ...file, ...process.env },
       gmailConsent,
       get: async (getUrl, headers) => {
         const res = await fetch(getUrl, { headers, redirect: "error", signal: AbortSignal.timeout(70_000) });

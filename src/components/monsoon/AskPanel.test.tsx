@@ -1,16 +1,29 @@
 // @vitest-environment jsdom
-import React, { useState } from "react";
+import React, { useState, type ComponentProps } from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import AskPanel, { EMPTY_ASK, type AskState, type AskTurn, type AskViewing } from "./AskPanel";
+import RealAskPanel, { DESKTOP_STARTERS, DESKTOP_STARTERS_NO_TODOS, EMPTY_ASK, lookingLine, prepareMessage, type AskState, type AskTurn, type AskViewing } from "./AskPanel";
+import { useAsk } from "./useAsk";
 import * as api from "./api";
 
-vi.mock("./api", () => ({ askCrm: vi.fn(), actOnCrm: vi.fn() }));
+vi.mock("./api", () => ({ askCrm: vi.fn(), actOnCrm: vi.fn(), actOnCrmBatch: vi.fn(), sendAskFeedback: vi.fn() }));
 const m = vi.mocked(api);
 
-const ESTATE = { key: "traxo", label: "Traxo", defaultRole: "lp_prospect", available: true, roles: [] };
+// The panel as the app mounts it: the request logic (useAsk) built from the same props, passed in.
+function AskPanel(props: Omit<ComponentProps<typeof RealAskPanel>, "ask">) {
+  const ask = useAsk({
+    estate: props.estate,
+    state: props.state,
+    onChange: props.onChange,
+    viewing: props.viewing ?? null,
+    onUnauthorized: props.onUnauthorized,
+  });
+  return <RealAskPanel {...props} ask={ask} />;
+}
+
+const ESTATE = { key: "traxo", label: "Traxo", defaultRole: "lp_prospect", available: true, todos: true, roles: [] };
 
 type User = ReturnType<typeof userEvent.setup>;
 
@@ -57,7 +70,11 @@ function Harness({
   onResearch,
   viewing,
   onChanged,
+  send,
+  blocked,
 }: {
+  send?: { id: string; text: string };
+  blocked?: boolean;
   viewing?: AskViewing | null;
   onChanged?: () => void;
   onResearch?: (personId: string) => void;
@@ -67,7 +84,7 @@ function Harness({
   onBusy?: (b: boolean) => void;
 }) {
   const [state, setState] = useState<AskState>(initial);
-  return <AskPanel estate={estate} state={state} onChange={setState} onUnauthorized={onUnauthorized} onBusy={onBusy} onResearch={onResearch} viewing={viewing} onChanged={onChanged} />;
+  return <AskPanel estate={estate} state={state} onChange={setState} onUnauthorized={onUnauthorized} onBusy={onBusy} onResearch={onResearch} viewing={viewing} onChanged={onChanged} send={send} blocked={blocked} />;
 }
 
 async function ask(user: User, text: string) {
@@ -81,15 +98,50 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("AskPanel", () => {
-  it("suggestions fill the draft without sending", async () => {
+  it("a suggestion sends at once and leaves the draft alone; the open-ended one fills the box", async () => {
+    const user = userEvent.setup();
+    m.askCrm.mockResolvedValue(answer("Chase Anna."));
+    render(<Harness initial={{ turns: [], draft: "half typed" }} />);
+    await user.click(screen.getByRole("button", { name: "Summarise the pipeline" }));
+    expect(await screen.findByText("Chase Anna.")).toBeInTheDocument();
+    expect(m.askCrm).toHaveBeenCalledTimes(1);
+    expect(m.askCrm).toHaveBeenCalledWith(expect.objectContaining({ messages: expect.arrayContaining([expect.objectContaining({ content: "Summarise the pipeline" })]) }));
+    expect(screen.getByRole("textbox", { name: "Your question" })).toHaveValue("half typed");
+  });
+
+  it("the Tell me about suggestion fills the box, focuses it and sends nothing", async () => {
     const user = userEvent.setup();
     render(<Harness />);
-    await user.click(screen.getByRole("button", { name: "Summarise the pipeline" }));
-    expect(screen.getByRole("textbox", { name: "Your question" })).toHaveValue("Summarise the pipeline");
     await user.click(screen.getByRole("button", { name: "Tell me about" }));
     expect(screen.getByRole("textbox", { name: "Your question" })).toHaveValue("Tell me about ");
+    expect(screen.getByRole("textbox", { name: "Your question" })).toHaveFocus();
     expect(m.askCrm).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Who should I chase this week?" })).toBeInTheDocument();
+  });
+
+  it("shows thumbs under assistant answers only, and a tap rates, reports and can change", async () => {
+    const user = userEvent.setup();
+    const turns: AskTurn[] = [
+      { id: "u", role: "user", content: "Q?" },
+      { id: "a", role: "assistant", content: "A." },
+      { id: "n", role: "note", content: "Change cancelled: x" },
+      { id: "v", role: "assistant", content: "Spoken.", spoken: true },
+    ];
+    render(<Harness initial={{ turns, draft: "" }} />);
+    const good = screen.getAllByRole("button", { name: "Good answer" });
+    expect(good).toHaveLength(2);
+    expect(good[0]).toHaveAttribute("aria-pressed", "false");
+    await user.click(good[0]);
+    expect(m.sendAskFeedback).toHaveBeenLastCalledWith({ estate: "traxo", kind: "up", mode: "typed" });
+    expect(screen.getAllByRole("button", { name: "Good answer" })[0]).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getAllByRole("button", { name: "Good answer" })[0]);
+    expect(m.sendAskFeedback).toHaveBeenCalledTimes(1);
+    await user.click(screen.getAllByRole("button", { name: "Poor answer" })[0]);
+    expect(m.sendAskFeedback).toHaveBeenLastCalledWith({ estate: "traxo", kind: "down", mode: "typed" });
+    expect(screen.getAllByRole("button", { name: "Poor answer" })[0]).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getAllByRole("button", { name: "Good answer" })[0]).toHaveAttribute("aria-pressed", "false");
+    await user.click(screen.getAllByRole("button", { name: "Good answer" })[1]);
+    expect(m.sendAskFeedback).toHaveBeenLastCalledWith({ estate: "traxo", kind: "up", mode: "voice" });
   });
 
   it("shows the app's guesses first, and the speak button puts the cursor in the box with a hint", async () => {
@@ -108,9 +160,11 @@ describe("AskPanel", () => {
     expect(screen.getByRole("textbox", { name: "Your question" })).toHaveFocus();
     expect(screen.getByText("Tap the microphone on the keyboard and talk, then press Ask.")).toBeInTheDocument();
 
+    m.askCrm.mockResolvedValueOnce(answer("Jane is a partner."));
     await user.click(screen.getByRole("button", { name: "Tell me about Jane Tan" }));
-    expect(screen.getByRole("textbox", { name: "Your question" })).toHaveValue("Tell me about Jane Tan");
-    expect(m.askCrm).not.toHaveBeenCalled();
+    expect(await screen.findByText("Jane is a partner.")).toBeInTheDocument();
+    expect(m.askCrm).toHaveBeenCalledWith(expect.objectContaining({ messages: expect.arrayContaining([expect.objectContaining({ content: "Tell me about Jane Tan" })]) }));
+    expect(screen.getByRole("textbox", { name: "Your question" })).toHaveValue("");
   });
 
   it("has the estate placeholder and a disabled Ask while blank", async () => {
@@ -215,7 +269,7 @@ describe("AskPanel", () => {
     render(<Harness />);
     await ask(user, "Why?");
     expect(
-      await screen.findByText("Ask is not available yet: this account has no Claude API key. Add it with your Monsoon setup link."),
+      await screen.findByText("Ask is not available yet: this account has no Claude API key. To add one, tap the status chip at the top of Monsoon."),
     ).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Your question" })).toHaveValue("Why?");
   });
@@ -808,15 +862,69 @@ describe("research offer", () => {
   });
 });
 
+describe("blocked while the page behind is writing", () => {
+  const TURNS = [
+    { id: "u1", role: "user", content: "Who is warm?" },
+    {
+      id: "a1",
+      role: "assistant",
+      content: "Anna is warm.",
+      refs: [{ memberId: "m1", name: "Anna Lee", company: "Northwind", kind: "person", personId: "p1" }],
+      research: { personId: "p1", name: "Anna Lee", company: "Northwind" },
+      cards: [{ id: "c1", signed: NOTE_PROPOSAL, text: "Call went well", state: "open" }],
+    },
+  ];
+  const panel = (state: unknown, blocked: boolean) => (
+    <AskPanel
+      estate={ESTATE}
+      state={state as AskState}
+      onChange={() => {}}
+      onUnauthorized={() => {}}
+      onOpenContact={() => {}}
+      onResearch={() => {}}
+      blocked={blocked}
+    />
+  );
+
+  it("disables send, the contact chips, Run research and every card's Confirm; the box still takes typing", () => {
+    const { rerender } = render(panel({ turns: TURNS, draft: "Next?" }, true));
+    expect(screen.getByRole("button", { name: "Send question" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Anna Lee" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Run research" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    expect(screen.getByRole("textbox", { name: "Your question" })).toBeEnabled();
+    rerender(panel({ turns: TURNS, draft: "Next?" }, false));
+    expect(screen.getByRole("button", { name: "Send question" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
+  });
+
+  it("disables the suggestion buttons", () => {
+    render(panel({ turns: [], draft: "" }, true));
+    expect(screen.getByRole("button", { name: "Who should I chase this week?" })).toBeDisabled();
+  });
+
+  it("holds a Prepare me request until the page is free, then sends it once", async () => {
+    m.askCrm.mockResolvedValue(answer("Briefing."));
+    const { rerender } = render(<Harness send={{ id: "r1", text: "Prepare me" }} blocked />);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(m.askCrm).not.toHaveBeenCalled();
+    rerender(<Harness send={{ id: "r1", text: "Prepare me" }} blocked={false} />);
+    expect(await screen.findByText("Briefing.")).toBeInTheDocument();
+    expect(m.askCrm).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("the profile open underneath", () => {
   const P = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const JANE: AskViewing = { target: { personId: P }, name: "Jane Tan", company: "Acme Capital" };
 
-  it("says who is being looked at, suggests them first and sends only their id", async () => {
+  it("suggests them first and sends only their id; the Looking at line is the window's, not the panel's", async () => {
     const user = userEvent.setup();
     m.askCrm.mockResolvedValueOnce(answer("She is a partner."));
     render(<Harness viewing={JANE} />);
-    expect(screen.getByText("Looking at Jane Tan · Acme Capital")).toBeInTheDocument();
+    expect(lookingLine(JANE)).toBe("Looking at Jane Tan · Acme Capital");
+    expect(screen.queryByText(/Looking at/)).toBeNull();
     const tries = screen.getAllByRole("button").map((b) => b.textContent);
     expect(tries.indexOf("Tell me about Jane Tan")).toBeGreaterThanOrEqual(0);
     expect(tries.indexOf("Tell me about Jane Tan")).toBeLessThan(tries.indexOf("Who should I chase this week?"));
@@ -826,9 +934,9 @@ describe("the profile open underneath", () => {
     expect(JSON.stringify(m.askCrm.mock.calls[0][0])).not.toContain("Acme Capital");
   });
 
-  it("leaves the company out of the line when there is none", () => {
-    render(<Harness viewing={{ ...JANE, company: null }} />);
-    expect(screen.getByText("Looking at Jane Tan")).toBeInTheDocument();
+  it("leaves the company out of the line when there is none, and has no line with nobody open", () => {
+    expect(lookingLine({ ...JANE, company: null })).toBe("Looking at Jane Tan");
+    expect(lookingLine(null)).toBeNull();
   });
 
   it("shows no line and sends no viewing key with nothing open", async () => {
@@ -855,5 +963,520 @@ describe("the profile open underneath", () => {
     await user.click(screen.getAllByRole("button", { name: "Confirm" })[0]);
     expect(await screen.findByText("Note added to Jane Tan.")).toBeInTheDocument();
     expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("speaking a question", () => {
+  type Heard = { transcript: string; isFinal?: boolean };
+  class FakeRecognition {
+    static last: FakeRecognition | null = null;
+    continuous = false;
+    interimResults = false;
+    lang = "";
+    onresult: ((e: unknown) => void) | null = null;
+    onerror: ((e: unknown) => void) | null = null;
+    onend: (() => void) | null = null;
+    start = vi.fn();
+    stop = vi.fn(() => this.onend?.());
+    abort = vi.fn(() => this.onend?.());
+    constructor() {
+      FakeRecognition.last = this;
+    }
+    hear(parts: Heard[]) {
+      const results = parts.map((x) => Object.assign([{ transcript: x.transcript }], { isFinal: x.isFinal ?? true }));
+      act(() => this.onresult?.({ results }));
+    }
+    fail(error: string) {
+      act(() => {
+        this.onerror?.({ error });
+        this.onend?.();
+      });
+    }
+  }
+  const w = window as unknown as Record<string, unknown>;
+  beforeEach(() => {
+    FakeRecognition.last = null;
+    w.webkitSpeechRecognition = FakeRecognition;
+  });
+  afterEach(() => {
+    delete w.webkitSpeechRecognition;
+    delete w.SpeechRecognition;
+  });
+  const box = () => screen.getByRole("textbox", { name: "Your question" });
+
+  it("the microphone listens, and what is said appears in the question box", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(screen.getByRole("button", { name: "Speak your question" }));
+    const rec = FakeRecognition.last!;
+    expect(rec.start).toHaveBeenCalledTimes(1);
+    expect(rec.continuous).toBe(true);
+    expect(rec.interimResults).toBe(true);
+    expect(screen.getByRole("status")).toHaveTextContent("Listening");
+    // The keyboard is not raised: it would cover the sheet on a phone.
+    expect(box()).not.toHaveFocus();
+    expect(screen.queryByText("Tap the microphone on the keyboard and talk, then press Ask.")).toBeNull();
+    rec.hear([{ transcript: "who should I", isFinal: false }]);
+    expect(box()).toHaveValue("who should I");
+    rec.hear([{ transcript: "Who should I chase" }, { transcript: " this week", isFinal: false }]);
+    expect(box()).toHaveValue("Who should I chase this week");
+    await user.click(screen.getByRole("button", { name: "Stop listening" }));
+    expect(rec.stop).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Speak your question" })).toBeInTheDocument();
+    expect(screen.queryByText("Listening...")).toBeNull();
+    expect(box()).toHaveValue("Who should I chase this week");
+  });
+
+  it("speech is added after what is already typed, and never past the length limit", async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={{ turns: [], draft: "About Jane:" }} />);
+    await user.click(screen.getByRole("button", { name: "Speak your question" }));
+    const rec = FakeRecognition.last!;
+    rec.hear([{ transcript: "when did we last talk" }]);
+    expect(box()).toHaveValue("About Jane: when did we last talk");
+    rec.hear([{ transcript: "x".repeat(3000) }]);
+    expect((box() as HTMLTextAreaElement).value).toHaveLength(2000);
+  });
+
+  it("sending the question stops the listening", async () => {
+    const user = userEvent.setup();
+    m.askCrm.mockResolvedValue(answer("Chase Jane."));
+    render(<Harness />);
+    await user.click(screen.getByRole("button", { name: "Speak your question" }));
+    const rec = FakeRecognition.last!;
+    rec.hear([{ transcript: "who should I chase" }]);
+    await user.click(screen.getByRole("button", { name: "Send question" }));
+    expect(rec.abort).toHaveBeenCalled();
+    await screen.findByText("Chase Jane.");
+    // A late result from the stopped session does not refill the box.
+    rec.hear([{ transcript: "who should I chase" }]);
+    expect(box()).toHaveValue("");
+  });
+
+  it("says so when the microphone is not allowed", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(screen.getByRole("button", { name: "Speak your question" }));
+    FakeRecognition.last!.fail("not-allowed");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Monsoon is not allowed to use the microphone. Allow it in the browser settings, or use the microphone on the keyboard.",
+    );
+    expect(screen.getByRole("button", { name: "Speak your question" })).toBeInTheDocument();
+  });
+
+  it("says nothing when it simply heard no speech, and says so on any other failure", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(screen.getByRole("button", { name: "Speak your question" }));
+    FakeRecognition.last!.fail("no-speech");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Speak your question" }));
+    FakeRecognition.last!.fail("network");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not listen. Try again, or use the microphone on the keyboard.");
+  });
+
+  it("a browser that refuses to start falls back to the keyboard hint", async () => {
+    const user = userEvent.setup();
+    w.webkitSpeechRecognition = class extends FakeRecognition {
+      start = vi.fn(() => {
+        throw new Error("no");
+      });
+    };
+    render(<Harness />);
+    await user.click(screen.getByRole("button", { name: "Speak your question" }));
+    expect(screen.getByText("Tap the microphone on the keyboard and talk, then press Ask.")).toBeInTheDocument();
+    expect(box()).toHaveFocus();
+  });
+
+  it("stops listening when the panel goes away", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<Harness />);
+    await user.click(screen.getByRole("button", { name: "Speak your question" }));
+    const rec = FakeRecognition.last!;
+    unmount();
+    expect(rec.abort).toHaveBeenCalled();
+  });
+
+  it("without speech recognition the hint still shows, next to the question box", async () => {
+    delete w.webkitSpeechRecognition;
+    const user = userEvent.setup();
+    render(<Harness initial={{ turns: [], draft: "typed" }} />);
+    await user.click(screen.getByRole("button", { name: "Speak your question" }));
+    expect(screen.getByText("Tap the microphone on the keyboard and talk, then press Ask.")).toBeInTheDocument();
+    expect(box()).toHaveFocus();
+  });
+
+  describe("a request sent for the user (send)", () => {
+    it("submits the text once as an ordinary question, and shows it as the user's turn", async () => {
+      m.askCrm.mockResolvedValue(answer("Here you go."));
+      render(<Harness send={{ id: "s1", text: 'Prepare me for this to-do with Jane Tan: "Send deck".' }} viewing={{ target: { personId: "p1" }, name: "Jane Tan", company: "Acme" }} />);
+      expect(await screen.findByText("Here you go.")).toBeInTheDocument();
+      expect(screen.getByText('Prepare me for this to-do with Jane Tan: "Send deck".')).toBeInTheDocument();
+      expect(m.askCrm).toHaveBeenCalledTimes(1);
+      const body = m.askCrm.mock.calls[0][0];
+      expect(body.messages.at(-1)).toEqual({ role: "user", content: 'Prepare me for this to-do with Jane Tan: "Send deck".' });
+      expect(body.viewing).toEqual({ personId: "p1" });
+    });
+
+    it("does not send again on a re-render with the same id, but does for a new id", async () => {
+      m.askCrm.mockResolvedValue(answer("One."));
+      const props = { estate: ESTATE, state: EMPTY_ASK, onChange: () => {}, onUnauthorized: () => {} };
+      function Wrap({ send }: { send: { id: string; text: string } }) {
+        const [state, setState] = useState<AskState>(EMPTY_ASK);
+        return <AskPanel {...props} state={state} onChange={setState} send={send} />;
+      }
+      const { rerender } = render(<Wrap send={{ id: "s1", text: "First" }} />);
+      await screen.findByText("One.");
+      rerender(<Wrap send={{ id: "s1", text: "First" }} />);
+      rerender(<Wrap send={{ id: "s1", text: "First" }} />);
+      await act(async () => {});
+      expect(m.askCrm).toHaveBeenCalledTimes(1);
+      m.askCrm.mockResolvedValue(answer("Two."));
+      rerender(<Wrap send={{ id: "s2", text: "Second" }} />);
+      await screen.findByText("Two.");
+      expect(m.askCrm).toHaveBeenCalledTimes(2);
+    });
+
+    it("leaves what the user had typed in the box", async () => {
+      m.askCrm.mockResolvedValue(answer("Done."));
+      render(<Harness initial={{ turns: [], draft: "half a thought" }} send={{ id: "s1", text: "Prepare" }} />);
+      await screen.findByText("Done.");
+      expect(screen.getByRole("textbox", { name: "Your question" })).toHaveValue("half a thought");
+    });
+  });
+
+  describe("prepareMessage", () => {
+    it("is the fixed request, with the due date when there is one", () => {
+      expect(prepareMessage("Jane Tan", "Send deck", "27 Nov")).toBe('Prepare me for this to-do with Jane Tan: "Send deck", due 27 Nov.');
+      expect(prepareMessage("Jane Tan", "Send deck", null)).toBe('Prepare me for this to-do with Jane Tan: "Send deck".');
+    });
+
+    it("a 300-character title fits the box untouched", () => {
+      const title = "x".repeat(300);
+      expect(prepareMessage("Jane Tan", title, "27 Nov")).toContain(`"${title}"`);
+    });
+
+    it("cuts only the quoted title when the whole request would not fit, and the result is sent", async () => {
+      const name = "N".repeat(1800);
+      const title = "t".repeat(300);
+      const text = prepareMessage(name, title, "27 Nov");
+      expect(text.length).toBeLessThanOrEqual(2000);
+      expect(text.startsWith(`Prepare me for this to-do with ${name}: "t`)).toBe(true);
+      expect(text.endsWith('…", due 27 Nov.')).toBe(true);
+      m.askCrm.mockResolvedValue(answer("Ok."));
+      render(<Harness send={{ id: "s1", text }} />);
+      await screen.findByText("Ok.");
+      expect(m.askCrm).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
+describe("desktop options", () => {
+  function Desk({ enterSends, starters, blocked }: { enterSends?: boolean; starters?: string[]; blocked?: boolean }) {
+    const [state, setState] = useState<AskState>(EMPTY_ASK);
+    return <AskPanel estate={ESTATE} state={state} onChange={setState} onUnauthorized={() => {}} enterSends={enterSends} starters={starters} blocked={blocked} />;
+  }
+  const box = () => screen.getByRole("textbox", { name: "Your question" });
+
+  it("with enterSends, Enter sends the question", async () => {
+    const user = userEvent.setup();
+    m.askCrm.mockResolvedValue(answer("Jane is warm."));
+    render(<Desk enterSends />);
+    await user.type(box(), "Who is warm?{Enter}");
+    expect(await screen.findByText("Jane is warm.")).toBeInTheDocument();
+    expect(m.askCrm).toHaveBeenCalledWith(expect.objectContaining({ messages: expect.arrayContaining([expect.objectContaining({ content: "Who is warm?" })]) }));
+    expect(box()).toHaveValue("");
+  });
+
+  it("with enterSends, Shift+Enter makes a new line and sends nothing", async () => {
+    const user = userEvent.setup();
+    render(<Desk enterSends />);
+    await user.type(box(), "one{Shift>}{Enter}{/Shift}two");
+    expect(box()).toHaveValue("one\ntwo");
+    expect(m.askCrm).not.toHaveBeenCalled();
+  });
+
+  it("with enterSends, Enter during composition sends nothing", async () => {
+    const user = userEvent.setup();
+    render(<Desk enterSends />);
+    await user.type(box(), "ni");
+    fireEvent.keyDown(box(), { key: "Enter", isComposing: true });
+    fireEvent.keyDown(box(), { key: "Enter", keyCode: 229 });
+    expect(m.askCrm).not.toHaveBeenCalled();
+  });
+
+  it("with enterSends, Enter on a blank box or while blocked sends nothing", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<Desk enterSends />);
+    await user.type(box(), "{Enter}");
+    expect(m.askCrm).not.toHaveBeenCalled();
+    unmount();
+    render(<Desk enterSends blocked />);
+    await user.type(box(), "Who is warm?{Enter}");
+    expect(m.askCrm).not.toHaveBeenCalled();
+    expect(box()).toHaveValue("Who is warm?");
+  });
+
+  it("without enterSends, Enter sends nothing", async () => {
+    const user = userEvent.setup();
+    render(<Desk />);
+    await user.type(box(), "Who is warm?{Enter}");
+    expect(m.askCrm).not.toHaveBeenCalled();
+    expect(box()).toHaveValue("Who is warm?\n");
+  });
+
+  it("starters replace the built-in suggestions", () => {
+    render(<Desk starters={["Who's missing a to-do?"]} />);
+    expect(screen.getByRole("button", { name: "Who's missing a to-do?" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Who should I chase this week?" })).not.toBeInTheDocument();
+  });
+
+  it("without starters the built-in suggestions show", () => {
+    render(<Desk />);
+    expect(screen.getByRole("button", { name: "Who should I chase this week?" })).toBeInTheDocument();
+  });
+
+  it("the desktop starters lead with follow-ups and missing to-dos", () => {
+    expect(DESKTOP_STARTERS).toEqual(["Who should I follow up with this week?", "Who's missing a to-do?", "Summarise the pipeline", "Tell me about "]);
+    expect(DESKTOP_STARTERS_NO_TODOS).toEqual(["Who should I follow up with this week?", "Summarise the pipeline", "Tell me about "]);
+  });
+});
+
+describe("action notes", () => {
+  const VIEW = { kind: "todos" as const, note: "Opened To do · Overdue on the left", label: "To do · Overdue", bucket: "overdue" as const, todoIds: [] };
+  const turns = (viewState?: "applied" | "held", withView = true): AskTurn[] => [
+    { id: "u", role: "user", content: "What is overdue?" },
+    { id: "a", role: "assistant", content: "Three to-dos.", ...(withView ? { view: VIEW } : {}), ...(viewState ? { viewState } : {}) },
+  ];
+  function Notes({ initial, onShowView, blocked }: { initial: AskTurn[]; onShowView?: (id: string) => void; blocked?: boolean }) {
+    const [state, setState] = useState<AskState>({ turns: initial, draft: "" });
+    return <AskPanel estate={ESTATE} state={state} onChange={setState} onUnauthorized={() => {}} onShowView={onShowView} blocked={blocked} />;
+  }
+
+  it("an applied view shows its note above the answer", () => {
+    render(<Notes initial={turns("applied")} />);
+    const note = screen.getByTestId("action-note");
+    expect(note).toHaveTextContent("Opened To do · Overdue on the left");
+    const answerBubble = screen.getByText("Three to-dos.");
+    expect(note.compareDocumentPosition(answerBubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show" })).not.toBeInTheDocument();
+  });
+
+  it("a held view says Ready on the left with a Show button that reports the turn", async () => {
+    const user = userEvent.setup();
+    const onShowView = vi.fn();
+    render(<Notes initial={turns("held")} onShowView={onShowView} />);
+    expect(screen.getByTestId("action-note")).toHaveTextContent("Ready on the left: To do · Overdue");
+    expect(screen.queryByText("Opened To do · Overdue on the left")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show" }));
+    expect(onShowView).toHaveBeenCalledWith("a");
+  });
+
+  it("Show is disabled while blocked", () => {
+    render(<Notes initial={turns("held")} onShowView={() => {}} blocked />);
+    expect(screen.getByRole("button", { name: "Show" })).toBeDisabled();
+  });
+
+  it("a turn without a view, or with a view that was never applied or held, shows no note", () => {
+    const { unmount } = render(<Notes initial={turns(undefined, false)} />);
+    expect(screen.queryByTestId("action-note")).not.toBeInTheDocument();
+    unmount();
+    render(<Notes initial={turns(undefined, true)} />);
+    expect(screen.queryByTestId("action-note")).not.toBeInTheDocument();
+  });
+});
+
+describe("bulk card", () => {
+  const stage = (memberId: string, memberName: string) => ({
+    proposal: { kind: "move_stage", customer: "c", estate: "traxo", memberId, memberKind: "person", memberName, company: null, about: null, fromStage: "lead", toStage: "in_talks", expires: 1 },
+    signature: `sig-${memberId}`,
+  });
+  const GROUP = { title: "Move 2 contacts to In talks", proposals: [stage("m1", "Jane Tan"), stage("m2", "Ravi Patel")] };
+  const withBulk = () => ({ status: 200, body: { answer: "Two are on the card.", refs: [], proposals: [], bulk: GROUP } }) as never;
+  const results = (...statuses: string[]) => ({ status: 200, body: { results: statuses.map((s) => ({ status: s, message: `${s} message` })) } }) as never;
+
+  function Bulk({ onChanged, onBulkDone, blocked }: { onChanged?: () => void; onBulkDone?: (applied: unknown[]) => void; blocked?: boolean }) {
+    const [state, setState] = useState<AskState>(EMPTY_ASK);
+    return <AskPanel estate={ESTATE} state={state} onChange={setState} onUnauthorized={() => {}} onChanged={onChanged} onBulkDone={onBulkDone} blocked={blocked} />;
+  }
+  async function showCard(user: User) {
+    m.askCrm.mockResolvedValue(withBulk());
+    await ask(user, "Move them to in talks");
+    await screen.findByText("Move 2 contacts to In talks");
+  }
+
+  it("Confirm sends only the ticked proposals, once, and each row shows its result", async () => {
+    const user = userEvent.setup();
+    const onChanged = vi.fn();
+    const onBulkDone = vi.fn();
+    let release!: (v: never) => void;
+    m.actOnCrmBatch.mockImplementationOnce(() => new Promise((r) => (release = r as never)));
+    render(<Bulk onChanged={onChanged} onBulkDone={onBulkDone} />);
+    await showCard(user);
+    await user.click(screen.getByRole("checkbox", { name: "Ravi Patel" }));
+    const confirm = screen.getByRole("button", { name: "Confirm 1" });
+    await user.click(confirm);
+    await user.click(confirm);
+    expect(m.actOnCrmBatch).toHaveBeenCalledTimes(1);
+    expect(m.actOnCrmBatch).toHaveBeenCalledWith({ estate: "traxo", batch: [GROUP.proposals[0]] });
+    // While it saves, nothing else can be asked.
+    expect(screen.getByRole("button", { name: "Send question" })).toBeDisabled();
+    await act(async () => release(results("moved")));
+    expect(await screen.findByText("moved message")).toBeInTheDocument();
+    expect(screen.getByText("Left out.")).toBeInTheDocument();
+    expect(screen.getByText("1 of 1 saved")).toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(onBulkDone).toHaveBeenCalledWith([GROUP.proposals[0]]);
+  });
+
+  it("reports only what was saved, and nothing when none was", async () => {
+    const user = userEvent.setup();
+    const onChanged = vi.fn();
+    const onBulkDone = vi.fn();
+    m.actOnCrmBatch.mockResolvedValue(results("changed", "moved"));
+    render(<Bulk onChanged={onChanged} onBulkDone={onBulkDone} />);
+    await showCard(user);
+    await user.click(screen.getByRole("button", { name: "Confirm 2" }));
+    expect(await screen.findByText("1 of 2 saved")).toBeInTheDocument();
+    expect(onBulkDone).toHaveBeenCalledWith([GROUP.proposals[1]]);
+
+    cleanup();
+    onChanged.mockClear();
+    onBulkDone.mockClear();
+    m.actOnCrmBatch.mockResolvedValue(results("changed", "missing"));
+    render(<Bulk onChanged={onChanged} onBulkDone={onBulkDone} />);
+    await showCard(user);
+    await user.click(screen.getByRole("button", { name: "Confirm 2" }));
+    expect(await screen.findByText("0 of 2 saved")).toBeInTheDocument();
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(onBulkDone).not.toHaveBeenCalled();
+  });
+
+  it("a failed request leaves the card open with the same ticks and says so", async () => {
+    const user = userEvent.setup();
+    m.actOnCrmBatch.mockResolvedValue({ status: 500, body: { error: "x" } } as never);
+    render(<Bulk />);
+    await showCard(user);
+    await user.click(screen.getByRole("checkbox", { name: "Ravi Patel" }));
+    await user.click(screen.getByRole("button", { name: "Confirm 1" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save. Check signal and try again.");
+    expect(screen.getByRole("checkbox", { name: "Jane Tan" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Ravi Patel" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Confirm 1" })).toBeEnabled();
+  });
+
+  it("an expired batch marks the card failed", async () => {
+    const user = userEvent.setup();
+    m.actOnCrmBatch.mockResolvedValue({ status: 403, body: { error: "expired" } } as never);
+    render(<Bulk />);
+    await showCard(user);
+    await user.click(screen.getByRole("button", { name: "Confirm 2" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("This change has expired. Ask again.");
+    expect(screen.queryByRole("button", { name: /Confirm/ })).not.toBeInTheDocument();
+  });
+
+  it("Cancel sends nothing and the card says Cancelled", async () => {
+    const user = userEvent.setup();
+    render(<Bulk />);
+    await showCard(user);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("Cancelled.")).toBeInTheDocument();
+    expect(m.actOnCrmBatch).not.toHaveBeenCalled();
+  });
+
+  it("Confirm waits while the page is busy", async () => {
+    const user = userEvent.setup();
+    render(<Bulk blocked />);
+    m.askCrm.mockResolvedValue(withBulk());
+    // Blocked: the question cannot be sent from the box, so the card is put there directly.
+    cleanup();
+    function Seeded() {
+      const [state, setState] = useState<AskState>({
+        turns: [{ id: "a", role: "assistant", content: "Two.", bulk: { id: "b", title: GROUP.title, state: "open", items: GROUP.proposals.map((signed) => ({ signed: signed as never, checked: true })) } }],
+        draft: "",
+      });
+      return <AskPanel estate={ESTATE} state={state} onChange={setState} onUnauthorized={() => {}} blocked />;
+    }
+    render(<Seeded />);
+    expect(screen.getByRole("button", { name: "Confirm 2" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Confirm 2" }));
+    expect(m.actOnCrmBatch).not.toHaveBeenCalled();
+  });
+});
+
+describe("bulk card: review fixes", () => {
+  const stage = (memberId: string, memberName: string) => ({
+    proposal: { kind: "move_stage", customer: "c", estate: "traxo", memberId, memberKind: "person", memberName, company: null, about: null, fromStage: "lead", toStage: "in_talks", expires: 1 },
+    signature: `sig-${memberId}`,
+  });
+  const GROUP = { title: "Move 3 contacts to In talks", proposals: [stage("m1", "Jane Tan"), stage("m2", "Ravi Patel"), stage("m3", "Mei Chen")] };
+  const withBulk = () => ({ status: 200, body: { answer: "Three are on the card.", refs: [], proposals: [], bulk: GROUP } }) as never;
+  const results = (...statuses: string[]) => ({ status: 200, body: { results: statuses.map((s) => ({ status: s, message: `${s} message` })) } }) as never;
+
+  function Bulk({ onBulkDone }: { onBulkDone?: (applied: unknown[]) => void }) {
+    const [state, setState] = useState<AskState>(EMPTY_ASK);
+    return <AskPanel estate={ESTATE} state={state} onChange={setState} onUnauthorized={() => {}} onBulkDone={onBulkDone} />;
+  }
+  async function showCard(user: User) {
+    m.askCrm.mockResolvedValueOnce(withBulk());
+    await ask(user, "Move them to in talks");
+    await screen.findByText("Move 3 contacts to In talks");
+  }
+
+  it("Clear asks before dropping a card for several contacts that is still open", async () => {
+    const user = userEvent.setup();
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    try {
+      render(<Bulk />);
+      await showCard(user);
+      await user.click(screen.getByRole("button", { name: "Clear" }));
+      expect(confirm).toHaveBeenCalledWith("Clear the conversation? Unconfirmed changes will be dropped.");
+      expect(screen.getByText("Move 3 contacts to In talks")).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("tells Ask afterwards who was saved, who was not, and who was left out", async () => {
+    const user = userEvent.setup();
+    m.actOnCrmBatch.mockResolvedValue(results("moved", "changed"));
+    render(<Bulk />);
+    await showCard(user);
+    await user.click(screen.getByRole("checkbox", { name: "Mei Chen" }));
+    await user.click(screen.getByRole("button", { name: "Confirm 2" }));
+    await screen.findByText("1 of 2 saved");
+    m.askCrm.mockResolvedValueOnce(answer("Noted."));
+    await ask(user, "What happened?");
+    await screen.findByText("Noted.");
+    const sent = JSON.stringify(m.askCrm.mock.calls[1][0].messages);
+    expect(sent).toContain("Saved: Jane Tan.");
+    expect(sent).toContain("Not changed: Ravi Patel (changed message).");
+    expect(sent).toContain("Left out by the user: Mei Chen.");
+    expect(sent).not.toContain("3 contacts to In talks. 1 of");
+  });
+
+  it("a contact already at the target counts as in effect for the list on the left, not as saved", async () => {
+    const user = userEvent.setup();
+    const onBulkDone = vi.fn();
+    m.actOnCrmBatch.mockResolvedValue(results("already", "moved", "missing"));
+    render(<Bulk onBulkDone={onBulkDone} />);
+    await showCard(user);
+    await user.click(screen.getByRole("button", { name: "Confirm 3" }));
+    await screen.findByText("1 of 3 saved");
+    expect(onBulkDone).toHaveBeenCalledWith([GROUP.proposals[0], GROUP.proposals[1]]);
+  });
+
+  it("changes that ran out of time are shown as not saved", async () => {
+    const user = userEvent.setup();
+    m.actOnCrmBatch.mockResolvedValue({
+      status: 200,
+      body: { results: [{ status: "moved", message: "Done." }, { status: "skipped", message: "Not saved: out of time. Ask again for the rest." }, { status: "skipped", message: "Not saved: out of time. Ask again for the rest." }] },
+    } as never);
+    render(<Bulk />);
+    await showCard(user);
+    await user.click(screen.getByRole("button", { name: "Confirm 3" }));
+    expect(await screen.findByText("1 of 3 saved")).toBeInTheDocument();
+    expect(screen.getAllByText("Not saved: out of time. Ask again for the rest.")).toHaveLength(2);
   });
 });
