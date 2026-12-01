@@ -1,0 +1,5 @@
+{
+  "crons": [
+    { "path": "/api/monsoon/gmail/sync", "schedule": "0 * * * *" }
+  ]
+}
