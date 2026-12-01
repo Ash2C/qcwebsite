@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS activity (
   action TEXT NOT NULL CHECK (action IN (
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
     'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
-    'google_link', 'approve'
+    'google_link', 'approve', 'gmail'
   )),
   at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -92,12 +92,12 @@ INSERT INTO accounts_migrations (version) VALUES (1) ON CONFLICT DO NOTHING;
 
 -- Version 2: hosted databases. Setup links for host and key, pipelines remember their Supabase project.
 ALTER TABLE setup_links DROP CONSTRAINT IF EXISTS setup_links_purpose_check,
-  ADD CONSTRAINT setup_links_purpose_check CHECK (purpose IN ('connect', 'replace', 'host', 'key'));
+  ADD CONSTRAINT setup_links_purpose_check CHECK (purpose IN ('connect', 'replace', 'host', 'key', 'gmail'));
 ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
   ADD CONSTRAINT activity_action_check CHECK (action IN (
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
     'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
-    'google_link', 'approve', 'speak'
+    'google_link', 'approve', 'speak', 'gmail'
   ));
 ALTER TABLE pipelines ADD COLUMN IF NOT EXISTS project_ref TEXT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS pipelines_project_ref_key ON pipelines (project_ref);
@@ -150,7 +150,7 @@ ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
   ADD CONSTRAINT activity_action_check CHECK (action IN (
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
     'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
-    'google_link', 'approve', 'speak'
+    'google_link', 'approve', 'speak', 'gmail'
   ));
 
 ALTER TABLE person_work ENABLE ROW LEVEL SECURITY;
@@ -173,7 +173,7 @@ ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
   ADD CONSTRAINT activity_action_check CHECK (action IN (
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
     'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
-    'google_link', 'approve', 'speak'
+    'google_link', 'approve', 'speak', 'gmail'
   ));
 
 INSERT INTO accounts_migrations (version) VALUES (5) ON CONFLICT DO NOTHING;
@@ -214,7 +214,7 @@ ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
   ADD CONSTRAINT activity_action_check CHECK (action IN (
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
     'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
-    'google_link', 'approve', 'speak'
+    'google_link', 'approve', 'speak', 'gmail'
   ));
 
 INSERT INTO accounts_migrations (version) VALUES (6) ON CONFLICT DO NOTHING;
@@ -269,3 +269,35 @@ ALTER TABLE ask_feedback ENABLE ROW LEVEL SECURITY;
 CREATE INDEX IF NOT EXISTS activity_person_action_at ON activity (person_id, action, at);
 
 INSERT INTO accounts_migrations (version) VALUES (8) ON CONFLICT DO NOTHING;
+
+-- Version 9: the Gmail link. One row per person and pipeline holds the encrypted refresh token and sync state.
+-- Monsoon reads mail and saves drafts only; nothing here sends. Every action list above also names
+-- 'gmail', and the setup_links purpose list in version 2 names 'gmail' too, for the same reason as
+-- 'profile': the earlier blocks re-add each check on every run, and a shorter list would fail once a
+-- gmail row exists.
+CREATE TABLE IF NOT EXISTS gmail_link (
+  person_id UUID NOT NULL REFERENCES people(id),
+  pipeline_key TEXT NOT NULL,
+  refresh_token_enc TEXT NULL,
+  mailbox TEXT NOT NULL,
+  history_id TEXT NULL,
+  sync_after TIMESTAMPTZ NULL,
+  lease_until TIMESTAMPTZ NULL,
+  last_run_at TIMESTAMPTZ NULL,
+  last_ok_at TIMESTAMPTZ NULL,
+  last_error TEXT NULL CHECK (last_error IN ('token_rejected', 'busy', 'failed')),
+  set_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (person_id, pipeline_key)
+);
+ALTER TABLE gmail_link ENABLE ROW LEVEL SECURITY;
+ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
+  ADD CONSTRAINT activity_action_check CHECK (action IN (
+    'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
+    'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
+    'google_link', 'approve', 'speak', 'gmail'
+  ));
+
+ALTER TABLE setup_links DROP CONSTRAINT IF EXISTS setup_links_purpose_check,
+  ADD CONSTRAINT setup_links_purpose_check CHECK (purpose IN ('connect', 'replace', 'host', 'key', 'gmail'));
+
+INSERT INTO accounts_migrations (version) VALUES (9) ON CONFLICT DO NOTHING;

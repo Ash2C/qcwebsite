@@ -6,9 +6,13 @@
 // A person who has connected their own Granola key gets three more, which only read their meetings
 // through the Granola client. They exist for nobody else: not in the list sent to the model and not
 // in runTool.
+// The Gmail owner, with a Gmail link for the pipeline Ask is open on, gets three email tools (search,
+// read a thread, save a draft; never send). They are made per request by gmail/ask-tools.ts and run
+// through the same runTool; for everyone else they do not exist either.
 import { BULK_TODO_TOOLS, BULK_TOOLS, runBulkTool, type BulkGroup } from "./bulk";
 import { SHOW_NAMES, SHOW_TODO_TOOLS, SHOW_TOOLS, runShowTool, type AnyToolDef, type View } from "./show";
 import type { ClientBase } from "pg";
+import { GMAIL_TOOL_NAMES, type GmailAsk } from "../gmail/ask-tools";
 import { DETAIL_LABELS, proposeDetails, type DetailInput } from "../details";
 import { GRANOLA_TIMEOUT_MS, getGranolaNote, searchGranolaNotes, searchGranolaTranscripts, type GranolaFailure } from "../granola/client";
 import { listNudges, type Nudge } from "../nudges";
@@ -62,6 +66,8 @@ export type ToolContext = {
   todos?: { viewer: Viewer };
   /** Set only for a request from the desktop layout; without it the show tools do not exist. */
   show?: boolean;
+  /** Set only for the Gmail owner with a link for this pipeline; without it the email tools do not exist. */
+  gmail?: GmailAsk;
 };
 /** An offer to research one person; the user runs it from the profile. */
 export type ResearchOffer = { personId: string; name: string; company: string | null };
@@ -69,7 +75,7 @@ export type ResearchOffer = { personId: string; name: string; company: string | 
 export type ToolOutcome = { result: unknown; refs: Ref[]; proposal?: SignedProposal; research?: ResearchOffer; view?: View; bulk?: BulkGroup };
 
 type Prop = { type: "string" | "integer"; description: string; enum?: string[]; allowBlank?: boolean };
-type ToolDef = {
+export type ToolDef = {
   name: string;
   description: string;
   input_schema: { type: "object"; properties: Record<string, Prop>; required: string[] };
@@ -232,11 +238,13 @@ const WITH_GRANOLA: ToolDef[] = [...TOOLS, ...GRANOLA_TOOLS];
  * the six to-do tools when the CRM has the to-do table. Ask has no other way to change a to-do or a
  * next action, so the model never has two ways to do the same thing.
  */
-export function toolsFor(granola: boolean, todos = false, show = false): (ToolDef | AnyToolDef)[] {
+export function toolsFor(granola: boolean, todos = false, show = false, gmail?: GmailAsk): (ToolDef | AnyToolDef)[] {
   const base = granola && todos ? WITH_BOTH : granola ? WITH_GRANOLA : todos ? WITH_TODOS : TOOLS;
   // The desktop layout only: the tools that put something in the left pane, and the one that
   // prepares a change for several contacts at once.
-  return show ? [...base, ...SHOW_TOOLS, ...(todos ? SHOW_TODO_TOOLS : []), ...(todos ? BULK_TODO_TOOLS : BULK_TOOLS)] : base;
+  const withShow = show ? [...base, ...SHOW_TOOLS, ...(todos ? SHOW_TODO_TOOLS : []), ...(todos ? BULK_TODO_TOOLS : BULK_TOOLS)] : base;
+  // The Gmail owner only: the three email tools, last, so every other list is unchanged.
+  return gmail ? [...withShow, ...gmail.tools] : withShow;
 }
 
 const TODO_ID: Prop = { type: "string", description: "A to-do id taken from a list_todos result." };
@@ -295,6 +303,9 @@ const DATE_KEYS = new Set(["from_date", "to_date"]);
 const isDay = (v: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`));
 
 const FAILED = "That lookup failed.";
+const GMAIL_NAMES: ReadonlySet<string> = new Set(GMAIL_TOOL_NAMES);
+const GMAIL_FAILED = "Gmail could not be reached.";
+const MAX_GMAIL_MS = 8_000; // each email tool call, and never more than the request has left
 const fail = (error: string): ToolOutcome => ({ result: { error }, refs: [] });
 
 /** Hand validation against the tool's schema: required keys present, types right, enums respected. */
@@ -760,6 +771,17 @@ export async function runTool(ctx: ToolContext, name: string, input: unknown): P
   if (granola === null) return fail("Unknown tool.");
   // Likewise the to-do tools exist only when the CRM has the to-do table.
   if (TODO_NAMES.has(name) && !ctx.todos) return fail("Unknown tool.");
+  // The email tools exist only for the Gmail owner with a link (the route decides; see gmail/owner.ts).
+  // They check their own inputs, and never throw; a throw still comes back as a plain failure.
+  if (GMAIL_NAMES.has(name)) {
+    if (!ctx.gmail) return fail("Unknown tool.");
+    const left = ctx.remainingMs ? ctx.remainingMs() : MAX_GMAIL_MS;
+    try {
+      return { result: await ctx.gmail.run(name, input, Math.min(MAX_GMAIL_MS, left)), refs: [] };
+    } catch {
+      return fail(GMAIL_FAILED);
+    }
+  }
   // The show tools exist only for the desktop layout (and the to-do one only with the to-do table).
   // Their inputs hold lists, so they are checked by their own code, not by validate below.
   if (SHOW_NAMES.has(name)) {

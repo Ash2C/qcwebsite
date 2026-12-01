@@ -22,7 +22,8 @@ export type ActivityAction =
   | "granola"
   | "google_link"
   | "approve"
-  | "speak";
+  | "speak"
+  | "gmail";
 
 export type FeedbackKind =
   | "up"

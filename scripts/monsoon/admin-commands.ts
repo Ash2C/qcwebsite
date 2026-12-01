@@ -7,6 +7,9 @@ import { join } from "node:path";
 import type { ClientBase } from "pg";
 import { POOLER_HOST, PROJECT_REF } from "../../src/lib/monsoon/accounts/address";
 import { generatePasscode, hashPasscode, hashToken, newToken } from "../../src/lib/monsoon/accounts/crypto";
+import { ConsentError } from "./gmail-oauth";
+import { clearToken, findOwner } from "../../src/lib/monsoon/gmail/link";
+import { GMAIL_MAILBOXES, mailboxFor, oauthClientFor, type GmailMailbox } from "../../src/lib/monsoon/gmail/owner";
 import { CRM_LATEST_VERSION } from "../../src/lib/monsoon/accounts/crm-schema.generated";
 import {
   checkSchemaName,
@@ -32,6 +35,10 @@ export interface AdminDeps {
   randomPassword?: () => string;
   /** Test-only: Postgres roles are cluster-wide, so tests give the login their own name. */
   appRole?: string;
+  /** Runs the local Google consent for a mailbox (real one: gmail-oauth.ts). The live server checks the token. */
+  gmailConsent?: (mailbox: GmailMailbox, client: { id: string; secret: string }) => Promise<{ refreshToken: string }>;
+  /** GETs the live server with headers (`gmail sync` calls the cron route with the cron secret). */
+  get?: (url: string, headers: Record<string, string>) => Promise<{ status: number; body: unknown }>;
 }
 
 const USAGE = [
@@ -51,11 +58,16 @@ const USAGE = [
   "  people <code>",
   "  suspend|resume <code>",
   "  forget <code>",
+  "  gmail connect <pipeline key> [--server <url>]",
+  "  gmail status",
+  "  gmail disconnect <pipeline key>",
+  "  gmail sync [--days <1-90>] [--server <url>]",
 ];
 
 const MAX_PEOPLE = 50;
 const LINK_DAYS = 7;
 const HOST_LINK_MINUTES = 15;
+const GMAIL_LINK_MINUTES = 10;
 /** What `forget` leaves in place of the email and name on a sign-up request. */
 const FORGOTTEN = "forgotten";
 const NOT_CONNECTED = "The pipeline is not connected until host runs again successfully.";
@@ -163,7 +175,7 @@ function parseEnvFile(text: string): Map<string, string> {
 }
 
 function errorLine(err: unknown): string {
-  if (err instanceof Fail) return `Error: ${err.message}`;
+  if (err instanceof Fail || err instanceof ConsentError) return `Error: ${err.message}`;
   // Never echo driver messages: they can carry connection details.
   const code = (err as { code?: string } | null)?.code;
   const name = err instanceof Error ? err.name : "Error";
@@ -259,6 +271,18 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
       owners: people.rows.map((r: { owner_key: string; display_name: string }) => ({ key: r.owner_key, name: r.display_name })),
     };
   }
+  /** The live server a Gmail command talks to: --server, else the public address. https only (or localhost). */
+  const serverBase = (flag: string | true | undefined): string => {
+    const raw = typeof flag === "string" ? flag : publicBase();
+    let u: URL | null = null;
+    try {
+      u = new URL(raw);
+    } catch {
+      u = null;
+    }
+    if (!u || (u.protocol !== "https:" && u.hostname !== "localhost" && u.hostname !== "127.0.0.1")) return fail("the server address must be https");
+    return u.origin;
+  };
   const publicBase = () => (env.MONSOON_PUBLIC_URL || "https://quantcloud.com").replace(/\/+$/, "");
 
   try {
@@ -268,14 +292,14 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
         parseArgs(argv.slice(1));
         const t = await db.query("SELECT to_regclass('public.accounts_migrations') AS t");
         if (t.rows[0].t) {
-          const v = await db.query("SELECT 1 FROM accounts_migrations WHERE version = 8");
+          const v = await db.query("SELECT 1 FROM accounts_migrations WHERE version = 9");
           if (v.rowCount) {
-            out("Schema already applied (version 8).");
+            out("Schema already applied (version 9).");
             return 0;
           }
         }
         await db.query(readFile(join(process.cwd(), "src", "lib", "monsoon", "accounts", "schema.sql")));
-        out("Schema applied (version 8).");
+        out("Schema applied (version 9).");
         return 0;
       }
       case "customer": {
@@ -699,6 +723,11 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
             "SELECT key, db_url_enc IS NOT NULL AS had_address FROM pipelines WHERE customer_id = $1 ORDER BY position, key FOR UPDATE",
             [c.id],
           );
+          const gmail = await db.query(
+            "SELECT count(*)::int AS n FROM gmail_link WHERE refresh_token_enc IS NOT NULL AND person_id IN (SELECT id FROM people WHERE customer_id = $1)",
+            [c.id],
+          );
+          await db.query("UPDATE gmail_link SET refresh_token_enc = NULL WHERE person_id IN (SELECT id FROM people WHERE customer_id = $1)", [c.id]);
           await db.query("UPDATE customers SET claude_key_enc = NULL, status = 'suspended' WHERE id = $1", [c.id]);
           await db.query("UPDATE pipelines SET db_url_enc = NULL, shared_schema = NULL, connected_at = NULL WHERE customer_id = $1", [c.id]);
           const people = await db.query("UPDATE people SET session_no = session_no + 1 WHERE customer_id = $1", [c.id]);
@@ -737,6 +766,7 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
           await db.query("COMMIT");
           out(`Customer ${pos[0]} suspended.`);
           out(`Claude key: ${before.rows[0]?.had_key ? "cleared" : "was not set"}.`);
+          out(`Gmail: ${gmail.rows[0]?.n ? "cleared" : "was not set"}.`);
           for (const row of pipes.rows as { key: string; had_address: boolean }[]) {
             out(`Pipeline ${row.key}: database address ${row.had_address ? "cleared" : "was not set"}.`);
           }
@@ -752,6 +782,119 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
           throw err;
         }
         return 0;
+      }
+      case "gmail": {
+        if (sub === "status") {
+          parseArgs(argv.slice(2));
+          const owner = await findOwner(db);
+          for (const m of GMAIL_MAILBOXES) {
+            // Reads state columns only: the token is never selected, so it cannot be printed.
+            const r = owner
+              ? await db.query(
+                  "SELECT (refresh_token_enc IS NOT NULL) AS connected, last_run_at, last_ok_at, last_error FROM gmail_link WHERE person_id = $1 AND pipeline_key = $2",
+                  [owner.personId, m.pipelineKey],
+                )
+              : { rows: [] as Record<string, unknown>[] };
+            const row = r.rows[0] as { connected: boolean; last_run_at: Date | null; last_ok_at: Date | null; last_error: string | null } | undefined;
+            const when = (d: Date | null | undefined) => (d ? d.toISOString() : "never");
+            out(
+              `${m.pipelineKey} | ${m.address} | ${row?.connected ? "Connected" : "Not connected"} | last run ${when(row?.last_run_at)} | last OK ${when(row?.last_ok_at)} | last error ${row?.last_error ?? "none"}`,
+            );
+          }
+          return 0;
+        }
+        if (sub === "disconnect") {
+          const { pos } = parseArgs(argv.slice(2));
+          need(pos, 1);
+          if (pos.length > 1) fail("gmail disconnect takes one pipeline key");
+          const owner = (await findOwner(db)) ?? fail("the Gmail owner (quantcloud / VF) is not set up");
+          out((await clearToken(db, owner, pos[0])) ? "Gmail disconnected." : "Gmail was not connected.");
+          return 0;
+        }
+        if (sub === "connect") {
+          // Consent runs here; the live server checks the address and stores the token encrypted, like `host`.
+          const { pos, flags } = parseArgs(argv.slice(2), ["--server"]);
+          need(pos, 1);
+          if (pos.length > 1) fail("gmail connect takes one pipeline key");
+          const key = pos[0];
+          const mailbox = mailboxFor(key);
+          if (!mailbox) {
+            out(`Refused: no mailbox configured for ${key}.`);
+            return 1;
+          }
+          const client = oauthClientFor(mailbox, env);
+          if (!client) {
+            out(`Refused: no OAuth client configured for ${key}.`);
+            return 1;
+          }
+          const base = serverBase(flags.get("--server"));
+          const { gmailConsent, post } = deps;
+          if (!gmailConsent || !post) return fail("gmail connect is not available here");
+          const owner = (await findOwner(db)) ?? fail("the Gmail owner (quantcloud / VF) is not set up");
+
+          const { refreshToken } = await gmailConsent(mailbox, client);
+          const token = newToken();
+          await db.query(
+            "INSERT INTO setup_links (customer_id, pipeline_id, token_hash, purpose, expires_at) VALUES ($1, NULL, $2, 'gmail', $3)",
+            [owner.customerId, hashToken(token), new Date(now().getTime() + GMAIL_LINK_MINUTES * 60_000)],
+          );
+          let reply: PostReply;
+          try {
+            reply = await post(`${base}/api/monsoon/gmail/connect`, { token, pipelineKey: key, refreshToken });
+          } catch (err) {
+            // A network error can echo the request, so only its class name is shown.
+            out(`Error: could not reach the server (${err instanceof Error ? err.name : "error"}).`);
+            return 1;
+          }
+          if (reply.status !== 200 || reply.body?.ok !== true) {
+            const error = typeof reply.body?.error === "string" ? reply.body.error : `the server refused (status ${reply.status})`;
+            out(`Refused: ${error}`);
+            return 1;
+          }
+          out(`Gmail connected: ${mailbox.address} -> ${key}.`);
+          return 0;
+        }
+        if (sub === "sync") {
+          const { flags } = parseArgs(argv.slice(2), ["--days", "--server"]);
+          const raw = flags.get("--days");
+          let days: number | undefined;
+          if (raw !== undefined) {
+            days = typeof raw === "string" && /^\d{1,3}$/.test(raw) ? Number(raw) : NaN;
+            if (!(days >= 1 && days <= 90)) fail("--days must be a whole number from 1 to 90");
+          }
+          const base = serverBase(flags.get("--server"));
+          const secret = env.CRON_SECRET;
+          if (!secret) return fail("CRON_SECRET is not set in the environment");
+          if (!deps.get) return fail("gmail sync is not available here");
+          let reply: { status: number; body: unknown };
+          try {
+            reply = await deps.get(`${base}/api/monsoon/gmail/sync${days !== undefined ? `?days=${days}` : ""}`, {
+              Authorization: `Bearer ${secret}`,
+            });
+          } catch (err) {
+            out(`Error: could not reach the server (${err instanceof Error ? err.name : "error"}).`);
+            return 1;
+          }
+          if (reply.status !== 200) {
+            out(`Error: the server refused (status ${reply.status}).`);
+            return 1;
+          }
+          const result = reply.body;
+          if (!Array.isArray(result)) {
+            out("Gmail not connected.");
+            return 0;
+          }
+          for (const r of result as Record<string, unknown>[]) {
+            if (r.skipped === "busy") out(`${String(r.pipelineKey)} | busy`);
+            else {
+              out(
+                `${String(r.pipelineKey)} | scanned ${Number(r.scanned)} | logged ${Number(r.logged)} | skipped ${Number(r.skipped)}${r.stoppedEarly ? " | stopped early" : ""}${typeof r.error === "string" ? ` | error ${r.error.slice(0, 20)}` : ""}`,
+              );
+            }
+          }
+          return 0;
+        }
+        return usage(out);
       }
       default:
         return usage(out);

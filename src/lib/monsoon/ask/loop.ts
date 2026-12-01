@@ -1,6 +1,7 @@
 // The assistant loop: the model asks for tools, the server runs them, the results go back, and
 // the model's final text is the answer. Proposals are collected; nothing here writes anything.
 import type { ClientBase } from "pg";
+import type { GmailAsk } from "../gmail/ask-tools";
 import type { SignedProposal } from "./proposal";
 import type { Viewer } from "../todos";
 import { vocabulary, type Vocabulary } from "./queries";
@@ -199,6 +200,8 @@ export function buildSystem(
   show?: boolean,
   /** What the left pane shows; used only with `show`. */
   screen?: Screen,
+  /** The email tools' rules, only for the Gmail owner with a link; otherwise the prompt is unchanged. */
+  gmailRules?: string,
 ): string {
   // Own keys only: a key such as "constructor" must not pick up something every object has.
   const accountName = (key: string): string | null => {
@@ -247,7 +250,8 @@ Rules:
 - Do not say a person is not in the CRM unless a lookup for that person returned nothing in this turn.`;
   const withMeetings = granola === true ? `${base}\n\n${GRANOLA_RULES}` : base;
   const withTodos = todos === true ? `${withMeetings}\n\n${TODO_RULES}` : withMeetings;
-  const rules = show === true ? `${withTodos}\n\n${SHOW_RULES}\n\n${BULK_RULES}` : withTodos;
+  const withShow = show === true ? `${withTodos}\n\n${SHOW_RULES}\n\n${BULK_RULES}` : withTodos;
+  const rules = gmailRules ? `${withShow}\n\n${gmailRules}` : withShow;
   // After the rules, so "the rules above" is true of it; before the contact on screen.
   const block = about ? aboutBlock(about) : null;
   const withAbout = block ? `${rules}\n\n${block}` : rules;
@@ -349,6 +353,8 @@ export async function runAsk(
     show?: boolean;
     /** What the left pane shows; used only with `show`. */
     screen?: Screen;
+    /** Email tools, for the Gmail owner only; without them every request is exactly as before. */
+    gmail?: GmailAsk;
   },
   messages: AskMessage[],
 ): Promise<AskResult> {
@@ -363,7 +369,8 @@ export async function runAsk(
   const granola = deps.granola?.key ? deps.granola : undefined;
   const todos = deps.todos;
   const show = deps.show === true;
-  const tools = toolsFor(granola !== undefined, todos !== undefined, show);
+  const gmail = deps.gmail;
+  const tools = toolsFor(granola !== undefined, todos !== undefined, show, gmail);
   const system = buildSystem(
     estateLabel,
     vocab,
@@ -376,6 +383,7 @@ export async function runAsk(
     todos !== undefined,
     show,
     show ? deps.screen : undefined,
+    gmail?.promptLines,
   );
   const convo = toModelMessages(messages);
   if (spoken) {
@@ -455,6 +463,7 @@ export async function runAsk(
             ...(granola ? { granola } : {}),
             ...(todos ? { todos } : {}),
             ...(show ? { show: true } : {}),
+            ...(gmail ? { gmail } : {}),
           },
           name,
           use.input,

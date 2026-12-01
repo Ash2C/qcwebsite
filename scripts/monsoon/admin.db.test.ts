@@ -7,6 +7,7 @@ import { hashToken, verifyPasscode } from "@/lib/monsoon/accounts/crypto";
 import { clientNames } from "@/lib/monsoon/accounts/shared-names";
 import { makeAccountsTestDb, makeTestDb, makeV1TestDb, testRoleName } from "@/lib/monsoon/testing/db";
 import { runAdmin } from "./admin-commands";
+import { buildConsentUrl, checkCallback, ConsentError } from "./gmail-oauth";
 
 const db = makeAccountsTestDb();
 const STAGES = JSON.stringify([
@@ -39,27 +40,28 @@ describe.skipIf(!db.available)("monsoon admin", () => {
 
   it("migrate is idempotent", async () => {
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toContain("Schema already applied (version 8).");
-    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(8);
+    expect(text()).toContain("Schema already applied (version 9).");
+    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(9);
   });
 
-  it("migrate applies version 8 to an empty database and says so", async () => {
+  it("migrate applies version 9 to an empty database and says so", async () => {
     await client.query("DROP SCHEMA public CASCADE");
     await client.query("CREATE SCHEMA public");
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 8).");
+    expect(text()).toBe("Schema applied (version 9).");
     expect((await client.query("SELECT to_regclass('public.person_notes') AS t")).rows[0].t).not.toBeNull();
+    expect((await client.query("SELECT to_regclass('public.gmail_link') AS t")).rows[0].t).not.toBeNull();
   });
 
-  it("migrate brings a version 3 database up to version 8", async () => {
+  it("migrate brings a version 3 database up to version 9", async () => {
     await client.query("DELETE FROM accounts_migrations WHERE version >= 4");
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 8).");
+    expect(text()).toBe("Schema applied (version 9).");
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema already applied (version 8).");
+    expect(text()).toBe("Schema already applied (version 9).");
   });
 
-  it("migrate brings a version 4 database up to version 8", async () => {
+  it("migrate brings a version 4 database up to version 9", async () => {
     // A database as the live one is today: version 4 applied, with no Granola columns, the version 4
     // action list, a profile activity row, and no version 5 marker.
     await run(["customer", "add", "acme", "Acme"]);
@@ -79,18 +81,18 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     await expect(granola()).rejects.toMatchObject({ code: "23514" });
 
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 8).");
-    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(8);
+    expect(text()).toBe("Schema applied (version 9).");
+    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(9);
     const p = await client.query("SELECT display_name, granola_key_enc, granola_status, granola_checked_at, granola_key_set_at FROM people");
     expect(p.rows).toEqual([
       { display_name: "Ann", granola_key_enc: null, granola_status: null, granola_checked_at: null, granola_key_set_at: null },
     ]);
     await granola();
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema already applied (version 8).");
+    expect(text()).toBe("Schema already applied (version 9).");
   });
 
-  it("migrate brings a version 5 database up to version 8, keeping people and their passcodes", async () => {
+  it("migrate brings a version 5 database up to version 9, keeping people and their passcodes", async () => {
     // A database as the live one is today: version 5, no signups table, passcodes required, no Google
     // id, no shared schema, and the version 5 action list.
     await run(["customer", "add", "acme", "Acme"]);
@@ -111,13 +113,49 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     await expect(approve()).rejects.toMatchObject({ code: "23514" });
 
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 8).");
+    expect(text()).toBe("Schema applied (version 9).");
     const p = await client.query("SELECT display_name, passcode_hash, google_sub FROM people");
     expect(p.rows).toEqual([{ display_name: "Ann", passcode_hash: before, google_sub: null }]);
     expect((await client.query("SELECT to_regclass('public.signups') AS t")).rows[0].t).not.toBeNull();
     await approve();
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema already applied (version 8).");
+    expect(text()).toBe("Schema already applied (version 9).");
+  });
+
+  it("migrate brings a version 8 database up to version 9 (the Gmail link), keeping its rows", async () => {
+    // A database as the live one is before Gmail: version 8, no gmail_link table, the version 8 action
+    // list and setup link purposes, a speak activity row and an unused key link, and no version 9 marker.
+    await run(["customer", "add", "acme", "Acme"]);
+    await run(["person", "add", "acme", "Ann", "AN"]);
+    await client.query("INSERT INTO activity (customer_id, action) SELECT id, 'speak' FROM customers");
+    await client.query(
+      "INSERT INTO setup_links (customer_id, token_hash, purpose, expires_at) SELECT id, 'v8key', 'key', now() + interval '10 minutes' FROM customers",
+    );
+    await client.query("DELETE FROM accounts_migrations WHERE version >= 9");
+    await client.query("DROP TABLE gmail_link");
+    await client.query(
+      `ALTER TABLE activity DROP CONSTRAINT activity_action_check,
+         ADD CONSTRAINT activity_action_check CHECK (action IN (
+           'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
+           'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
+           'google_link', 'approve', 'speak'))`,
+    );
+    await client.query(
+      `ALTER TABLE setup_links DROP CONSTRAINT setup_links_purpose_check,
+         ADD CONSTRAINT setup_links_purpose_check CHECK (purpose IN ('connect', 'replace', 'host', 'key'))`,
+    );
+    expect(await run(["migrate"])).toBe(0);
+    expect(text()).toBe("Schema applied (version 9).");
+    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(9);
+    expect((await client.query("SELECT to_regclass('public.gmail_link') AS t")).rows[0].t).not.toBeNull();
+    expect((await client.query("SELECT count(*)::int AS n FROM activity WHERE action = 'speak'")).rows[0].n).toBe(1);
+    expect((await client.query("SELECT count(*)::int AS n FROM setup_links WHERE token_hash = 'v8key'")).rows[0].n).toBe(1);
+    await client.query("INSERT INTO activity (customer_id, action) SELECT id, 'gmail' FROM customers");
+    await client.query(
+      "INSERT INTO setup_links (customer_id, token_hash, purpose, expires_at) SELECT id, 'v9gm', 'gmail', now() + interval '10 minutes' FROM customers",
+    );
+    expect(await run(["migrate"])).toBe(0);
+    expect(text()).toBe("Schema already applied (version 9).");
   });
 
   it("reset gives a passcode to a person who signed up with Google and had none", async () => {
@@ -551,8 +589,25 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     // One of each customer's pipelines lives in the shared database.
     await client.query("UPDATE pipelines SET shared_schema = 'c_0b9d2a476a3e4c1f9d552f7a3c1e8b10' WHERE key = 'main'");
 
+    await client.query(
+      "INSERT INTO gmail_link (person_id, pipeline_key, refresh_token_enc, mailbox) SELECT id, 'zeroone', 'k1.ggg.hhh.iii', 'a@b.co' FROM people",
+    );
+    await client.query(
+      "INSERT INTO gmail_link (person_id, pipeline_key, refresh_token_enc, mailbox) SELECT id, 'traxo', 'k1.jjj.kkk.lll', 'c@d.co' FROM people",
+    );
+
     expect(await run(["forget", "acme"])).toBe(0);
     expect(text()).not.toMatch(/k1\./);
+    expect(text()).toContain("Gmail: cleared.");
+    const g = await client.query(
+      "SELECT p.owner_key, g.pipeline_key, g.refresh_token_enc FROM gmail_link g JOIN people p ON p.id = g.person_id ORDER BY p.owner_key, g.pipeline_key",
+    );
+    expect(g.rows).toEqual([
+      { owner_key: "AN", pipeline_key: "traxo", refresh_token_enc: null },
+      { owner_key: "AN", pipeline_key: "zeroone", refresh_token_enc: null },
+      { owner_key: "OZ", pipeline_key: "traxo", refresh_token_enc: "k1.jjj.kkk.lll" },
+      { owner_key: "OZ", pipeline_key: "zeroone", refresh_token_enc: "k1.ggg.hhh.iii" },
+    ]);
     expect(text()).toMatch(/Claude key/);
     expect(text()).toMatch(/main/);
     const c = await client.query("SELECT code, status, claude_key_enc FROM customers ORDER BY code");
@@ -582,6 +637,12 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       { owner_key: "AN", session_no: 2 },
       { owner_key: "OZ", session_no: 1 },
     ]);
+  });
+
+  it("forget says Gmail was not set when no token is on file", async () => {
+    await run(["customer", "add", "acme", "Acme"]);
+    expect(await run(["forget", "acme"])).toBe(0);
+    expect(text()).toContain("Gmail: was not set.");
   });
 
   it("suspend also expires the customer's unused setup links", async () => {
@@ -894,6 +955,157 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     });
   });
 
+  describe("gmail", () => {
+    const TOKEN = "rt-secret-token-123";
+    const SERVER = "https://monsoon.example.test";
+    const ok = { status: 200, body: { ok: true } as { ok?: boolean; error?: string } };
+    // The OAuth pair comes from the admin env (the monsoon-accounts.env file), not process.env.
+    const OAUTH = { GMAIL_OAUTH_CLIENT_ID_ZEROONE: "cid", GMAIL_OAUTH_CLIENT_SECRET_ZEROONE: "csecret" };
+    const connectDeps = (reply: { status: number; body: { ok?: boolean; error?: string } } = ok) => ({
+      gmailConsent: vi.fn(async () => ({ refreshToken: TOKEN })),
+      post: vi.fn(async () => reply),
+      env: { ...OAUTH } as Record<string, string>,
+    });
+    const connectArgs = ["gmail", "connect", "zeroone", "--server", SERVER];
+    const links = async () => (await client.query("SELECT purpose, expires_at, used_at, pipeline_id FROM setup_links")).rows;
+
+    beforeEach(async () => {
+      await run(["customer", "add", "quantcloud", "Quantcloud"]);
+      await run(["person", "add", "quantcloud", "Vincent", "VF"]);
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it("connect: consents, creates a 10-minute gmail link for quantcloud, posts to the live server, never prints the token", async () => {
+      const deps = connectDeps();
+      expect(await run(connectArgs, deps)).toBe(0);
+      expect(text()).toBe("Gmail connected: vincent@01.co -> zeroone.");
+      const [url, body] = deps.post.mock.calls[0] as unknown as [string, Record<string, string>];
+      expect(url).toBe(`${SERVER}/api/monsoon/gmail/connect`);
+      expect(body).toMatchObject({ pipelineKey: "zeroone", refreshToken: TOKEN });
+      const l = await links();
+      expect(l).toHaveLength(1);
+      expect(l[0]).toMatchObject({ purpose: "gmail", used_at: null, pipeline_id: null });
+      const minutes = (new Date(l[0].expires_at).getTime() - Date.now()) / 60_000;
+      expect(minutes).toBeGreaterThan(8);
+      expect(minutes).toBeLessThanOrEqual(10.1);
+      const owner = await client.query("SELECT count(*)::int AS n FROM setup_links l JOIN customers c ON c.id = l.customer_id WHERE c.code = 'quantcloud'");
+      expect(owner.rows[0].n).toBe(1);
+      expect(text()).not.toContain(TOKEN);
+      expect((await client.query("SELECT count(*)::int AS n FROM gmail_link")).rows[0].n).toBe(0);
+    });
+
+    it("connect: prints the server's refusal and exits 1", async () => {
+      const deps = connectDeps({ status: 422, body: { error: "Signed in as another account." } });
+      expect(await run(connectArgs, deps)).toBe(1);
+      expect(text()).toBe("Refused: Signed in as another account.");
+      expect(text()).not.toContain(TOKEN);
+    });
+
+    it("connect: a network error shows only its class name", async () => {
+      const deps = { gmailConsent: vi.fn(async () => ({ refreshToken: TOKEN })), post: vi.fn(async () => { throw new TypeError(`fetch failed ${TOKEN}`); }), env: OAUTH };
+      expect(await run(connectArgs, deps)).toBe(1);
+      expect(text()).toBe("Error: could not reach the server (TypeError).");
+    });
+
+    it("connect: refuses an unconfigured pipeline and a missing OAuth client before consent", async () => {
+      const deps = connectDeps();
+      expect(await run(["gmail", "connect", "traxo", "--server", SERVER], deps)).toBe(1);
+      expect(text()).toBe("Refused: no mailbox configured for traxo.");
+      expect(await run(connectArgs, { ...deps, env: { ...OAUTH, GMAIL_OAUTH_CLIENT_ID_ZEROONE: "" } })).toBe(1);
+      expect(text()).toBe("Refused: no OAuth client configured for zeroone.");
+      expect(deps.gmailConsent).not.toHaveBeenCalled();
+      expect(await links()).toEqual([]);
+    });
+
+    it("connect: refuses a non-https server, before consent, creating no setup link", async () => {
+      const deps = connectDeps();
+      expect(await run(["gmail", "connect", "zeroone", "--server", "http://evil.test"], deps)).toBe(1);
+      expect(text()).toBe("Error: the server address must be https");
+      expect(deps.gmailConsent).not.toHaveBeenCalled();
+      expect(deps.post).not.toHaveBeenCalled();
+      expect(await links()).toEqual([]);
+    });
+
+    it("connect: an http MONSOON_PUBLIC_URL is refused; with none set the default is https://quantcloud.com", async () => {
+      const refused = connectDeps();
+      expect(await run(["gmail", "connect", "zeroone"], { ...refused, env: { ...OAUTH, MONSOON_PUBLIC_URL: "http://monsoon.example.test" } })).toBe(1);
+      expect(refused.gmailConsent).not.toHaveBeenCalled();
+      expect(await links()).toEqual([]);
+      const dflt = connectDeps();
+      expect(await run(["gmail", "connect", "zeroone"], dflt)).toBe(0);
+      expect((dflt.post.mock.calls[0] as unknown as [string])[0]).toBe("https://quantcloud.com/api/monsoon/gmail/connect");
+    });
+
+    it("connect: the server address is normalised to its origin", async () => {
+      const deps = connectDeps();
+      expect(await run(["gmail", "connect", "zeroone", "--server", `${SERVER}/some/path/?x=1`], deps)).toBe(0);
+      expect((deps.post.mock.calls[0] as unknown as [string])[0]).toBe(`${SERVER}/api/monsoon/gmail/connect`);
+    });
+
+    it("connect: a consent failure prints its safe message and creates no link", async () => {
+      const deps = { gmailConsent: vi.fn(async () => { throw new ConsentError("consent timed out"); }), post: vi.fn(async () => ok), env: OAUTH };
+      expect(await run(connectArgs, deps)).toBe(1);
+      expect(text()).toBe("Error: consent timed out");
+      expect(deps.post).not.toHaveBeenCalled();
+      expect(await links()).toEqual([]);
+    });
+
+    it("status never shows a token; disconnect twice gives both messages", async () => {
+      await run(["gmail", "status"]);
+      expect(text()).toContain("zeroone | vincent@01.co | Not connected");
+      const owner = (await client.query("SELECT id FROM people")).rows[0].id;
+      await client.query("INSERT INTO gmail_link (person_id, pipeline_key, refresh_token_enc, mailbox) VALUES ($1, 'zeroone', 'k1.aaa.bbb.ccc', 'vincent@01.co')", [owner]);
+      await run(["gmail", "status"]);
+      expect(text()).toContain("zeroone | vincent@01.co | Connected");
+      expect(text()).not.toMatch(/k1\./);
+      expect(await run(["gmail", "disconnect", "zeroone"])).toBe(0);
+      expect(text()).toBe("Gmail disconnected.");
+      expect(await run(["gmail", "disconnect", "zeroone"])).toBe(0);
+      expect(text()).toBe("Gmail was not connected.");
+    });
+
+    describe("sync", () => {
+      const getDeps = (reply: { status: number; body: unknown }) => ({ get: vi.fn(async () => reply) });
+      const env = { CRON_SECRET: "cron-s3cret" };
+
+      it("validates --days before any request", async () => {
+        const deps = getDeps({ status: 200, body: [] });
+        for (const bad of ["120", "0", "x", "1.5"]) expect(await run(["gmail", "sync", "--days", bad, "--server", SERVER], { ...deps, env })).toBe(1);
+        expect(deps.get).not.toHaveBeenCalled();
+      });
+
+      it("calls the live sync route with the bearer secret and prints one line per report", async () => {
+        const deps = getDeps({
+          status: 200,
+          body: [
+            { pipelineKey: "zeroone", scanned: 5, logged: 2, skipped: 3, stoppedEarly: false },
+            { pipelineKey: "traxo", skipped: "busy" },
+            { pipelineKey: "x", scanned: 0, logged: 0, skipped: 0, stoppedEarly: true, error: "token_rejected" },
+          ],
+        });
+        expect(await run(["gmail", "sync", "--days", "7", "--server", SERVER], { ...deps, env })).toBe(0);
+        expect(deps.get).toHaveBeenCalledWith(`${SERVER}/api/monsoon/gmail/sync?days=7`, { Authorization: "Bearer cron-s3cret" });
+        expect(lines).toEqual([
+          "zeroone | scanned 5 | logged 2 | skipped 3",
+          "traxo | busy",
+          "x | scanned 0 | logged 0 | skipped 0 | stopped early | error token_rejected",
+        ]);
+        expect(text()).not.toContain("cron-s3cret");
+      });
+
+      it("not_connected, a refusal and a missing secret", async () => {
+        expect(await run(["gmail", "sync", "--server", SERVER], { ...getDeps({ status: 200, body: { skipped: "not_connected" } }), env })).toBe(0);
+        expect(text()).toBe("Gmail not connected.");
+        const deps = getDeps({ status: 401, body: {} });
+        expect(await run(["gmail", "sync", "--server", SERVER], { ...deps, env })).toBe(1);
+        expect(text()).toBe("Error: the server refused (status 401).");
+        const none = getDeps({ status: 200, body: [] });
+        expect(await run(["gmail", "sync", "--server", SERVER], none)).toBe(1);
+        expect(none.get).not.toHaveBeenCalled();
+      });
+    });
+  });
+
   describe("upgrade", () => {
     const crm = makeV1TestDb("upgrade");
     const role = `${testRoleName()}_up`;
@@ -1200,5 +1412,30 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       }
       expect(src).not.toMatch(/\bDELETE\b/i);
     }
+  });
+});
+
+describe("gmail consent helpers", () => {
+  it("builds a consent URL with both scopes, offline access, the hint, state and PKCE", () => {
+    const u = new URL(
+      buildConsentUrl({ clientId: "cid", redirectUri: "http://127.0.0.1:5555/callback", loginHint: "vincent@01.co", state: "st", codeChallenge: "ch" }),
+    );
+    expect(u.searchParams.get("scope")).toBe(
+      "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose",
+    );
+    expect(u.searchParams.get("access_type")).toBe("offline");
+    expect(u.searchParams.get("prompt")).toBe("consent");
+    expect(u.searchParams.get("login_hint")).toBe("vincent@01.co");
+    expect(u.searchParams.get("state")).toBe("st");
+    expect(u.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(u.searchParams.get("redirect_uri")).toBe("http://127.0.0.1:5555/callback");
+  });
+
+  it("accepts only a callback whose state matches and that carries a code", () => {
+    expect(checkCallback(new URLSearchParams("state=abc&code=c1"), "abc")).toEqual({ code: "c1" });
+    expect(checkCallback(new URLSearchParams("state=abd&code=c1"), "abc")).toHaveProperty("error");
+    expect(checkCallback(new URLSearchParams("code=c1"), "abc")).toHaveProperty("error");
+    expect(checkCallback(new URLSearchParams("state=abc&error=access_denied"), "abc")).toHaveProperty("error");
+    expect(checkCallback(new URLSearchParams("state=abc"), "abc")).toHaveProperty("error");
   });
 });

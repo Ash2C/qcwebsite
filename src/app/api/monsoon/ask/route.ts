@@ -11,6 +11,11 @@ import { captionsFor, MAX_SPOKEN_CHARS, speak, speechConfigured, SPOKEN_DAILY_LI
 import { readJson } from "@/lib/monsoon/body";
 import { resolveToday } from "@/lib/monsoon/today";
 import { todosReady } from "@/lib/monsoon/todos";
+import { withAccountsDb } from "@/lib/monsoon/accounts/store";
+import { contactEmails, makeGmailAsk, type GmailAsk } from "@/lib/monsoon/gmail/ask-tools";
+import { createDraft, getMessage, getThread, listMessages, refreshAccessToken } from "@/lib/monsoon/gmail/client";
+import { findOwner, loadLink, type GmailLink } from "@/lib/monsoon/gmail/link";
+import { isGmailOwner, mailboxFor, oauthClientFor, type GmailMailbox } from "@/lib/monsoon/gmail/owner";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -149,6 +154,58 @@ async function askContext(who: Who, estateKey: string): Promise<AskContext | nul
   }
 }
 
+// Finding the owner's Gmail link must not eat the time the answer needs either.
+const GMAIL_SETUP_MS = 3000;
+
+type GmailSetup = { link: GmailLink; mailbox: GmailMailbox; oauth: { id: string; secret: string } };
+
+function within<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error("timeout"), { code: "timeout" })), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * The Gmail link for the pipeline Ask is open on, only for the Gmail owner, or null. Silent on
+ * every failure: Ask then simply has no email tools. Logs an error code only.
+ */
+async function gmailSetup(account: Account, pipelineKey: string): Promise<GmailSetup | null> {
+  if (!isGmailOwner(account)) return null;
+  const mailbox = mailboxFor(pipelineKey);
+  const oauth = mailbox ? oauthClientFor(mailbox) : null;
+  if (!mailbox || !oauth) return null;
+  try {
+    const link = await within(
+      withAccountsDb(async (db) => {
+        const owner = await findOwner(db);
+        // The signed-in person must be that owner, not just look like them.
+        if (!owner || owner.customerId !== account.customer.id || owner.personId !== account.person.id) return null;
+        return loadLink(db, owner, pipelineKey);
+      }),
+      GMAIL_SETUP_MS,
+    );
+    return link && link.pipelineKey === pipelineKey && link.mailbox === mailbox.address ? { link, mailbox, oauth } : null;
+  } catch (err) {
+    const code = (err as { code?: unknown })?.code;
+    console.error("monsoon: ask gmail setup failed", typeof code === "string" && code.length <= 20 ? code : "error");
+    return null;
+  }
+}
+
+/** Ask's email tools for this request: one token refresh and one contact list, both on first use. */
+function gmailAsk(setup: GmailSetup, db: Client): GmailAsk {
+  let token: Promise<string> | undefined;
+  let allowed: Promise<Set<string>> | undefined;
+  return makeGmailAsk({
+    token: (timeoutMs) => (token ??= refreshAccessToken(setup.link.refreshToken, setup.oauth, timeoutMs)),
+    allowed: () => (allowed ??= contactEmails(db, 5_000)),
+    gmail: { listMessages, getMessage, getThread, createDraft },
+    mailbox: setup.mailbox,
+  });
+}
+
 // The person's Granola key is a help too: the same cap, and silence when it cannot be read.
 const GRANOLA_KEY_TIMEOUT_MS = 3000;
 
@@ -244,8 +301,15 @@ export async function POST(request: Request) {
     const pendingContext = askContext(who, estate.key);
     // The person's own Granola key, read alongside: with one, Ask can also consult their meetings.
     const pendingGranola = granolaKey(who);
+    // The Gmail link, for the Gmail owner only (null for everyone else), read alongside too.
+    const pendingGmail = gmailSetup(account, estate.key);
     const result = await account.withDb(estate.key, async (db) => {
-      const [viewing, context, granola] = await Promise.all([resolveViewing(db, viewingTarget, today), pendingContext, pendingGranola]);
+      const [viewing, context, granola, gmail] = await Promise.all([
+        resolveViewing(db, viewingTarget, today),
+        pendingContext,
+        pendingGranola,
+        pendingGmail,
+      ]);
       // With the to-do table, Ask is offered the to-do tools for this viewer. A failed check is an
       // error (answered below), never "not ready".
       const todos = (await todosReady(db)) ? { viewer: await account.viewer() } : undefined;
@@ -269,6 +333,7 @@ export async function POST(request: Request) {
           ...(context ? { about: aboutOf(context.page), ownerNames: context.ownerNames } : {}),
           ...(todos ? { todos } : {}),
           ...(granola !== null ? { granola: { key: granola, onStatus: granolaStatusRecorder(who) } } : {}),
+          ...(gmail ? { gmail: gmailAsk(gmail, db) } : {}),
         },
         messages,
       );

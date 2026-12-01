@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Client } from "pg";
 import { clientConfig } from "../../src/lib/monsoon/db";
 import { runAdmin } from "./admin-commands";
+import { gmailConsent } from "./gmail-oauth";
 
 function loadEnvFile(path: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -50,6 +51,11 @@ async function main(): Promise<number> {
       out: (l) => console.log(l),
       // Settings in monsoon-accounts.env count too (shared admin address, owner passwords); the real environment wins.
       env: { ...file, ...process.env },
+      gmailConsent,
+      get: async (getUrl, headers) => {
+        const res = await fetch(getUrl, { headers, redirect: "error", signal: AbortSignal.timeout(70_000) });
+        return { status: res.status, body: await res.json().catch(() => ({})) };
+      },
       connectOwner: async (ownerUrl) => {
         // The setup script runs in one statement; allow it longer than the app's 10 s query limit.
         const owner = new Client({ ...clientConfig(ownerUrl), query_timeout: 60_000 });

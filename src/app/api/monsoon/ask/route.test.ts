@@ -20,6 +20,15 @@ vi.mock("@/lib/monsoon/ask/speech", async (orig) => ({
   ...(await orig<typeof import("@/lib/monsoon/ask/speech")>()),
   speak: (...a: unknown[]) => speak(...a),
 }));
+const findOwner = vi.fn();
+const loadLink = vi.fn();
+vi.mock("@/lib/monsoon/gmail/link", () => ({
+  findOwner: (...a: unknown[]) => findOwner(...a),
+  loadLink: (...a: unknown[]) => loadLink(...a),
+}));
+const accountsDb = { accounts: true };
+const withAccountsDb = vi.fn(async (fn: (db: unknown) => Promise<unknown>) => fn(accountsDb));
+vi.mock("@/lib/monsoon/accounts/store", () => ({ withAccountsDb: (fn: (db: unknown) => Promise<unknown>) => withAccountsDb(fn) }));
 vi.mock("@/lib/monsoon/accounts/account", async () =>
   (await import("@/lib/monsoon/testing/account")).mockRequireAccount(),
 );
@@ -821,5 +830,120 @@ describe("POST /api/monsoon/ask from the desktop layout", () => {
     runAsk.mockResolvedValue({ ...RESULT, view });
     const body = await (await POST(post(valid({ surface: "desktop" })))).json();
     expect(body.view).toEqual(view);
+  });
+});
+
+describe("email tools: only the Gmail owner, only the pipeline's own link", () => {
+  const OWNER_CUSTOMER = "c0000000-0000-4000-8000-0000000000aa";
+  const OWNER_PERSON = "p0000000-0000-4000-8000-0000000000bb";
+  const link = (pipelineKey: string) => ({
+    pipelineKey,
+    refreshToken: "rt",
+    mailbox: pipelineKey === "zeroone" ? "vincent@01.co" : "someone@traxo.example",
+    historyId: null,
+    syncAfter: null,
+    lastRunAt: null,
+    lastOkAt: null,
+    lastError: null,
+  });
+  const gmailOf = () => runAsk.mock.calls[0][0].gmail;
+  const signInOwner = (over: { code?: string; ownerKey?: string } = {}) =>
+    signInAs(
+      fakeAccount({
+        customer: { id: OWNER_CUSTOMER, code: over.code ?? "quantcloud" },
+        person: { id: OWNER_PERSON, name: "Vincent", ownerKey: over.ownerKey ?? "VF" },
+        pipelines: PIPELINES,
+        db: fakeDb,
+        claude: { messages: fakeMessages },
+      }),
+    );
+
+  beforeEach(() => {
+    findOwner.mockReset().mockResolvedValue({ customerId: OWNER_CUSTOMER, personId: OWNER_PERSON });
+    // Every pipeline has a link, so only the checks in the route decide.
+    loadLink.mockReset().mockImplementation(async (_db: unknown, _o: unknown, key: string) => link(key));
+    withAccountsDb.mockClear();
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_ID_ZEROONE", "cid");
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET_ZEROONE", "csecret");
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_ID_TRAXO", "cid");
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET_TRAXO", "csecret");
+  });
+
+  it("gives the owner on zeroone the email tools, with that mailbox in the prompt lines", async () => {
+    signInOwner();
+    expect((await POST(post(valid({ estate: "zeroone" })))).status).toBe(200);
+    const gmail = gmailOf();
+    expect(gmail.tools.map((t: { name: string }) => t.name)).toEqual(["search_email", "read_email_thread", "create_email_draft"]);
+    expect(gmail.promptLines).toContain("Vincent's vincent@01.co Gmail");
+    expect(loadLink).toHaveBeenCalledWith(accountsDb, { customerId: OWNER_CUSTOMER, personId: OWNER_PERSON }, "zeroone");
+  });
+
+  it("gives a customer other than quantcloud no email tools even when a link exists, without looking", async () => {
+    signInOwner({ code: "traxo" });
+    await POST(post(valid({ estate: "zeroone" })));
+    expect(gmailOf()).toBeUndefined();
+    expect(withAccountsDb).not.toHaveBeenCalled();
+  });
+
+  it("gives another person at quantcloud no email tools", async () => {
+    signInOwner({ ownerKey: "AL" });
+    await POST(post(valid({ estate: "zeroone" })));
+    expect(gmailOf()).toBeUndefined();
+    expect(withAccountsDb).not.toHaveBeenCalled();
+  });
+
+  it("gives the owner on traxo no email tools when only a zeroone link exists", async () => {
+    signInOwner();
+    loadLink.mockImplementation(async (_db: unknown, _o: unknown, key: string) => (key === "zeroone" ? link("zeroone") : null));
+    await POST(post(valid({ estate: "traxo" })));
+    expect(gmailOf()).toBeUndefined();
+    expect(loadLink.mock.calls.every((c) => c[2] === "traxo")).toBe(true);
+  });
+
+  it.each([
+    ["another pipeline's key", { pipelineKey: "traxo" }],
+    ["another mailbox", { mailbox: "someone@traxo.example" }],
+  ])("gives the owner on zeroone no email tools when the link found has %s", async (_name, over) => {
+    signInOwner();
+    loadLink.mockImplementation(async () => ({ ...link("zeroone"), ...over }));
+    await POST(post(valid({ estate: "zeroone" })));
+    expect(loadLink).toHaveBeenCalled();
+    expect(gmailOf()).toBeUndefined();
+  });
+
+  it("gives no email tools when the signed-in person is not the owner the accounts database names", async () => {
+    signInOwner();
+    findOwner.mockResolvedValue({ customerId: OWNER_CUSTOMER, personId: "p0000000-0000-4000-8000-0000000000cc" });
+    await POST(post(valid({ estate: "zeroone" })));
+    expect(gmailOf()).toBeUndefined();
+  });
+
+  it("gives no email tools without the mailbox's OAuth client", async () => {
+    signInOwner();
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET_ZEROONE", "");
+    await POST(post(valid({ estate: "zeroone" })));
+    expect(gmailOf()).toBeUndefined();
+  });
+
+  it("answers as usual with no email tools when the link lookup fails, logging only a code", async () => {
+    signInOwner();
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    loadLink.mockRejectedValue(Object.assign(new Error("postgres://u:pw@h secret"), { code: "28P01" }));
+    expect((await POST(post(valid({ estate: "zeroone" })))).status).toBe(200);
+    expect(gmailOf()).toBeUndefined();
+    expect(spy.mock.calls).toEqual([["monsoon: ask gmail setup failed", "28P01"]]);
+  });
+
+  it("gives up on the link lookup after 3 seconds and answers without email tools", async () => {
+    signInOwner();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    loadLink.mockImplementation(() => new Promise(() => undefined));
+    const pending = POST(post(valid({ estate: "zeroone" })));
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(runAsk).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await pending).status).toBe(200);
+    expect(gmailOf()).toBeUndefined();
   });
 });

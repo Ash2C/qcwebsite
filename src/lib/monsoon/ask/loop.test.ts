@@ -10,6 +10,8 @@ vi.mock("./tools", async (orig) => ({
   runTool: (...a: unknown[]) => runTool(...a),
 }));
 
+import type { GmailAsk } from "../gmail/ask-tools";
+import { TOOLS, toolsFor } from "./tools";
 import { SPEECH_TIMEOUT_MS, SPOKEN_REPLY_INSTRUCTION } from "./speech";
 import { BULK_RULES, SHOW_RULES, aboutBlock, buildSystem, runAsk, viewingLine, type AboutUser, type AskMessage, type ModelClient, type Screen, type Viewing } from "./loop";
 
@@ -50,6 +52,7 @@ function setup(
     granola?: { key: string; onStatus?: (status: "key_rejected" | "no_access") => void };
     todos?: { viewer: { ownerKey: string; solo: boolean; appOwnerKeys: string[] } };
     spoken?: boolean;
+    gmail?: GmailAsk;
   } = {},
 ) {
   const calls: Record<string, unknown>[] = [];
@@ -83,6 +86,7 @@ function setup(
     ...(extra.granola ? { granola: extra.granola } : {}),
     ...(extra.todos ? { todos: extra.todos } : {}),
     ...(extra.spoken ? { spoken: true } : {}),
+    ...(extra.gmail ? { gmail: extra.gmail } : {}),
   };
   return { calls, create, timeouts, run: (m: AskMessage[] = Q) => runAsk(deps, m) };
 }
@@ -734,6 +738,118 @@ describe("what the user is looking at", () => {
     const without = setup([text("Hi.")]);
     await without.run();
     expect(without.calls[0].system as string).not.toContain("open on screen");
+  });
+});
+
+describe("email tools (the Gmail owner only)", () => {
+  const SYSTEM = () => buildSystem("Traxo", VOCAB, "2026-11-13", ANN);
+  const DRAFT_TOOL = {
+    name: "create_email_draft",
+    description: "d",
+    input_schema: { type: "object" as const, properties: {}, required: [] },
+  };
+  const READ_TOOL = { ...DRAFT_TOOL, name: "read_email_thread" };
+  const fakeGmail = (): GmailAsk & { run: ReturnType<typeof vi.fn> } => ({
+    tools: [READ_TOOL, DRAFT_TOOL],
+    promptLines: "Monsoon cannot send email: never say or suggest an email was sent.",
+    run: vi.fn(async () => ({ subject: "Hello", messages: [] })),
+  });
+  // The email tools run through runTool like Granola's: the mock hands them to the real one.
+  const EMAIL = new Set(["search_email", "read_email_thread", "create_email_draft"]);
+  beforeEach(async () => {
+    const real = await vi.importActual<typeof import("./tools")>("./tools");
+    runTool.mockImplementation(async (ctx: Parameters<typeof real.runTool>[0], name: string, input: unknown) =>
+      EMAIL.has(name) ? real.runTool(ctx, name, input) : { result: { ok: 1 }, refs: [] },
+    );
+  });
+
+  it("without gmail, every request is byte-identical to the shape before email tools", async () => {
+    const rounds: Reply[] = Array.from({ length: 6 }, (_, i) => use(`t${i}`, "pipeline_summary"));
+    const s = setup([...rounds, text("Too big.")]);
+    await s.run();
+    const first = s.calls[0];
+    expect(JSON.stringify(first)).toBe(
+      JSON.stringify({ model: "claude-sonnet-5-5", max_tokens: 4096, system: SYSTEM(), tools: TOOLS, messages: Q }),
+    );
+    const last = s.calls.at(-1)!;
+    expect(Object.keys(last)).toEqual(["model", "max_tokens", "system", "tools", "tool_choice", "messages"]);
+    expect(last.tools).toEqual(JSON.parse(JSON.stringify(TOOLS)));
+    expect(last.system).toBe(SYSTEM());
+    expect(JSON.stringify(s.calls)).toMatchSnapshot();
+  });
+
+  it("with gmail, offers its tools in every call, adds its prompt lines, and routes its tools to gmail.run", async () => {
+    const gmail = fakeGmail();
+    const rounds: Reply[] = [use("g1", "read_email_thread", { thread_id: "aa01" }), ...Array.from({ length: 5 }, (_, i) => use(`t${i}`, "pipeline_summary"))];
+    const s = setup([...rounds, text("Too big.")], () => 0, { gmail });
+    await s.run();
+    for (const call of s.calls) {
+      const names = (call.tools as { name: string }[]).map((t) => t.name);
+      expect(names).toContain("create_email_draft");
+      expect(names.slice(0, TOOLS.length)).toEqual(TOOLS.map((t) => t.name));
+      expect(call.system as string).toContain("Monsoon cannot send email");
+      expect(call.system).toBe(`${SYSTEM()}\n\n${gmail.promptLines}`);
+    }
+    expect(s.calls.at(-1)!.tool_choice).toEqual({ type: "none" });
+    expect(gmail.run).toHaveBeenCalledTimes(1);
+    expect(gmail.run.mock.calls[0][0]).toBe("read_email_thread");
+    expect(gmail.run.mock.calls[0][1]).toEqual({ thread_id: "aa01" });
+    expect(gmail.run.mock.calls[0][2]).toBe(8_000);
+    // Through runTool, like every other optional tool set, with the email tools in its context.
+    const emailCall = runTool.mock.calls.find((c) => c[1] === "read_email_thread")!;
+    expect((emailCall[0] as { gmail?: unknown }).gmail).toBe(gmail);
+    const block = (s.calls[1].messages as { content: unknown }[]).at(-1)!.content as Record<string, unknown>[];
+    expect(block[0]).toEqual({ type: "tool_result", tool_use_id: "g1", content: JSON.stringify({ subject: "Hello", messages: [] }) });
+  });
+
+  it("gives gmail.run at most 8 s, and starts no email tool when the loop is short of time", async () => {
+    const gmail = fakeGmail();
+    let t = 0;
+    // 20 s left when the tool runs: above the 15 s tool floor, so the 8 s cap binds.
+    const s = setup([use("g1", "read_email_thread", { thread_id: "aa01" }), text("ok")], () => t, {
+      gmail,
+      onCreate: () => {
+        t = 30_000;
+      },
+    });
+    await s.run();
+    expect(gmail.run.mock.calls[0][2]).toBe(8_000);
+    const g2 = fakeGmail();
+    t = 0;
+    // 14 s left: under the tool floor, so the email tool is not started.
+    const s2 = setup([use("g1", "read_email_thread", { thread_id: "aa01" }), text("ok")], () => t, {
+      gmail: g2,
+      onCreate: () => {
+        t = 36_000;
+      },
+    });
+    await s2.run();
+    expect(g2.run).not.toHaveBeenCalled();
+  });
+
+  it("without gmail, runTool gets no email tools, and an email tool asked for anyway is unknown", async () => {
+    const s = setup([use("g1", "read_email_thread", { thread_id: "aa01" }), text("ok")]);
+    await s.run();
+    expect((runTool.mock.calls[0][0] as Record<string, unknown>).gmail).toBeUndefined();
+    const block = (s.calls[1].messages as { content: unknown }[]).at(-1)!.content as Record<string, unknown>[];
+    expect(block[0]).toMatchObject({ content: JSON.stringify({ error: "Unknown tool." }), is_error: true });
+  });
+
+  it("with gmail, the email tools come after every other tool set (Granola, to-dos, desktop)", () => {
+    const gmail = fakeGmail();
+    const all = toolsFor(true, true, true, gmail).map((t) => t.name);
+    expect(all.slice(0, -2)).toEqual(toolsFor(true, true, true).map((t) => t.name));
+    expect(all.slice(-2)).toEqual(["read_email_thread", "create_email_draft"]);
+  });
+
+  it("an email tool error is flagged like any tool error, and a throw from gmail.run is caught", async () => {
+    const gmail = fakeGmail();
+    gmail.run.mockRejectedValueOnce(new Error("boom"));
+    const s = setup([use("g1", "read_email_thread", { thread_id: "aa01" }), text("ok")], () => 0, { gmail });
+    await s.run();
+    const block = (s.calls[1].messages as { content: unknown }[]).at(-1)!.content as Record<string, unknown>[];
+    expect(block[0].is_error).toBe(true);
+    expect(String(block[0].content)).not.toMatch(/sent/i);
   });
 });
 

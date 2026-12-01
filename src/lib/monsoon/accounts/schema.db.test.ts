@@ -7,7 +7,7 @@ import { makeAccountsTestDb } from "../testing/db";
 const db = makeAccountsTestDb();
 const TABLES = [
   "accounts_migrations", "customers", "people", "pipelines", "setup_links", "sign_in_attempts", "activity",
-  "person_work", "person_notes", "signups", "trial_uses", "trial_key_health", "ask_feedback",
+  "person_work", "person_notes", "signups", "trial_uses", "trial_key_health", "ask_feedback", "gmail_link",
 ];
 
 describe.skipIf(!db.available)("accounts schema", () => {
@@ -20,7 +20,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
     await client?.end();
   });
   beforeEach(async () => {
-    await client.query("TRUNCATE activity, setup_links, pipelines, people, customers, sign_in_attempts CASCADE");
+    await client.query("TRUNCATE gmail_link, activity, setup_links, pipelines, people, customers, sign_in_attempts CASCADE");
   });
 
   async function customer(code = "acme-co"): Promise<string> {
@@ -28,11 +28,11 @@ describe.skipIf(!db.available)("accounts schema", () => {
     return r.rows[0].id;
   }
 
-  it("creates all thirteen tables and records migrations 1 to 8", async () => {
+  it("creates all fourteen tables and records migrations 1 to 9", async () => {
     const r = await client.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
     expect(r.rows.map((x) => x.tablename).sort()).toEqual([...TABLES].sort());
     const m = await client.query("SELECT version FROM accounts_migrations");
-    expect(m.rows.map((x) => x.version).sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(m.rows.map((x) => x.version).sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 
   it("applies defaults to customers", async () => {
@@ -120,7 +120,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
     const { join } = await import("node:path");
     await client.query(readFileSync(join(__dirname, "schema.sql"), "utf8"));
     const m = await client.query("SELECT count(*)::int AS n FROM accounts_migrations");
-    expect(m.rows[0].n).toBe(8);
+    expect(m.rows[0].n).toBe(9);
   });
 
   it("version 4: people gain phone and email, and the two page tables have their columns", async () => {
@@ -436,6 +436,61 @@ describe.skipIf(!db.available)("accounts schema", () => {
     await ins("dd", null);
   });
 
+  it("version 9: gmail_link exists, activity accepts 'gmail', last_error takes only known values", async () => {
+    const id = await customer();
+    const p = await client.query(
+      "INSERT INTO people (customer_id, display_name, owner_key, passcode_hash) VALUES ($1, 'Ann', 'AN', 'h') RETURNING id",
+      [id],
+    );
+    await client.query("INSERT INTO activity (customer_id, action) VALUES ($1, 'gmail')", [id]);
+    await client.query("INSERT INTO gmail_link (person_id, pipeline_key, mailbox, last_error) VALUES ($1, 'zeroone', 'a@b.co', 'busy')", [p.rows[0].id]);
+    await expect(client.query("UPDATE gmail_link SET last_error = 'other'")).rejects.toMatchObject({ code: "23514" });
+    const r = await client.query("SELECT refresh_token_enc, history_id, sync_after, lease_until FROM gmail_link");
+    expect(r.rows[0]).toEqual({ refresh_token_enc: null, history_id: null, sync_after: null, lease_until: null });
+  });
+
+  it("version 9: setup_links accepts the gmail purpose and still the older ones", async () => {
+    const id = await customer();
+    const ins = (hash: string, purpose: string) =>
+      client.query("INSERT INTO setup_links (customer_id, token_hash, purpose, expires_at) VALUES ($1,$2,$3, now() + interval '10 minutes')", [id, hash, purpose]);
+    for (const [i, purpose] of ["connect", "replace", "host", "key", "gmail"].entries()) await ins(`g${i}`, purpose);
+    await expect(ins("g9", "other")).rejects.toMatchObject({ code: "23514" });
+  });
+
+  it("version 9: one gmail_link per person and pipeline", async () => {
+    const id = await customer();
+    const p = await client.query(
+      "INSERT INTO people (customer_id, display_name, owner_key, passcode_hash) VALUES ($1, 'Ann', 'AN', 'h') RETURNING id",
+      [id],
+    );
+    const ins = (key: string | null) =>
+      client.query("INSERT INTO gmail_link (person_id, pipeline_key, mailbox) VALUES ($1, $2, 'a@b.co')", [p.rows[0].id, key]);
+    await ins("zeroone");
+    await ins("traxo");
+    await expect(ins("zeroone")).rejects.toMatchObject({ code: "23505" });
+    await expect(ins(null)).rejects.toMatchObject({ code: "23502" });
+    const r = await client.query("SELECT pipeline_key FROM gmail_link ORDER BY pipeline_key");
+    expect(r.rows.map((x) => x.pipeline_key)).toEqual(["traxo", "zeroone"]);
+  });
+
+  it("version 9: the whole file applies again with a gmail activity row, a gmail setup link and a gmail_link present", async () => {
+    const id = await customer();
+    const p = await client.query(
+      "INSERT INTO people (customer_id, display_name, owner_key, passcode_hash) VALUES ($1, 'Ann', 'AN', 'h') RETURNING id",
+      [id],
+    );
+    await client.query("INSERT INTO activity (customer_id, action) VALUES ($1, 'gmail')", [id]);
+    await client.query(
+      "INSERT INTO setup_links (customer_id, token_hash, purpose, expires_at) VALUES ($1, 'gm-rerun', 'gmail', now() + interval '10 minutes')",
+      [id],
+    );
+    await client.query("INSERT INTO gmail_link (person_id, pipeline_key, mailbox) VALUES ($1, 'zeroone', 'a@b.co')", [p.rows[0].id]);
+    await client.query(readFileSync(join(__dirname, "schema.sql"), "utf8"));
+    expect((await client.query("SELECT count(*)::int AS n FROM activity WHERE action = 'gmail'")).rows[0].n).toBe(1);
+    expect((await client.query("SELECT count(*)::int AS n FROM setup_links WHERE purpose = 'gmail'")).rows[0].n).toBe(1);
+    expect((await client.query("SELECT count(*)::int AS n FROM gmail_link")).rows[0].n).toBe(1);
+  });
+
   it("version 2 applies over a version 1 database", async () => {
     await db.reset();
     const c2 = await db.connect();
@@ -450,7 +505,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
       const l = await c2.query("SELECT purpose FROM setup_links WHERE token_hash = 'v1tok'");
       expect(l.rows[0].purpose).toBe("connect");
       const m = await c2.query("SELECT max(version)::int AS v FROM accounts_migrations");
-      expect(m.rows[0].v).toBe(8);
+      expect(m.rows[0].v).toBe(9);
     } finally {
       await c2.end();
       await db.reset();
