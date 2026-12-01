@@ -822,7 +822,7 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
             out(`Refused: no mailbox configured for ${key}.`);
             return 1;
           }
-          const client = oauthClientFor(mailbox);
+          const client = oauthClientFor(mailbox, env);
           if (!client) {
             out(`Refused: no OAuth client configured for ${key}.`);
             return 1;

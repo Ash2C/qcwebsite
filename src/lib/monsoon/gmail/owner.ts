@@ -40,10 +40,13 @@ export const GMAIL_ENDPOINTS: readonly string[] = [
  * sign in users of another Workspace). Env GMAIL_OAUTH_CLIENT_ID_<PIPELINEKEY> and
  * GMAIL_OAUTH_CLIENT_SECRET_<PIPELINEKEY>; null when either is missing.
  */
-export function oauthClientFor(mailbox: GmailMailbox): { id: string; secret: string } | null {
+export function oauthClientFor(
+  mailbox: GmailMailbox,
+  env: Record<string, string | undefined> = process.env,
+): { id: string; secret: string } | null {
   const suffix = mailbox.pipelineKey.toUpperCase();
-  const id = process.env[`GMAIL_OAUTH_CLIENT_ID_${suffix}`];
-  const secret = process.env[`GMAIL_OAUTH_CLIENT_SECRET_${suffix}`];
+  const id = env[`GMAIL_OAUTH_CLIENT_ID_${suffix}`];
+  const secret = env[`GMAIL_OAUTH_CLIENT_SECRET_${suffix}`];
   return id && secret ? { id, secret } : null;
 }
 

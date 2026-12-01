@@ -959,16 +959,17 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     const TOKEN = "rt-secret-token-123";
     const SERVER = "https://monsoon.example.test";
     const ok = { status: 200, body: { ok: true } as { ok?: boolean; error?: string } };
+    // The OAuth pair comes from the admin env (the monsoon-accounts.env file), not process.env.
+    const OAUTH = { GMAIL_OAUTH_CLIENT_ID_ZEROONE: "cid", GMAIL_OAUTH_CLIENT_SECRET_ZEROONE: "csecret" };
     const connectDeps = (reply: { status: number; body: { ok?: boolean; error?: string } } = ok) => ({
       gmailConsent: vi.fn(async () => ({ refreshToken: TOKEN })),
       post: vi.fn(async () => reply),
+      env: { ...OAUTH } as Record<string, string>,
     });
     const connectArgs = ["gmail", "connect", "zeroone", "--server", SERVER];
     const links = async () => (await client.query("SELECT purpose, expires_at, used_at, pipeline_id FROM setup_links")).rows;
 
     beforeEach(async () => {
-      vi.stubEnv("GMAIL_OAUTH_CLIENT_ID_ZEROONE", "cid");
-      vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET_ZEROONE", "csecret");
       await run(["customer", "add", "quantcloud", "Quantcloud"]);
       await run(["person", "add", "quantcloud", "Vincent", "VF"]);
     });
@@ -1001,7 +1002,7 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     });
 
     it("connect: a network error shows only its class name", async () => {
-      const deps = { gmailConsent: vi.fn(async () => ({ refreshToken: TOKEN })), post: vi.fn(async () => { throw new TypeError(`fetch failed ${TOKEN}`); }) };
+      const deps = { gmailConsent: vi.fn(async () => ({ refreshToken: TOKEN })), post: vi.fn(async () => { throw new TypeError(`fetch failed ${TOKEN}`); }), env: OAUTH };
       expect(await run(connectArgs, deps)).toBe(1);
       expect(text()).toBe("Error: could not reach the server (TypeError).");
     });
@@ -1010,8 +1011,7 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       const deps = connectDeps();
       expect(await run(["gmail", "connect", "traxo", "--server", SERVER], deps)).toBe(1);
       expect(text()).toBe("Refused: no mailbox configured for traxo.");
-      vi.stubEnv("GMAIL_OAUTH_CLIENT_ID_ZEROONE", "");
-      expect(await run(connectArgs, deps)).toBe(1);
+      expect(await run(connectArgs, { ...deps, env: { ...OAUTH, GMAIL_OAUTH_CLIENT_ID_ZEROONE: "" } })).toBe(1);
       expect(text()).toBe("Refused: no OAuth client configured for zeroone.");
       expect(deps.gmailConsent).not.toHaveBeenCalled();
       expect(await links()).toEqual([]);
@@ -1028,7 +1028,7 @@ describe.skipIf(!db.available)("monsoon admin", () => {
 
     it("connect: an http MONSOON_PUBLIC_URL is refused; with none set the default is https://quantcloud.com", async () => {
       const refused = connectDeps();
-      expect(await run(["gmail", "connect", "zeroone"], { ...refused, env: { MONSOON_PUBLIC_URL: "http://monsoon.example.test" } })).toBe(1);
+      expect(await run(["gmail", "connect", "zeroone"], { ...refused, env: { ...OAUTH, MONSOON_PUBLIC_URL: "http://monsoon.example.test" } })).toBe(1);
       expect(refused.gmailConsent).not.toHaveBeenCalled();
       expect(await links()).toEqual([]);
       const dflt = connectDeps();
@@ -1043,7 +1043,7 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     });
 
     it("connect: a consent failure prints its safe message and creates no link", async () => {
-      const deps = { gmailConsent: vi.fn(async () => { throw new ConsentError("consent timed out"); }), post: vi.fn(async () => ok) };
+      const deps = { gmailConsent: vi.fn(async () => { throw new ConsentError("consent timed out"); }), post: vi.fn(async () => ok), env: OAUTH };
       expect(await run(connectArgs, deps)).toBe(1);
       expect(text()).toBe("Error: consent timed out");
       expect(deps.post).not.toHaveBeenCalled();

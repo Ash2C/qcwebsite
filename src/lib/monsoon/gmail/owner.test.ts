@@ -77,6 +77,12 @@ describe("oauthClientFor", () => {
     vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET_ZEROONE", "csecret");
     expect(oauthClientFor(box)).toEqual({ id: "cid", secret: "csecret" });
   });
+  it("reads a passed env instead of process.env when given one", () => {
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_ID_ZEROONE", "proc");
+    vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET_ZEROONE", "proc");
+    expect(oauthClientFor(box, { GMAIL_OAUTH_CLIENT_ID_ZEROONE: "f", GMAIL_OAUTH_CLIENT_SECRET_ZEROONE: "fs" })).toEqual({ id: "f", secret: "fs" });
+    expect(oauthClientFor(box, {})).toBeNull();
+  });
   it("returns null when either value is missing", () => {
     vi.stubEnv("GMAIL_OAUTH_CLIENT_ID_ZEROONE", "cid");
     vi.stubEnv("GMAIL_OAUTH_CLIENT_SECRET_ZEROONE", "");
