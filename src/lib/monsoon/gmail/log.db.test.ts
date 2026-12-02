@@ -125,4 +125,14 @@ describe.skipIf(!testDb.available)("gmail matching and touch writing (real Postg
     const r = await db.query("SELECT by_whom FROM touches WHERE summary = 's [gm:o2]'");
     expect(r.rows).toEqual([{ by_whom: null }]);
   });
+
+  it("findTargets skips members whose group has the email log off", async () => {
+    await db.query("UPDATE members SET contact_group = 'intel' WHERE id = $1", [id.mAnn]);
+    // No filter: both still found. With relationship only: the intel member is skipped.
+    expect((await findTargets(db, ["ann@acme.com"])).map((t) => t.memberId)).toEqual([id.mAnn]);
+    expect(await findTargets(db, ["ann@acme.com"], ["relationship"])).toEqual([]);
+    expect((await findTargets(db, ["bob@acme.com"], ["relationship"])).map((t) => t.memberId)).toEqual([id.mOrg]);
+    expect((await findTargets(db, ["ann@acme.com"], ["relationship", "intel"])).map((t) => t.memberId)).toEqual([id.mAnn]);
+    expect(await findTargets(db, ["ann@acme.com", "bob@acme.com"], [])).toEqual([]);
+  });
 });

@@ -8,7 +8,8 @@ import { knownMapping, recognisedColumns, rowToContact, validateMapping, type Fi
 import { ImportFileError, MAX_COLUMNS, sourceName } from "@/lib/monsoon/import/parse";
 import { fileRepeats } from "@/lib/monsoon/import/repeats";
 import type { SaveOutcome } from "@/lib/monsoon/import/save";
-import { checkImportRows, finishImport, mapImportColumns, saveImportRows, type EstateInfo } from "./api";
+import { GROUPS as CONTACT_GROUPS, type ContactGroup } from "@/lib/monsoon/group-names";
+import { checkImportRows, fetchGroups, finishImport, mapImportColumns, saveImportRows, type EstateInfo } from "./api";
 import MonsoonLoader from "./MonsoonLoader";
 import { card, fieldInput, fieldLabel, primaryButton, secondaryButton } from "./styles";
 import { useAskPage, useReportBusy } from "./askPage";
@@ -36,6 +37,8 @@ export type ImportJob = {
   role: string;
   label: string;
   includePossible: boolean;
+  /** The contact group for the people this file adds. */
+  group: ContactGroup;
   /** The row numbers of the run in hand: every readable row, or the failed ones on "Try those again". */
   queue: number[];
   /** What the server said happened to each row sent, by row number. */
@@ -59,6 +62,7 @@ export const NEW_IMPORT_JOB: ImportJob = {
   role: "",
   label: "",
   includePossible: false,
+  group: "relationship",
   queue: [],
   outcomes: {},
   firstDone: false,
@@ -113,6 +117,7 @@ const GROUPS: { key: RowClass; title: string }[] = [
   { key: "repeat", title: "Repeated in the file" },
   { key: "unreadable", title: "Cannot be read" },
 ];
+const GROUP_OPTION: Record<ContactGroup, string> = { relationship: "Relationships", intel: "Intel", audience: "Audience" };
 const CLASSES: readonly unknown[] = GROUPS.map((g) => g.key);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -212,6 +217,24 @@ export default function ImportPanel({
   /** The first wait when another import is running; each later one is twice the one before. */
   busyWaitMs?: number;
 }) {
+  // The Group choice is shown only when this estate's groups are ready; a failed fetch hides it.
+  const [groupsReady, setGroupsReady] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setGroupsReady(false);
+    (async () => {
+      try {
+        const res = await fetchGroups(estate.key);
+        const body = res?.body as { ready?: boolean } | null | undefined;
+        if (live) setGroupsReady(res?.status === 200 && body?.ready === true);
+      } catch {
+        if (live) setGroupsReady(false);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [estate.key]);
   const [reading, setReading] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const [checked, setChecked] = useState(0);
@@ -466,7 +489,7 @@ export default function ImportPanel({
     let first = !from.firstDone;
     let signedOut = false;
     let stillRunning = false;
-    const envelope = { pipeline: estateKey, importId: from.importId, label: from.label, role: from.role, includePossible: from.includePossible };
+    const envelope = { pipeline: estateKey, importId: from.importId, label: from.label, role: from.role, includePossible: from.includePossible, ...(groupsReady ? { group: from.group } : {}) };
     const sized = bySize(queue, (rowNumber) => jsonBytes({ rowNumber, contact: from.contacts[rowNumber] }), {
       maxCount: SAVE_CHUNK,
       maxBytes: requestBudget(SAVE_MAX_BODY),
@@ -862,6 +885,25 @@ export default function ImportPanel({
                 ))}
               </select>
             </div>
+            {groupsReady && (
+              <div>
+                <label htmlFor="import-group" className={fieldLabel}>
+                  Group for this file
+                </label>
+                <select
+                  id="import-group"
+                  value={job.group}
+                  onChange={(e) => patch({ group: e.target.value as ContactGroup })}
+                  className={`${fieldInput} appearance-none`}
+                >
+                  {CONTACT_GROUPS.map((g) => (
+                    <option key={g} value={g}>
+                      {GROUP_OPTION[g]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div>
               <label htmlFor="import-label" className={fieldLabel}>
                 Label

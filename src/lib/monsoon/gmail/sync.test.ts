@@ -59,6 +59,10 @@ type Opts = {
   onGetMessage?: (id: string, format: string) => void;
   /** Oldest first; each id gets an internalDate one minute after the previous one. */
   order?: string[];
+  /** The CRM's schema version as the fake db answers it (default 2: no groups). */
+  schemaVersion?: number;
+  /** group_settings rows the fake db answers on v3. */
+  groupSettings?: { contact_group: string; process: string; enabled: boolean }[];
   /** Overrides the one-minute spacing: internalDate for the id at position i. */
   timeOf?: (i: number) => number;
 };
@@ -74,6 +78,8 @@ function harness(o: Opts = {}) {
   const db = {
     query: vi.fn(async (text: string) => {
       sql.push(text);
+      if (/schema_migrations/.test(text)) return { rows: [{ v: o.schemaVersion ?? 2 }], rowCount: 1 };
+      if (/group_settings/.test(text)) return { rows: o.groupSettings ?? [], rowCount: (o.groupSettings ?? []).length };
       return { rows: [], rowCount: 1 };
     }),
   };
@@ -140,7 +146,7 @@ function harness(o: Opts = {}) {
     withAccountsDb: vi.fn(async (fn: (db: unknown) => Promise<unknown>) => fn({ accounts: true })),
   };
   const log = {
-    findTargets: vi.fn(async (_db: unknown, emails: string[]) =>
+    findTargets: vi.fn(async (_db: unknown, emails: string[], _groups?: string[]) =>
       o.targets ? o.targets(emails) : emails.includes("jane@acme.com") ? [{ memberId: "mem-jane", personEmail: "jane@acme.com" }] : [],
     ),
     loggedMembers: vi.fn(async (_db: unknown, memberIds: string[], messageId: string) =>
@@ -167,6 +173,19 @@ function harness(o: Opts = {}) {
 const fixedNow = () => T0;
 
 describe("runSync", () => {
+  it("passes the email-log groups to findTargets once per run on v3, and nothing on v2", async () => {
+    const off = ["relationship", "intel", "audience"].flatMap((g) => [
+      { contact_group: g, process: "email_log", enabled: g === "relationship" },
+    ]);
+    const v3 = harness({ messages: { a: external("a"), b: external("b") }, historyIds: ["a", "b"], schemaVersion: 3, groupSettings: off });
+    await runSync(v3.deps(link({ historyId: "500" })), { now: fixedNow });
+    expect(v3.log.findTargets.mock.calls.map((c) => c[2])).toEqual([["relationship"], ["relationship"]]);
+    expect(v3.sql.filter((q) => /FROM group_settings/.test(q))).toHaveLength(1);
+    const v2 = harness({ messages: { a: external("a") }, historyIds: ["a"] });
+    await runSync(v2.deps(link({ historyId: "500" })), { now: fixedNow });
+    expect(v2.log.findTargets.mock.calls[0]).toHaveLength(2);
+  });
+
   it("logs the contact message, skips the all-internal one, writes with backfill false on the hourly run", async () => {
     const h = harness({ messages: { a: external("a"), b: internal("b") }, historyIds: ["a", "b"] });
     const r = await runSync(h.deps(link({ historyId: "500" })), { now: fixedNow });

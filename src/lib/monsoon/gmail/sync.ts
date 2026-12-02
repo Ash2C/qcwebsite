@@ -21,6 +21,8 @@ import {
   type GmailLinkError,
   type GmailOwner,
 } from "./link";
+import type { ContactGroup } from "../group-names";
+import { groupsOn, groupsReady, readSwitches } from "../groups";
 import { classify, findTargets, loggedMembers, touchSummary, writeTouch } from "./log";
 import { mailboxFor, oauthClientFor, type GmailMailbox } from "./owner";
 import { SUMMARY_MODEL, summarizeEmail } from "./summarize";
@@ -244,6 +246,9 @@ async function syncLeased(deps: SyncDeps, opts: SyncOpts): Promise<SyncReport> {
 
   /** Reads and logs; returns what to save: a history id when caught up, else the time watermark. */
   async function work(db: ClientBase): Promise<Save> {
+    // The email-log switches, read once per run (not per message). On a CRM below schema v3 there
+    // are none, and every member is logged as before.
+    const logGroups: ContactGroup[] | undefined = (await groupsReady(db)) ? groupsOn(await readSwitches(db), "email_log") : undefined;
     const startS = Math.floor(start / 1000);
     // Where the history fallback starts: a little before the last good run, or two days back.
     const fallbackS = link.lastOkAt
@@ -271,7 +276,7 @@ async function syncLeased(deps: SyncDeps, opts: SyncOpts): Promise<SyncReport> {
     let minInternal = 0;
     for (const id of ids.slice(0, MAX_MESSAGES)) {
       if (now() >= deadline) break;
-      await handle(db, id, (internalDate) => {
+      await handle(db, id, logGroups, (internalDate) => {
         if (internalDate <= 0) return;
         lastInternal = internalDate;
         if (minInternal === 0 || internalDate < minInternal) minInternal = internalDate;
@@ -297,7 +302,7 @@ async function syncLeased(deps: SyncDeps, opts: SyncOpts): Promise<SyncReport> {
   }
 
   /** One message: classify, match, summarize, write. Calls seen(internalDate) once it has the metadata. */
-  async function handle(db: ClientBase, id: string, seen: (internalDate: number) => void): Promise<void> {
+  async function handle(db: ClientBase, id: string, logGroups: ContactGroup[] | undefined, seen: (internalDate: number) => void): Promise<void> {
     let meta;
     try {
       meta = await gmail.getMessage(token, id, "metadata", callMs());
@@ -311,7 +316,7 @@ async function syncLeased(deps: SyncDeps, opts: SyncOpts): Promise<SyncReport> {
     seen(meta.internalDate);
     // classify skips drafts, spam, trash and a forged From of the mailbox.
     const c = classify(meta, mailbox);
-    const targets = c ? await log.findTargets(db, c.external) : [];
+    const targets = c ? await (logGroups ? log.findTargets(db, c.external, logGroups) : log.findTargets(db, c.external)) : [];
     // A rerun over mail already logged for every target makes no full fetch and no summary call.
     const done = c && targets.length > 0 ? await log.loggedMembers(db, targets.map((t) => t.memberId), meta.id) : new Set<string>();
     const pending = targets.filter((t) => !done.has(t.memberId));

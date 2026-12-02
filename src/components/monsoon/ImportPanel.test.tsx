@@ -12,6 +12,7 @@ vi.mock("./api", () => ({
   checkImportRows: vi.fn(),
   saveImportRows: vi.fn(),
   finishImport: vi.fn(),
+  fetchGroups: vi.fn(),
 }));
 const m = vi.mocked(api);
 
@@ -96,6 +97,7 @@ beforeEach(() => {
   busyWaitMs = 0;
   checkAs();
   saveAs();
+  m.fetchGroups.mockResolvedValue({ status: 200, body: { ready: false } } as never);
 });
 afterEach(() => {
   cleanup();
@@ -831,4 +833,43 @@ describe("ImportPanel: saving", () => {
     expect(document.querySelectorAll("li").length).toBeLessThanOrEqual(201);
     expect(screen.getByRole("button", { name: "Import 3,000 contacts" })).toBeEnabled();
   }, 30_000);
+});
+
+describe("ImportPanel: group", () => {
+  const ready = () => m.fetchGroups.mockResolvedValue({ status: 200, body: { ready: true } } as never);
+
+  it("ImportPanel sends the chosen group", async () => {
+    const user = userEvent.setup();
+    ready();
+    view();
+    await toSummary(user, linkedin(2));
+    const select = await screen.findByLabelText("Group for this file");
+    expect(select).toHaveValue("relationship");
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["Relationships", "Intel", "Audience"]);
+    await user.selectOptions(select, "intel");
+    await user.click(screen.getByRole("button", { name: "Import 2 contacts" }));
+    await screen.findByText(/imported/);
+    expect(m.saveImportRows.mock.calls[0][0].group).toBe("intel");
+  });
+
+  it("hides the group and sends none when the groups are not ready", async () => {
+    const user = userEvent.setup();
+    view();
+    await toSummary(user, linkedin(2));
+    expect(screen.queryByLabelText("Group for this file")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Import 2 contacts" }));
+    await screen.findByText(/imported/);
+    expect("group" in m.saveImportRows.mock.calls[0][0]).toBe(false);
+  });
+
+  it("hides the group and sends none when the fetch fails", async () => {
+    const user = userEvent.setup();
+    m.fetchGroups.mockRejectedValue(new Error("offline"));
+    view();
+    await toSummary(user, linkedin(2));
+    expect(screen.queryByLabelText("Group for this file")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Import 2 contacts" }));
+    await screen.findByText(/imported/);
+    expect("group" in m.saveImportRows.mock.calls[0][0]).toBe(false);
+  });
 });

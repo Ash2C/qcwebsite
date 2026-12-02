@@ -1,4 +1,5 @@
 import type { ClientBase } from "pg";
+import type { ContactGroup } from "../group-names";
 import { threadUrl, type GmailMessage } from "./client";
 import { isInternal, parseAddresses } from "./mail";
 import { GMAIL_OWNER_KEY, type GmailMailbox } from "./owner";
@@ -57,12 +58,16 @@ export function touchSummary(a: {
 
 export type LogTarget = { memberId: string; personEmail: string };
 
-/** People whose email matches (lowercased, exact): their own member row, else their org's, else none. */
-export async function findTargets(db: ClientBase, emails: string[]): Promise<LogTarget[]> {
+/**
+ * People whose email matches (lowercased, exact): their own member row, else their org's, else none.
+ * With `groups`, only members in one of those contact groups count (schema v3+); without it, all do.
+ */
+export async function findTargets(db: ClientBase, emails: string[], groups?: ContactGroup[]): Promise<LogTarget[]> {
   const wanted = [...new Set(emails.map((e) => e.trim().toLowerCase()))];
   if (wanted.length === 0) return [];
+  // The member is chosen first, as before; the group then decides whether that member is logged.
   const r = await db.query<{ member_id: string | null; email: string }>(
-    `SELECT COALESCE(
+    `SELECT t.member_id, t.email FROM (SELECT p.id AS pid, COALESCE(
               (SELECT m.id FROM members m WHERE m.person_id = p.id ORDER BY m.created_at, m.id LIMIT 1),
               (SELECT m.id FROM members m WHERE p.org_id IS NOT NULL AND m.org_id = p.org_id AND m.person_id IS NULL
                 ORDER BY m.created_at, m.id LIMIT 1)
@@ -70,8 +75,9 @@ export async function findTargets(db: ClientBase, emails: string[]): Promise<Log
             lower(p.email) AS email
        FROM people p
       WHERE lower(p.email) = ANY($1::text[])
-      ORDER BY p.email, p.id`,
-    [wanted],
+      ) t${groups ? " JOIN members g ON g.id = t.member_id AND g.contact_group = ANY($2::text[])" : ""}
+      ORDER BY t.email, t.pid`,
+    groups ? [wanted, groups] : [wanted],
   );
   const seen = new Set<string>();
   const out: LogTarget[] = [];

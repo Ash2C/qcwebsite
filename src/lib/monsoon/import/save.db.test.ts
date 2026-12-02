@@ -3,7 +3,7 @@ import type { Client } from "pg";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { recentContacts } from "../contacts";
 import { listMembers } from "../sift";
-import { makeTestDb } from "../testing/db";
+import { makeTestDb, makeV2TestDb } from "../testing/db";
 import type { ImportContact } from "./mapping";
 import { ImportInputError, cleanLabel, importCaptureId, noteCompanyImports, saveImportRows, type SaveImportInput } from "./save";
 
@@ -80,6 +80,28 @@ describe.skipIf(!testDb.available)("saveImportRows (real Postgres)", () => {
     await db.query("INSERT INTO touches (member_id, at, kind, by_whom, summary) VALUES ($1, now() - interval '3 days', 'call', 'VF', 'Caught up')", [member]);
     return { person, member };
   }
+
+  it("import sets the group on new members", async () => {
+    await saveImportRows(db, input([{ name: "Ann One", email: "ann@x.com" }, { name: "Bob Two", email: "bob@x.com" }], { group: "intel" }));
+    await saveImportRows(db, input([{ name: "Cy Three", email: "cy@x.com" }]));
+    const r = await db.query("SELECT p.name, m.contact_group FROM members m JOIN people p ON p.id = m.person_id ORDER BY p.name");
+    expect(r.rows).toEqual([
+      { name: "Ann One", contact_group: "intel" },
+      { name: "Bob Two", contact_group: "intel" },
+      { name: "Cy Three", contact_group: "relationship" },
+    ]);
+  });
+
+  it("re-import never changes an existing member's group", async () => {
+    await saveImportRows(db, input([{ name: "Ann One", email: "ann@x.com" }], { group: "audience" }));
+    const again = await saveImportRows(db, input([{ name: "Ann One", email: "ann@x.com" }], { group: "intel" }));
+    expect(again.map((x) => x.outcome)).toEqual(["existing"]);
+    expect((await db.query("SELECT contact_group FROM members")).rows).toEqual([{ contact_group: "audience" }]);
+  });
+
+  it("rejects an unknown group", async () => {
+    await expect(saveImportRows(db, input([{ name: "Ann One" }], { group: "vip" as never }))).rejects.toBeInstanceOf(ImportInputError);
+  });
 
   it("adds a new person under a new company, in the first open stage, with the import's label", async () => {
     const i = input([
@@ -343,9 +365,10 @@ describe.skipIf(!testDb.available)("saveImportRows (real Postgres)", () => {
     } finally {
       (db as unknown as { query: unknown }).query = orig;
     }
-    // One lookup for the call, then begin, lock, look, write, commit for each row that has a name.
-    expect(seen).toHaveLength(1 + 3 * 5);
-    expect(seen[1]).toBe("BEGIN ISOLATION LEVEL READ COMMITTED");
+    // Two lookups for the call (role, stage and owner; the schema version for the group), then begin,
+    // lock, look, write, commit for each row that has a name.
+    expect(seen).toHaveLength(2 + 3 * 5);
+    expect(seen[2]).toBe("BEGIN ISOLATION LEVEL READ COMMITTED");
     expect(seen.filter((s) => /FROM roles|FROM stages|FROM owners/.test(s))).toHaveLength(1);
   });
 
@@ -488,5 +511,31 @@ describe.skipIf(!testDb.available)("saveImportRows (real Postgres)", () => {
     // Outside a transaction every statement gets a transaction id of its own.
     const first = (await db.query("SELECT txid_current() AS t")).rows[0].t;
     expect((await db.query("SELECT txid_current() AS t")).rows[0].t).not.toBe(first);
+  });
+});
+
+const v2Db = makeV2TestDb("import_save_v2");
+describe.skipIf(!v2Db.available)("saveImportRows on a v2 CRM", () => {
+  let db: Client;
+  beforeEach(async () => {
+    await v2Db.reset();
+    db = await v2Db.connect();
+  });
+  afterEach(async () => {
+    await db.end();
+  });
+
+  it("v2 CRM: import ignores group", async () => {
+    const r = await saveImportRows(db, {
+      importId: randomUUID(),
+      label: LABEL,
+      role: "investor",
+      owner: "VF",
+      includePossible: false,
+      group: "intel",
+      rows: [{ rowNumber: 1, contact: { name: "Ann One", email: "ann@x.com" } }],
+    });
+    expect(r.map((x) => x.outcome)).toEqual(["added"]);
+    expect((await db.query("SELECT count(*)::int AS n FROM members")).rows[0].n).toBe(1);
   });
 });

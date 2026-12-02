@@ -7,6 +7,8 @@
 // looked up once per call. Nothing here changes or removes a row that was already on file.
 import { createHash } from "node:crypto";
 import type { ClientBase } from "pg";
+import { GROUPS, type ContactGroup } from "../group-names";
+import { groupsReady } from "../groups";
 import { canHold, contactKeys, judge, type Candidate } from "./classify";
 import { alsoInEntry, companyImportEntry, importedFromEntry } from "./entries";
 import { cleanContact, type ImportContact } from "./mapping";
@@ -28,6 +30,8 @@ export type SaveImportInput = {
   role: string;
   owner: string;
   includePossible: boolean;
+  /** The contact group for members this import adds (default relationship). Ignored on a CRM below schema v3. */
+  group?: ContactGroup;
   rows: { rowNumber: number; contact: ImportContact | null }[];
 };
 
@@ -99,7 +103,7 @@ SELECT 'person', p.id, p.name_key, po.name_key, NULLIF(lower(btrim(p.email)), ''
 // person, a pipeline entry of their own unless the company already is one, the capture record and
 // the timeline entry. Filed as capture.ts files a new person with a company. When another save made
 // the same company at this very moment `person` comes back null and the row is tried again.
-const ADD_SQL = `WITH o AS (
+const addSql = (grouped: boolean): string => `WITH o AS (
   SELECT id FROM orgs WHERE name_key = $2::text
 ), new_o AS (
   INSERT INTO orgs (name, name_key, source)
@@ -116,8 +120,8 @@ const ADD_SQL = `WITH o AS (
 ), cm AS (
   SELECT m.id FROM members m WHERE m.org_id = (SELECT id FROM o)
 ), m AS (
-  INSERT INTO members (person_id, role, stage, owner, source)
-  SELECT p.id, $12::text, $13::text, $14::text, $3::text FROM p WHERE NOT EXISTS (SELECT 1 FROM cm)
+  INSERT INTO members (person_id, role, stage, owner, source__GCOL__)
+  SELECT p.id, $12::text, $13::text, $14::text, $3::text__GVAL__ FROM p WHERE NOT EXISTS (SELECT 1 FROM cm)
   RETURNING id
 ), cap AS (
   INSERT INTO captures (capture_id, channel, status, extracted, person_id, org_id)
@@ -129,7 +133,9 @@ const ADD_SQL = `WITH o AS (
   SELECT m.id, 'system', $14::text, $17::text FROM m
   RETURNING id
 )
-SELECT (SELECT id FROM p) AS person, (SELECT id FROM cm) AS company_member`;
+SELECT (SELECT id FROM p) AS person, (SELECT id FROM cm) AS company_member`
+  .replace("__GCOL__", grouped ? ", contact_group" : "")
+  .replace("__GVAL__", grouped ? ", $18::text" : "");
 
 // Someone already on file who has a pipeline entry of their own: one timeline entry and the capture
 // record that stops a second one for this import. Nothing of theirs is changed.
@@ -161,6 +167,11 @@ export async function saveImportRows(db: ClientBase, input: SaveImportInput, opt
   if (!setup.owner_ok) throw new ImportInputError("unknown owner");
   if (!setup.stage) throw new ImportInputError("the pipeline has no open stage");
   const source = `import:${label}`;
+  // The group goes only on members this import inserts, and only where the column exists (v3+).
+  const group: ContactGroup = (GROUPS as readonly string[]).includes(input.group as string) ? (input.group as ContactGroup) : "relationship";
+  if (input.group !== undefined && group !== input.group) throw new ImportInputError("unknown group");
+  const grouped = await groupsReady(db);
+  const ADD_SQL = addSql(grouped);
 
   async function attempt(rowNumber: number, contact: ImportContact): Promise<SaveRowResult> {
     const captureId = importCaptureId(importId as string, rowNumber);
@@ -219,6 +230,7 @@ export async function saveImportRows(db: ClientBase, input: SaveImportInput, opt
         captureId,
         record("added"),
         summary,
+        ...(grouped ? [group] : []),
       ])
     ).rows[0];
     if (!added?.person) throw new TryAgain();

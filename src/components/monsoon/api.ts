@@ -489,6 +489,8 @@ export type ImportSaveBody = {
   label: string;
   role: string;
   includePossible: boolean;
+  /** Sent only when the estate's groups are ready. */
+  group?: ContactGroup;
   first?: true;
   rows: { rowNumber: number; contact: ImportContact | null }[];
 };

@@ -5,6 +5,7 @@ import { invalid, logFailure, readObject } from "@/lib/monsoon/import/http";
 import { SAVE_MAX_BODY, SAVE_MAX_ROWS } from "@/lib/monsoon/import/limits";
 import { cleanContact, type ImportContact } from "@/lib/monsoon/import/mapping";
 import { ImportInputError, MAX_ROW_NUMBER, cleanLabel, labelTooLong, noteCompanyImports, saveImportRows } from "@/lib/monsoon/import/save";
+import { GROUPS } from "@/lib/monsoon/group-names";
 import { ensureOwner } from "@/lib/monsoon/owners";
 
 export const runtime = "nodejs";
@@ -71,6 +72,11 @@ export async function POST(request: Request) {
   if (typeof b.includePossible !== "boolean") return invalid("includePossible must be true or false");
   if (!Array.isArray(b.rows) || b.rows.length === 0 || b.rows.length > MAX_ROWS) return invalid("rows must be a list of 1 to 100");
 
+  if (b.group !== undefined && (typeof b.group !== "string" || !(GROUPS as readonly string[]).includes(b.group))) {
+    return invalid("group must be relationship, intel or audience");
+  }
+  const group = b.group as (typeof GROUPS)[number] | undefined;
+
   const rows: { rowNumber: number; contact: ImportContact | null }[] = [];
   const seen = new Set<number>();
   for (const raw of b.rows as unknown[]) {
@@ -96,7 +102,7 @@ export async function POST(request: Request) {
           await ensureOwner(db, owner, account.person.name);
           return saveImportRows(
             db,
-            { importId: b.importId as string, label, role: b.role as string, owner, includePossible: b.includePossible as boolean, rows },
+            { importId: b.importId as string, label, role: b.role as string, owner, includePossible: b.includePossible as boolean, ...(group ? { group } : {}), rows },
             { deadline: started + BUDGET_MS },
           );
         }),
