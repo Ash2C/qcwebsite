@@ -1,6 +1,6 @@
 import type { MoveUp } from "@/lib/monsoon/group-names";
 import { actOnCrm, dismissMoveUp, proposeChange } from "./api";
-import { shortDay } from "./ContactsPanel";
+import { shortDay } from "./labels";
 
 export const GROUP_SAVE_FAILURE = "Could not save. Check signal and try again.";
 

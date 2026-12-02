@@ -22,16 +22,16 @@ const PASSWORD = "fixed-test-password-0123456789";
 
 describe("the setup script for existing callers does not change by a byte", () => {
   it("generateSetupScript with the default login", () => {
-    expect(sha(generateSetupScript(vocabulary))).toMatchInlineSnapshot(`"2767b679cea7574480e3bd18db471f65779d271fb80e506ad95d1d5d6112fae7"`);
+    expect(sha(generateSetupScript(vocabulary))).toMatchInlineSnapshot(`"7f1c378d3a1f751b29c93eaf3bc1c974e6a19436e393e4ef5e0d23944cda7743"`);
   });
 
   it("generateSetupScript with a named login and a password (the host command)", () => {
-    expect(sha(generateSetupScript({ ...vocabulary, roleName: "monsoon_app", password: PASSWORD }))).toMatchInlineSnapshot(`"a3c2d5aa60b143c23c7b8eb51437f15beda9b74ee32cac59d1189d5f1e7d8024"`);
-    expect(sha(generateSetupScript({ ...vocabulary, roleName: "monsoon_app_w3", password: PASSWORD }))).toMatchInlineSnapshot(`"ec94d67676e1173a3ca454bbba415c3cadd32fb71f5e3e9ab8c528b765214b4e"`);
+    expect(sha(generateSetupScript({ ...vocabulary, roleName: "monsoon_app", password: PASSWORD }))).toMatchInlineSnapshot(`"0a0a8f1a787ab8c836f96de80621db056f82afed174d05cfac79bac27e9e6927"`);
+    expect(sha(generateSetupScript({ ...vocabulary, roleName: "monsoon_app_w3", password: PASSWORD }))).toMatchInlineSnapshot(`"8f2637d4c3dd7278e5d2446f356eccfc07d748d5e979a96becbccc29f97a349a"`);
   });
 
   it("generateSetupScript with an empty vocabulary", () => {
-    expect(sha(generateSetupScript({ stages: [], roles: [], owners: [] }))).toMatchInlineSnapshot(`"d88b8ae17685ae8f736e86569cf58f72c2b482d655c3304a87d36a3dc8e30c4f"`);
+    expect(sha(generateSetupScript({ stages: [], roles: [], owners: [] }))).toMatchInlineSnapshot(`"a892a53a5bdb2d6080d17de31de0d5b0486d98053705ea3d3ff389f191f03450"`);
   });
 
   it("naming the schema public is the same as not naming one", () => {

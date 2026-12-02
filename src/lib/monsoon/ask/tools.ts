@@ -684,7 +684,8 @@ async function todoTool(ctx: ToolContext, viewer: Viewer, name: string, a: Recor
     }
     case "list_nudges": {
       // Only the groups switched on for nudges; below schema version 3 there are no groups.
-      const groups = (await groupsReady(db)) ? groupsOn(await readSwitches(db), "nudges") : undefined;
+      const switches = ctx.switches ?? ((await groupsReady(db)) ? await readSwitches(db) : undefined);
+      const groups = switches ? groupsOn(switches, "nudges") : undefined;
       const r = await listNudges(db, viewer, today, groups ? { ...opts, groups } : opts);
       return read({
         noNextStep: slim(r.noNextStep.map(nudgeRow)),

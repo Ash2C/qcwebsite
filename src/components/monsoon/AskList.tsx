@@ -2,8 +2,8 @@
 
 import type { ShownContact } from "@/lib/monsoon/ask/show";
 import { refTarget } from "./AskPanel";
-import { shortDay, type ContactTarget } from "./ContactsPanel";
-import { stageLabel } from "./labels";
+import type { ContactTarget } from "./ContactsPanel";
+import { shortDay, stageLabel } from "./labels";
 import { card } from "./styles";
 
 const small =

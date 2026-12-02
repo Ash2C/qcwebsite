@@ -94,11 +94,14 @@ describe.skipIf(!testDb.available)("GET /api/monsoon/contacts with contact group
     expect(all.groupFilter).toBeNull();
   });
 
-  it("an import list honours the group too", async () => {
+  it("an import list shows every group under Default, and honours a named group", async () => {
     await db.query("UPDATE people SET source = 'import:Batch'");
     const body = (await (await get("&import=Batch")).json()) as Body;
-    expect(names(body)).toEqual(["Zed Rel"]);
-    expect(body.groupFilter).toEqual(["relationship"]);
+    expect(names(body)).toEqual(["Zed Aud", "Zed Intel", "Zed Rel"]);
+    expect(body.groupFilter).toBeNull();
+    const intel = (await (await get("&import=Batch&group=intel")).json()) as Body;
+    expect(names(intel)).toEqual(["Zed Intel"]);
+    expect(intel.groupFilter).toEqual(["intel"]);
   });
 
   it("an unknown group value is treated as the default", async () => {

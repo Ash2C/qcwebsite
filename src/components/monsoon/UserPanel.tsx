@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { GranolaKeyState } from "@/lib/monsoon/accounts/granola-key";
 import type { PageInput, UserPage } from "@/lib/monsoon/accounts/profile";
 import { addUserNote, loadGranolaKey, loadRequests, loadUserPage, saveUserPage, type EstateInfo } from "./api";
-import { shortDay } from "./ContactsPanel";
+import { shortDay } from "./labels";
 import GranolaKeyPanel, { GRANOLA_STATE } from "./GranolaKeyPanel";
 import ImportPanel, { NEW_IMPORT_JOB, type ImportJob, type ImportJobChange } from "./ImportPanel";
 import MonsoonLoader from "./MonsoonLoader";

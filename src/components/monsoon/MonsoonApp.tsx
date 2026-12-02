@@ -1196,7 +1196,7 @@ export default function MonsoonApp() {
   if (groupsOpen && !keyOpen && !userOpen && estate?.available) {
     return frame(
       <main className={mainClass}>
-        <GroupsPanel estate={estate} onBack={() => setGroupsOpen(false)} onUnauthorized={() => setPhase("locked")} />
+        <GroupsPanel key={estate.key} estate={estate} onBack={() => setGroupsOpen(false)} onUnauthorized={() => setPhase("locked")} />
       </main>,
     );
   }

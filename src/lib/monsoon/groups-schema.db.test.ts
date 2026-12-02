@@ -47,6 +47,21 @@ describe.skipIf(!testDb.available)("CRM schema version 3: contact groups", () =>
     expect((await c.query("SELECT count(*)::int AS n FROM member_tags")).rows[0].n).toBe(4);
   });
 
+  it("does not bump updated_at when it backfills, and leaves the trigger on", async () => {
+    await c.query("ALTER TABLE members DISABLE TRIGGER trg_members_updated");
+    await c.query("UPDATE members SET updated_at = '2020-01-01T00:00:00Z'");
+    await c.query("ALTER TABLE members ENABLE TRIGGER trg_members_updated");
+    await c.query(SQL_0003);
+    const rows = (await c.query("SELECT DISTINCT updated_at FROM members")).rows;
+    expect(rows).toHaveLength(1);
+    expect(new Date(rows[0].updated_at).toISOString()).toBe("2020-01-01T00:00:00.000Z");
+    expect(await groups()).toContain("a:intel");
+    const trg = await c.query("SELECT tgenabled FROM pg_trigger WHERE tgname = 'trg_members_updated'");
+    expect(trg.rows).toEqual([{ tgenabled: "O" }]);
+    await c.query("UPDATE members SET notes = 'x'");
+    expect((await c.query("SELECT count(*)::int AS n FROM members WHERE updated_at > '2021-01-01'")).rows[0].n).toBe(4);
+  });
+
   it("backfills nothing when the CRM has no such tags", async () => {
     await c.query("DELETE FROM tags");
     await c.query(SQL_0003);

@@ -382,7 +382,7 @@ export async function getProfile(db: ClientBase, target: Target, today: string, 
   // Outside the read-only transaction below: both of these open their own.
   const ready = await groupsReady(db);
   const profile = await readProfile(db, key, id, today, ready, opts);
-  if (profile?.member && ready) profile.moveUp = await moveUpFor(db, profile.member.memberId);
+  if (profile?.member && ready) profile.moveUp = await moveUpFor(db, profile.member.memberId, opts);
   return profile;
 }
 

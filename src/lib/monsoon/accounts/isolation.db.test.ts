@@ -146,6 +146,21 @@ describe.skipIf(!accounts.available)("two customers stay apart (real routes, rea
     expect((await dbA.query("SELECT count(*)::int AS n FROM todos")).rows[0].n).toBe(0);
   });
 
+  it("a group switch in B's database is not in A's: each customer's group_settings live in their own database", async () => {
+    const intelNudges = "SELECT enabled FROM group_settings WHERE contact_group = 'intel' AND process = 'nudges'";
+    try {
+      await dbB.query("UPDATE group_settings SET enabled = true WHERE contact_group = 'intel' AND process = 'nudges'");
+      expect((await dbB.query(intelNudges)).rows).toEqual([{ enabled: true }]);
+      expect((await dbA.query(intelNudges)).rows).toEqual([{ enabled: false }]);
+      await dbA.query("UPDATE group_settings SET enabled = true WHERE contact_group = 'audience' AND process = 'ask'");
+      expect((await dbB.query("SELECT enabled FROM group_settings WHERE contact_group = 'audience' AND process = 'ask'")).rows).toEqual([{ enabled: false }]);
+    } finally {
+      for (const db of [dbA, dbB]) {
+        await db.query("UPDATE group_settings SET enabled = (contact_group = 'relationship' OR process = 'email_log')");
+      }
+    }
+  });
+
   it("contacts as A lists only A's contacts", async () => {
     await saveAs(A, "Ada Lovelace");
     const idA = (await dbA.query("SELECT id FROM people")).rows[0].id;

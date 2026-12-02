@@ -66,6 +66,23 @@ describe.skipIf(!testDb.available)("/api/monsoon/groups (real Postgres)", () => 
     expect((await (await get()).json()).moveUpTotal).toBe(0);
   });
 
+  it("POST dismiss rejects a malformed member id", async () => {
+    for (const memberId of ["abc", "", 5, "not-a-uuid-at-all"]) {
+      expect((await post({ action: "dismiss", memberId })).status).toBe(400);
+    }
+  });
+
+  it("POST switch and dismiss are logged as account activity", async () => {
+    const account = signInAs(fakeAccount({ db }));
+    await post({ action: "switch", group: "intel", process: "contacts", enabled: true });
+    await post({ action: "dismiss", memberId: mem });
+    expect(account.record).toHaveBeenCalledTimes(2);
+    expect(account.record).toHaveBeenCalledWith("act_details", "main");
+    (account.record as ReturnType<typeof vi.fn>).mockClear();
+    await post({ action: "switch", group: "intel", process: "bogus", enabled: true });
+    expect(account.record).not.toHaveBeenCalled();
+  });
+
   it("POST rejects an unknown process", async () => {
     expect((await post({ action: "switch", group: "intel", process: "bogus", enabled: true })).status).toBe(400);
     expect((await post({ action: "switch", group: "vip", process: "ask", enabled: true })).status).toBe(400);

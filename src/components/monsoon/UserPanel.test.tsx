@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UserPage } from "@/lib/monsoon/accounts/profile";
 import * as api from "./api";
-import { shortDay } from "./ContactsPanel";
+import { shortDay } from "./labels";
 import { NEW_IMPORT_JOB, type ImportJob } from "./ImportPanel";
 import UserPanel, { EMPTY_USER_DRAFT, type UserDraft } from "./UserPanel";
 

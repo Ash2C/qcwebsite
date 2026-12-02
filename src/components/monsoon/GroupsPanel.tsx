@@ -83,16 +83,19 @@ export default function GroupsPanel({
   }, []);
 
   const estateKey = estate.key;
+  const estateRef = useRef(estateKey);
+  estateRef.current = estateKey;
   const load = useCallback(async () => {
     setLoadFailed(false);
     try {
       const res = await fetchGroups(estateKey);
-      if (!alive.current) return;
+      // A late answer for a CRM that is no longer the one shown is dropped.
+      if (!alive.current || estateRef.current !== estateKey) return;
       if (res.status === 401) return unauthorizedRef.current();
       if (res.status === 200 && res.body && "ready" in res.body) setData(res.body);
       else setLoadFailed(true);
     } catch {
-      if (alive.current) setLoadFailed(true);
+      if (alive.current && estateRef.current === estateKey) setLoadFailed(true);
     }
   }, [estateKey]);
   useEffect(() => {

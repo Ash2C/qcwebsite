@@ -10,7 +10,9 @@ import { loadImportContacts, loadImports, searchContacts, type EstateInfo, type 
 import type { AskViewing } from "./AskPanel";
 import ProfileActions, { type ProfileDraft } from "./ProfileActions";
 import ProfileView, { roleLabel } from "./ProfileView";
-import { stageLabel } from "./labels";
+import { shortDay, stageLabel } from "./labels";
+
+export { shortDay };
 import { card, fieldInput, fieldLabel, secondaryButton } from "./styles";
 
 export type ContactTarget = { memberId?: string; personId?: string; orgId?: string };
@@ -63,13 +65,6 @@ const SORT_WAYS: Record<Exclude<Sort, "recent">, [string, string]> = {
   stage: ["First stage first", "Last stage first"],
 };
 const DUE_WORDS: Partial<Record<string, string>> = { overdue: "overdue", today: "today" };
-
-/** "5 Mar" this year, "5 Mar 2025" otherwise. Takes a YYYY-MM-DD day or an ISO time. */
-export function shortDay(value: string, now: Date = new Date()): string {
-  const d = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T12:00:00`) : new Date(value);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
-}
 
 // The two work lines every row carries: blank fields show as a dash.
 function workLines(hit: SiftHit): { next: string; last: string; overdue: boolean } {

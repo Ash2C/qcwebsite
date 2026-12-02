@@ -3,7 +3,7 @@
 // deletes. On a CRM below schema version 3 the groups do not exist: reads fall back to defaults.
 import type { ClientBase } from "pg";
 import { transaction } from "./ask/actions";
-import { readOnly } from "./ask/queries";
+import { readOnly, type QueryOptions } from "./ask/queries";
 import { DEFAULT_SWITCHES, GROUPS, PROCESSES, type ContactGroup, type GroupProcess, type GroupSwitches, type MoveUp } from "./group-names";
 
 export { DEFAULT_SWITCHES, GROUPS, PROCESSES };
@@ -151,9 +151,9 @@ export async function listMoveUps(db: ClientBase, limit = 20): Promise<{ rows: M
   return { rows: rows.map(toMoveUp), total: rows.length > 0 ? rows[0].total : 0 };
 }
 
-export async function moveUpFor(db: ClientBase, memberId: string): Promise<MoveUp | null> {
+export async function moveUpFor(db: ClientBase, memberId: string, opts?: QueryOptions): Promise<MoveUp | null> {
   if (!(await groupsReady(db))) return null;
-  const rows = await readOnly(db, async () => (await db.query(MOVE_UP_SQL, [memberId, 1])).rows);
+  const rows = await readOnly(db, async () => (await db.query(MOVE_UP_SQL, [memberId, 1])).rows, opts);
   return rows.length > 0 ? toMoveUp(rows[0]) : null;
 }
 

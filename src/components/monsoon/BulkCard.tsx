@@ -2,7 +2,7 @@
 
 import type { BulkGroup } from "@/lib/monsoon/ask/bulk";
 import type { SignedProposal } from "@/lib/monsoon/ask/proposal";
-import { shortDay } from "./ContactsPanel";
+import { shortDay } from "./labels";
 import { stageLabel } from "./labels";
 import { card as cardClass, primaryButton, secondaryButton } from "./styles";
 

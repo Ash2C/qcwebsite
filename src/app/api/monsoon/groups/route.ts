@@ -49,6 +49,8 @@ export async function GET(request: Request) {
   }
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 type Plan =
   | { action: "switch"; group: ContactGroup; process: GroupProcess; enabled: boolean }
   | { action: "dismiss"; memberId: string };
@@ -61,7 +63,7 @@ function plan(b: Record<string, unknown>): Plan | Response {
     return { action: "switch", group: b.group as ContactGroup, process: b.process as GroupProcess, enabled: b.enabled };
   }
   if (b.action === "dismiss") {
-    if (typeof b.memberId !== "string" || b.memberId === "") return bad("Invalid contact");
+    if (typeof b.memberId !== "string" || !UUID_RE.test(b.memberId)) return bad("Invalid contact");
     return { action: "dismiss", memberId: b.memberId };
   }
   return bad("Unknown action");
@@ -93,6 +95,7 @@ export async function POST(request: Request) {
     });
     if (result === null) return NextResponse.json({ error: NOT_READY }, { status: 409 });
     if ("status" in result && result.status === "missing") return NextResponse.json({ error: "That contact is no longer there." }, { status: 404 });
+    await account.record("act_details", estate.key);
     return NextResponse.json(result);
   } catch (err) {
     return unreachable(estate, err);

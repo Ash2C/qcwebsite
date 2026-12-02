@@ -27,8 +27,8 @@ const MAX_STAGE = 60;
  * (`high`, `sort`, `flip` and `stage` apply; `q` does not).
  *
  * `group` is `default` (or missing), `all` or a group name. By default a list shows the groups switched
- * on for Contacts (all of them, with `allShown: true`, when none is); a search shows every group unless
- * a group or `all` was asked for. `groupFilter` answers which groups were kept (null: none filtered, and
+ * on for Contacts (all of them, with `allShown: true`, when none is); a search or an import list shows every group
+ * unless a group or `all` was asked for. `groupFilter` answers which groups were kept (null: none filtered, and
  * always null on a CRM below schema version 3, where `group` has no effect).
  */
 export async function GET(request: Request) {
@@ -53,6 +53,7 @@ export async function GET(request: Request) {
   const askedGroup = (params.get("group") ?? "").trim().toLowerCase();
   const named = GROUPS.find((g) => g === askedGroup);
   const searching = label === "" && q.length >= MIN_QUERY;
+  const importing = label !== "";
 
   try {
     const body = await account.withDb(estate.key, async (db) => {
@@ -62,7 +63,7 @@ export async function GET(request: Request) {
       let allShown = false;
       if (await groupsReady(db)) {
         if (named) groups = [named];
-        else if (askedGroup !== "all" && !searching) {
+        else if (askedGroup !== "all" && !searching && !importing) {
           const on = groupsOn(await readSwitches(db), "contacts");
           if (on.length > 0) groups = on;
           else allShown = true;
