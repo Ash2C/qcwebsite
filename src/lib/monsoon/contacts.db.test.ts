@@ -3,8 +3,8 @@ import type { Client, ClientBase } from "pg";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CUT } from "./ask/queries";
 import { getProfile, recentContacts, searchContacts } from "./contacts";
-import { listMembers, withWork } from "./sift";
-import { testDb } from "./testing/db";
+import { listImported, listMembers, withWork } from "./sift";
+import { makeV2TestDb, testDb } from "./testing/db";
 
 const TODAY = "2026-11-13";
 
@@ -469,5 +469,131 @@ describe.skipIf(!testDb.available)("Contact lookups (real Postgres)", () => {
       await expect(getProfile(failing, { memberId: id.mRaf }, TODAY)).rejects.toThrow("boom");
       await outsideTransaction();
     });
+  });
+
+  describe("contact groups", () => {
+    const setGroup = (member: string, group: string) => db.query("UPDATE members SET contact_group = $1 WHERE id = $2", [group, member]);
+
+    it("recentContacts takes a groups filter and names each row's group", async () => {
+      await setGroup(id.mMiaD, "intel");
+      await setGroup(id.mRaj, "audience");
+      const all = await recentContacts(db);
+      expect(all.map((h) => [h.name, h.member?.group])).toEqual([
+        ["Raj Mehta", "audience"],
+        ["Mia Ditrolio", "intel"],
+        ["Raffles Family Office", "relationship"],
+      ]);
+      expect((await recentContacts(db, { groups: ["relationship"] })).map((h) => h.name)).toEqual(["Raffles Family Office"]);
+      expect((await recentContacts(db, { groups: ["intel", "audience"] })).map((h) => h.name)).toEqual(["Raj Mehta", "Mia Ditrolio"]);
+      expect(await recentContacts(db, { groups: [] })).toEqual([]);
+    });
+
+    it("listMembers takes a groups filter and counts only what matched", async () => {
+      await setGroup(id.mMiaD, "intel");
+      const r = await listMembers(db, { high: false, sort: "recent", today: TODAY, groups: ["relationship"] });
+      expect(r.contacts.map((c) => c.name)).toEqual(["Raj Mehta", "Raffles Family Office"]);
+      expect(r.total).toBe(2);
+      expect(r.contacts[0].member?.group).toBe("relationship");
+      const intel = await listMembers(db, { high: false, sort: "recent", today: TODAY, groups: ["intel"] });
+      expect(intel.contacts.map((c) => c.name)).toEqual(["Mia Ditrolio"]);
+      expect(intel.total).toBe(1);
+    });
+
+    it("listImported takes a groups filter", async () => {
+      await db.query("UPDATE people SET source = 'import:Batch' WHERE id = ANY($1)", [[id.mia, id.miaD]]);
+      await setGroup(id.mMiaD, "intel");
+      const rel = await listImported(db, { label: "Batch", high: false, sort: "recent", today: TODAY, groups: ["relationship"] });
+      expect(rel.contacts.map((c) => c.name)).toEqual(["Mia Chen"]);
+      expect(rel.contacts[0].member?.group).toBe("relationship");
+      const intel = await listImported(db, { label: "Batch", high: false, sort: "recent", today: TODAY, groups: ["intel"] });
+      expect(intel.contacts.map((c) => c.name)).toEqual(["Mia Ditrolio"]);
+    });
+
+    it("search finds an intel contact beyond 30 same-name relationships when group=intel", async () => {
+      for (let i = 0; i < 35; i++) {
+        const pid = randomUUID();
+        await addPerson(pid, `Twin ${String(i).padStart(2, "0")}`, null);
+        await db.query("INSERT INTO members (person_id, role, stage, source) VALUES ($1, 'investor', 'uncontacted', 'test')", [pid]);
+      }
+      const last = randomUUID();
+      await addPerson(last, "Twin Zzz", null);
+      await db.query("INSERT INTO members (person_id, role, stage, source, contact_group) VALUES ($1, 'investor', 'uncontacted', 'test', 'intel')", [last]);
+      expect((await searchContacts(db, "twin")).some((h) => h.name === "Twin Zzz")).toBe(false);
+      const hits = await searchContacts(db, "twin", { groups: ["intel"] });
+      expect(hits.map((h) => h.name)).toEqual(["Twin Zzz"]);
+      expect(hits[0].member?.group).toBe("intel");
+      expect(await searchContacts(db, "twin", { groups: ["audience"] })).toEqual([]);
+    });
+
+    it("search filters high priority and stage before the cap", async () => {
+      for (let i = 0; i < 35; i++) await addPerson(randomUUID(), `Quo ${String(i).padStart(2, "0")}`, null);
+      const late = randomUUID();
+      await addPerson(late, "Quo Zzz", null);
+      await db.query("INSERT INTO members (person_id, role, stage, priority, source) VALUES ($1, 'investor', 'engaged', 'high', 'test')", [late]);
+      expect((await searchContacts(db, "quo", { high: true })).map((h) => h.name)).toEqual(["Quo Zzz"]);
+      expect((await searchContacts(db, "quo", { stage: "engaged" })).map((h) => h.name)).toEqual(["Quo Zzz"]);
+      expect(await searchContacts(db, "quo", { stage: "contacted" })).toEqual([]);
+    });
+
+    it("company membership carries the company member's group", async () => {
+      await setGroup(id.mRaf, "intel");
+      const hits = await searchContacts(db, "mia");
+      const chen = hits.find((h) => h.name === "Mia Chen")!;
+      expect(chen).toMatchObject({ memberOf: "company", member: { memberId: id.mRaf, group: "intel" } });
+      expect(hits.find((h) => h.name === "Mia Ditrolio")!.member?.group).toBe("relationship");
+      expect((await searchContacts(db, "mia", { groups: ["relationship"] })).map((h) => h.name)).toEqual(["Mia Ditrolio"]);
+      expect((await searchContacts(db, "mia", { groups: ["intel"] })).map((h) => h.name)).toEqual(["Mia Chen"]);
+      const company = (await searchContacts(db, "raffles", { groups: ["intel"] })).map((h) => h.name);
+      expect(company).toEqual(["Raffles Family Office", "Lauren Ho", "Mia Chen"]);
+    });
+
+    it("getProfile names the group and the move-up flag", async () => {
+      expect(await getProfile(db, { memberId: id.mRaf }, TODAY)).toMatchObject({ group: "relationship", moveUp: null });
+      await setGroup(id.mMiaD, "intel");
+      await touch(id.mMiaD, ago(1), "meeting", "Lunch");
+      const p = await getProfile(db, { personId: id.miaD }, TODAY);
+      expect(p).toMatchObject({ group: "intel", member: { group: "intel" }, moveUp: { memberId: id.mMiaD, group: "intel", reason: "meeting" } });
+      await outsideTransaction();
+      expect(await getProfile(db, { personId: id.lauren }, TODAY)).toMatchObject({ group: "relationship", moveUp: null });
+      expect(await getProfile(db, { personId: id.raj }, TODAY)).toMatchObject({ group: "relationship" });
+      expect(await getProfile(db, { personId: id.jamia }, TODAY)).toMatchObject({ group: null, moveUp: null, member: null });
+    });
+  });
+});
+
+describe.skipIf(!testDb.available)("Contact lookups on a CRM below schema version 3 (real Postgres)", () => {
+  const v2 = makeV2TestDb("contacts_v2");
+  let db: Client;
+  const orgId = randomUUID();
+  const personId = randomUUID();
+  const memberId = randomUUID();
+  const lonely = randomUUID();
+
+  beforeEach(async () => {
+    await v2.reset();
+    db = await v2.connect();
+    await db.query("INSERT INTO orgs (id, name, name_key, source) VALUES ($1, 'Vee Capital', 'vee capital', 'test')", [orgId]);
+    await db.query("INSERT INTO people (id, org_id, name, name_key, source) VALUES ($1, $2, 'Vee Chen', 'vee chen', 'test')", [personId, orgId]);
+    await db.query("INSERT INTO people (id, name, name_key, source) VALUES ($1, 'Vee Lone', 'vee lone', 'test')", [lonely]);
+    await db.query("INSERT INTO members (id, org_id, role, stage, priority, source) VALUES ($1, $2, 'investor', 'engaged', 'high', 'test')", [memberId, orgId]);
+  });
+  afterEach(async () => {
+    await db.end();
+  });
+
+  it("v2 CRM: list, search and profile unchanged, with no group anywhere", async () => {
+    const hits = await searchContacts(db, "vee", { groups: ["relationship"] });
+    expect(hits.map((h) => h.name)).toEqual(["Vee Capital", "Vee Chen", "Vee Lone"]);
+    expect(hits[1].member).toEqual({ memberId, memberKind: "company", role: "investor", stage: "engaged" });
+    expect((await searchContacts(db, "vee", { high: true })).map((h) => h.name)).toEqual(["Vee Capital", "Vee Chen"]);
+    const recent = await recentContacts(db, { groups: ["relationship"] });
+    expect(recent.map((h) => h.name)).toEqual(["Vee Capital"]);
+    expect(recent[0].member).toEqual({ memberId, memberKind: "company", role: "investor", stage: "engaged" });
+    const list = await listMembers(db, { high: false, sort: "recent", today: TODAY, groups: ["relationship"] });
+    expect(list.contacts.map((c) => c.name)).toEqual(["Vee Capital"]);
+    expect(list.contacts[0].member).not.toHaveProperty("group");
+    const p = await getProfile(db, { memberId }, TODAY);
+    expect(p).toMatchObject({ group: null, moveUp: null });
+    expect(p?.member).not.toHaveProperty("group");
   });
 });

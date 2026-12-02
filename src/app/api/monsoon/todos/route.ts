@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { Client } from "pg";
 import { requireAccount } from "@/lib/monsoon/accounts/account";
 import { readJson } from "@/lib/monsoon/body";
+import { groupsOn, groupsReady, readSwitches } from "@/lib/monsoon/groups";
 import { listNudges, snoozeNudge } from "@/lib/monsoon/nudges";
 import { ensureOwner } from "@/lib/monsoon/owners";
 import { resolveToday } from "@/lib/monsoon/today";
@@ -88,7 +89,9 @@ export async function GET(request: Request) {
       if (!(await todosReady(db))) return { ready: false as const };
       const { open, done } = await listTodos(db, viewer, today, member !== null ? { memberId: member } : undefined);
       if (member !== null) return { ready: true as const, open, done };
-      return { ready: true as const, open, done, nudges: await listNudges(db, viewer, today, { limit }) };
+      // Only the groups switched on for nudges; below schema version 3 there are no groups.
+      const groups = (await groupsReady(db)) ? groupsOn(await readSwitches(db), "nudges") : undefined;
+      return { ready: true as const, open, done, nudges: await listNudges(db, viewer, today, { limit, ...(groups ? { groups } : {}) }) };
     });
     return NextResponse.json(body);
   } catch (err) {

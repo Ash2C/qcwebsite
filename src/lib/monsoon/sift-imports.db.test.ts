@@ -81,7 +81,7 @@ describe.skipIf(!testDb.available)("the Imports filter (real Postgres)", () => {
     expect(cara.work).toMatchObject({ priority: null, nextAction: null, lastKind: null, lastAt: null, stageOrd: 0 });
     const bea = contacts[2];
     expect(bea).toMatchObject({ company: "Northwind", memberOf: "company" });
-    expect(bea.member).toEqual({ memberId: northwind, memberKind: "company", role: "introducer", stage: "engaged" });
+    expect(bea.member).toEqual({ memberId: northwind, memberKind: "company", role: "introducer", stage: "engaged", group: "relationship" });
     expect(bea.work).toMatchObject({ stageOrd: 2, lastKind: null });
   });
 
@@ -135,6 +135,7 @@ describe.skipIf(!testDb.available)("the Imports filter (real Postgres)", () => {
       (db as unknown as { query: unknown }).query = orig;
     }
     expect(seen.filter((s) => s === "BEGIN TRANSACTION READ ONLY")).toHaveLength(2);
-    expect(seen).toHaveLength(8);
+    // listImported first asks whether the CRM has groups (one plain query, outside the read-only transaction).
+    expect(seen).toHaveLength(9);
   });
 });

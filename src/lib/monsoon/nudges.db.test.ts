@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { testDb } from "./testing/db";
+import { makeV2TestDb, testDb } from "./testing/db";
 import { listNudges, snoozeNudge, NUDGE_PAGE, QUIET_DAYS, SNOOZE_DAYS } from "./nudges";
 import type { Viewer } from "./todos";
 
@@ -272,5 +272,59 @@ describe.skipIf(!testDb.available)("Nudges (real Postgres)", () => {
     expect(pat.contact.lastAction).toEqual({ kind: "email", at: `${day(-3)}T12:00:00.000Z` });
     const acme = n.noNextStep.find((x) => x.contact.name === "Acme Capital")!;
     expect(acme.contact).toMatchObject({ memberKind: "company", company: null, personId: null, orgId: oid });
+  });
+
+  it("nudges skip intel members past the first stage", async () => {
+    const rel = await member("Rel Person", { stage: "engaged" });
+    const intel = await member("Intel Person", { stage: "engaged", priority: "high" });
+    await db.query("UPDATE members SET contact_group = 'intel' WHERE id = $1", [intel]);
+    expect(rel).not.toBe(intel);
+    const everyone = await listNudges(db, VF, TODAY);
+    expect(names(everyone.noNextStep).sort()).toEqual(["Intel Person", "Rel Person"]);
+    const filtered = await listNudges(db, VF, TODAY, { groups: ["relationship"] });
+    expect(names(filtered.noNextStep)).toEqual(["Rel Person"]);
+    expect(filtered.noNextStepTotal).toBe(1);
+    expect(names((await listNudges(db, VF, TODAY, { groups: ["intel"] })).noNextStep)).toEqual(["Intel Person"]);
+    const none = await listNudges(db, VF, TODAY, { groups: [] });
+    expect(none).toMatchObject({ noNextStep: [], quiet: [], noNextStepTotal: 0, quietTotal: 0 });
+  });
+
+  it("the groups filter applies to the quiet list too", async () => {
+    const a = await member("Quiet Rel", { stage: "contacted", priority: "high" });
+    const b = await member("Quiet Intel", { stage: "contacted", priority: "high" });
+    await openTodo(a);
+    await openTodo(b);
+    await touch(a, "email", `${day(-40)}T12:00:00Z`);
+    await touch(b, "email", `${day(-40)}T12:00:00Z`);
+    await db.query("UPDATE members SET contact_group = 'intel' WHERE id = $1", [b]);
+    expect(names((await listNudges(db, VF, TODAY)).quiet).sort()).toEqual(["Quiet Intel", "Quiet Rel"]);
+    const r = await listNudges(db, VF, TODAY, { groups: ["relationship"] });
+    expect(names(r.quiet)).toEqual(["Quiet Rel"]);
+    expect(r.quietTotal).toBe(1);
+  });
+});
+
+describe.skipIf(!testDb.available)("Nudges on a CRM below schema version 3 (real Postgres)", () => {
+  const v2 = makeV2TestDb("nudges_v2");
+  const names = (rows: { contact: { name: string } }[]) => rows.map((n) => n.contact.name);
+  let db: Client;
+  beforeEach(async () => {
+    await v2.reset();
+    db = await v2.connect();
+  });
+  afterEach(async () => {
+    await db.end();
+  });
+
+  it("v2 CRM: list, search and nudges unchanged", async () => {
+    const pid = randomUUID();
+    await db.query("INSERT INTO people (id, name, name_key, source) VALUES ($1, 'Old Timer', 'old timer', 'test')", [pid]);
+    await db.query(
+      "INSERT INTO members (person_id, role, stage, owner, source, created_at) VALUES ($1, 'investor', 'engaged', 'VF', 'test', $2::timestamptz)",
+      [pid, `${day(-1)}T12:00:00Z`],
+    );
+    const n = await listNudges(db, VF, TODAY);
+    expect(names(n.noNextStep)).toEqual(["Old Timer"]);
+    expect(names((await listNudges(db, VF, TODAY, { limit: 5 })).noNextStep)).toEqual(["Old Timer"]);
   });
 });

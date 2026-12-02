@@ -15,6 +15,7 @@ import type { ClientBase } from "pg";
 import { GMAIL_TOOL_NAMES, type GmailAsk } from "../gmail/ask-tools";
 import { DETAIL_LABELS, proposeDetails, type DetailInput } from "../details";
 import { GRANOLA_TIMEOUT_MS, getGranolaNote, searchGranolaNotes, searchGranolaTranscripts, type GranolaFailure } from "../granola/client";
+import { groupsOn, groupsReady, readSwitches } from "../groups";
 import { listNudges, type Nudge } from "../nudges";
 import { readSubject } from "../research-subject";
 import { listTodos, type TodoContact, type Viewer } from "../todos";
@@ -650,7 +651,9 @@ async function todoTool(ctx: ToolContext, viewer: Viewer, name: string, a: Recor
       });
     }
     case "list_nudges": {
-      const r = await listNudges(db, viewer, today, opts);
+      // Only the groups switched on for nudges; below schema version 3 there are no groups.
+      const groups = (await groupsReady(db)) ? groupsOn(await readSwitches(db), "nudges") : undefined;
+      const r = await listNudges(db, viewer, today, groups ? { ...opts, groups } : opts);
       return read({
         noNextStep: slim(r.noNextStep.map(nudgeRow)),
         quiet: slim(r.quiet.map(nudgeRow)),

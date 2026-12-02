@@ -115,6 +115,23 @@ describe.skipIf(!testDb.available)("the Contacts list beyond 2,000 pipeline entr
     expect(await top("recent", false, { stage: "' OR '1'='1" })).toEqual({ names: [], shown: 0, total: 0 });
   });
 
+  it("a groups filter cuts before the 100-row limit and counts only what matched", async () => {
+    await db.query("UPDATE members SET contact_group = 'intel' WHERE person_id IN (SELECT id FROM people WHERE name IN ('P 2150', 'P 0001'))");
+    try {
+      const rel = await listMembers(db, { high: false, sort: "next", today: TODAY, groups: ["relationship"] });
+      expect(rel.total).toBe(PEOPLE + 1 - 2);
+      expect(rel.contacts).toHaveLength(100);
+      expect(rel.contacts.some((c) => c.name === "P 2150")).toBe(false);
+      expect(rel.contacts[0].name).toBe("P 2140");
+      const intel = await listMembers(db, { high: false, sort: "next", today: TODAY, groups: ["intel"] });
+      expect(intel.contacts.map((c) => c.name)).toEqual(["P 2150", "P 0001"]);
+      expect(intel.total).toBe(2);
+      expect(intel.contacts.every((c) => c.member?.group === "intel")).toBe(true);
+    } finally {
+      await db.query("UPDATE members SET contact_group = 'relationship'");
+    }
+  });
+
   it("lists the stages in pipeline order with their labels", async () => {
     const stages = await listStages(db);
     expect(stages.map((s) => s.key).slice(0, 3)).toEqual(["uncontacted", "contacted", "engaged"]);

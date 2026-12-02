@@ -3,6 +3,7 @@
 // members.nudge_after column the snooze sets. Nothing here deletes.
 import type { ClientBase } from "pg";
 import { actionTouches, readOnly, type QueryOptions } from "./ask/queries";
+import type { ContactGroup } from "./group-names";
 import { contactFromRow, type TodoContact, type Viewer } from "./todos";
 
 export const NUDGE_PAGE = 10;
@@ -16,7 +17,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 // Parameters: $1 today, $2 solo, $3 owner key, $4 high days, $5 medium days. Days are whole UTC
 // calendar days, from the day of the newest real contact (else the day the contact was added).
-const CANDIDATES = `
+// With a group filter, $7 is the groups to keep (text[]); below schema version 3 there is no filter.
+const candidates = (grouped: boolean) => `
   WITH base AS (
     SELECT m.id AS member_id, m.person_id, m.org_id, m.stage, s.ord, s.label AS stage_label, m.priority,
            CASE WHEN m.person_id IS NOT NULL THEN 'person' ELSE 'company' END AS kind,
@@ -35,7 +37,7 @@ const CANDIDATES = `
       ) lt ON true
      WHERE NOT s.terminal
        AND (m.nudge_after IS NULL OR m.nudge_after <= $1::date)
-       AND ($2::boolean OR m.owner = $3)
+       AND ($2::boolean OR m.owner = $3)${grouped ? "\n       AND m.contact_group = ANY($7::text[])" : ""}
   ), flagged AS (
     SELECT *,
            (no_todo AND (ord > (SELECT min(ord) FROM stages) OR priority = 'high')) AS needs_step,
@@ -52,13 +54,14 @@ async function page(
   which: "no_next_step" | "quiet",
   params: unknown[],
   limit: number,
+  groups?: ContactGroup[],
 ): Promise<{ rows: Nudge[]; total: number }> {
   const filter = which === "no_next_step" ? "needs_step" : "is_quiet AND NOT needs_step";
   // LIMIT 0 would hide the total, so ask for at least one row and trim.
   const r = await db.query(
-    `${CANDIDATES}
+    `${candidates(groups !== undefined)}
      SELECT *, count(*) OVER ()::int AS total FROM flagged WHERE ${filter} ${ORDER} LIMIT $6::int`,
-    [...params, Math.max(limit, 1)],
+    [...params, Math.max(limit, 1), ...(groups !== undefined ? [groups] : [])],
   );
   const shown = r.rows.slice(0, limit);
   const touches = await actionTouches(db, shown.map((row) => row.member_id as string));
@@ -76,12 +79,14 @@ async function page(
  * The two nudge lists for the viewer's contacts (every contact when solo): contacts with no open
  * to-do, and important contacts with no real contact for a while. A contact in both lists is in
  * the first only. Each list is cut to `limit` rows (default 10); the totals count them all.
+ * `groups` keeps only members of those contact groups (an empty list keeps none); leave it out below
+ * schema version 3, where the groups do not exist.
  */
 export function listNudges(
   db: ClientBase,
   viewer: Viewer,
   today: string,
-  opts?: QueryOptions & { limit?: number },
+  opts?: QueryOptions & { limit?: number; groups?: ContactGroup[] },
 ): Promise<Nudges> {
   const wanted = opts?.limit;
   const limit = typeof wanted === "number" && Number.isFinite(wanted) ? Math.max(0, Math.trunc(wanted)) : NUDGE_PAGE;
@@ -89,8 +94,8 @@ export function listNudges(
   return readOnly(
     db,
     async () => {
-      const first = await page(db, "no_next_step", params, limit);
-      const second = await page(db, "quiet", params, limit);
+      const first = await page(db, "no_next_step", params, limit, opts?.groups);
+      const second = await page(db, "quiet", params, limit, opts?.groups);
       return { noNextStep: first.rows, quiet: second.rows, noNextStepTotal: first.total, quietTotal: second.total };
     },
     opts,

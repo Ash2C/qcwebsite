@@ -3,6 +3,8 @@
 import type { ClientBase } from "pg";
 import { readOnly, type QueryOptions } from "./ask/queries";
 import type { ContactHit } from "./contacts";
+import type { ContactGroup } from "./group-names";
+import { groupsReady } from "./groups";
 import { RECENT_AT_SQL } from "./import/entries";
 import { actionLabel, dueBucket, type DueBucket } from "./rules";
 
@@ -128,18 +130,21 @@ export function withWork(db: ClientBase, hits: ContactHit[], today: string, opts
  * and only those in one stage, in the given order (`flip` reverses it). At most 100 rows, the first 100 of that order however many there are;
  * `total` counts all that matched.
  */
-export function listMembers(
+export async function listMembers(
   db: ClientBase,
-  o: { high: boolean; sort: Sort; today: string; flip?: boolean; stage?: string },
+  o: { high: boolean; sort: Sort; today: string; flip?: boolean; stage?: string; groups?: ContactGroup[] },
   opts?: QueryOptions,
 ): Promise<{ contacts: SiftHit[]; total: number }> {
+  // Before the read-only transaction: the groups do not exist below schema version 3.
+  const ready = await groupsReady(db);
+  const groups = ready ? o.groups : undefined;
   return readOnly(
     db,
     async () => {
       const r = await db.query(
         `SELECT m.id AS mid, m.role, m.stage, m.person_id, m.org_id AS member_org_id,
                 p.name AS person_name, p.title, p.email, p.org_id AS person_org_id,
-                po.name AS company, o.name AS org_name,
+                po.name AS company, o.name AS org_name,${ready ? " m.contact_group AS grp," : ""}
                 count(*) OVER () AS total,
                 ${WORK_COLUMNS}
            FROM members m
@@ -148,10 +153,10 @@ export function listMembers(
            LEFT JOIN orgs po ON po.id = p.org_id
            LEFT JOIN orgs o ON o.id = m.org_id
           WHERE ($1::boolean IS NOT TRUE OR m.priority = 'high')
-            AND ($2::text IS NULL OR m.stage = $2)
+            AND ($2::text IS NULL OR m.stage = $2)${groups ? "\n            AND m.contact_group = ANY($3::text[])" : ""}
           ORDER BY ${orderSql(o.sort, o.flip === true)}, ${BY_NAME_SQL}
           LIMIT ${LIST_MAX}`,
-        [o.high, o.stage ?? null],
+        groups ? [o.high, o.stage ?? null, groups] : [o.high, o.stage ?? null],
       );
       const hits = r.rows.map((x): SiftHit => {
         const person = x.person_id !== null;
@@ -163,7 +168,13 @@ export function listMembers(
           title: person ? x.title : null,
           company: person ? x.company : null,
           email: person ? x.email : null,
-          member: { memberId: x.mid, memberKind: person ? "person" : "company", role: x.role, stage: x.stage },
+          member: {
+            memberId: x.mid,
+            memberKind: person ? "person" : "company",
+            role: x.role,
+            stage: x.stage,
+            ...(ready ? { group: x.grp as ContactGroup } : {}),
+          },
           memberOf: "self",
           work: toWork(x, o.today),
         };
@@ -230,18 +241,21 @@ export function listImports(db: ClientBase, opts?: QueryOptions): Promise<Import
  * pipeline entry: their own, else their company's. Optionally only the high-priority ones and only
  * those in one stage, in the given order (`flip` reverses it). At most 100 rows; `total` counts all that matched.
  */
-export function listImported(
+export async function listImported(
   db: ClientBase,
-  o: { label: string; high: boolean; sort: Sort; today: string; flip?: boolean; stage?: string },
+  o: { label: string; high: boolean; sort: Sort; today: string; flip?: boolean; stage?: string; groups?: ContactGroup[] },
   opts?: QueryOptions,
 ): Promise<{ contacts: SiftHit[]; total: number }> {
-  if (o.label === "") return Promise.resolve({ contacts: [], total: 0 });
+  if (o.label === "") return { contacts: [], total: 0 };
+  // Before the read-only transaction: the groups do not exist below schema version 3.
+  const ready = await groupsReady(db);
+  const groups = ready ? o.groups : undefined;
   return readOnly(
     db,
     async () => {
       const r = await db.query(
         `SELECT p.id AS person_id, p.name, p.title, p.email, p.org_id, po.name AS company,
-                own.id AS own_id, m.id AS mid, m.role, m.stage,
+                own.id AS own_id, m.id AS mid, m.role, m.stage,${ready ? " m.contact_group AS grp," : ""}
                 ${WORK_COLUMNS}
            FROM people p
            LEFT JOIN orgs po ON po.id = p.org_id
@@ -255,9 +269,9 @@ export function listImported(
               ORDER BY t.at DESC LIMIT 1
            ) la ON true
           WHERE p.source = $1 AND ($2::boolean IS NOT TRUE OR m.priority = 'high')
-            AND ($3::text IS NULL OR m.stage = $3)
+            AND ($3::text IS NULL OR m.stage = $3)${groups ? "\n            AND m.contact_group = ANY($4::text[])" : ""}
           LIMIT ${IMPORTED_MAX}`,
-        [IMPORT_PREFIX + o.label, o.high, o.stage ?? null],
+        groups ? [IMPORT_PREFIX + o.label, o.high, o.stage ?? null, groups] : [IMPORT_PREFIX + o.label, o.high, o.stage ?? null],
       );
       const hits = r.rows.map((x): SiftHit => {
         const memberKind = x.own_id !== null ? "person" : "company";
@@ -269,7 +283,10 @@ export function listImported(
           title: x.title,
           company: x.company,
           email: x.email,
-          member: x.mid === null ? null : { memberId: x.mid, memberKind, role: x.role, stage: x.stage },
+          member:
+            x.mid === null
+              ? null
+              : { memberId: x.mid, memberKind, role: x.role, stage: x.stage, ...(ready ? { group: x.grp as ContactGroup } : {}) },
           memberOf: x.mid === null ? null : x.own_id !== null ? "self" : "company",
           work: x.mid === null ? null : toWork(x, o.today),
         };

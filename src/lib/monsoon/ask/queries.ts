@@ -3,10 +3,12 @@
 // timeout, uses unnamed statements only (safe on a transaction-mode pooler), and leaves the
 // connection outside a transaction whether it returns or throws.
 import type { ClientBase } from "pg";
+import type { ContactGroup } from "../group-names";
 import { actionLabel, dueBucket, lastAction, type DueBucket } from "../rules";
 
 export type MemberKind = "person" | "company";
-export type MemberRef = { memberId: string; memberKind: MemberKind; role: string; stage: string };
+/** `group` is the contact group of the membership shown; absent on a CRM below schema version 3. */
+export type MemberRef = { memberId: string; memberKind: MemberKind; role: string; stage: string; group?: ContactGroup };
 export type Vocabulary = {
   stages: { key: string; label: string; ord: number; terminal: boolean }[];
   roles: { key: string; label: string }[];

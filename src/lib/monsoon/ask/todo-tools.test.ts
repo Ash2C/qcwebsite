@@ -5,6 +5,8 @@ const { t } = vi.hoisted(() => ({ t: { listTodos: vi.fn() } }));
 vi.mock("../todos", async (orig) => ({ ...(await orig<typeof import("../todos")>()), ...t }));
 const { n } = vi.hoisted(() => ({ n: { listNudges: vi.fn() } }));
 vi.mock("../nudges", () => n);
+// The fake db has no schema_migrations: report a CRM below version 3, so no group filter is asked for.
+vi.mock("../groups", () => ({ groupsReady: async () => false, readSwitches: async () => ({}), groupsOn: () => [] }));
 const { a } = vi.hoisted(() => ({ a: { resolve: vi.fn(), proposeNote: vi.fn(), proposeStage: vi.fn() } }));
 vi.mock("./actions", () => a);
 const { p } = vi.hoisted(() => ({
