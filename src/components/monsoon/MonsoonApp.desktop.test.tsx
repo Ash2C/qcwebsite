@@ -27,6 +27,7 @@ vi.mock("./api", () => ({
   saveClaudeKey: vi.fn(),
   testClaudeKey: vi.fn(),
   loadUserPage: vi.fn(),
+  fetchGroups: vi.fn(),
   saveUserPage: vi.fn(),
   addUserNote: vi.fn(),
   loadGranolaKey: vi.fn(),
@@ -168,6 +169,31 @@ describe("the desktop layout", () => {
     await user.click(within(header()).getByRole("button", { name: "Capture" }));
     expect(await within(left()).findByRole("button", { name: "Save" })).toBeInTheDocument();
     expect(within(pane()).getByRole("textbox", { name: "Your question" })).toBeInTheDocument();
+  });
+
+  it("menu item opens the screen", async () => {
+    const user = userEvent.setup();
+    m.fetchGroups.mockResolvedValue({
+      status: 200,
+      body: {
+        ready: true,
+        counts: { relationship: 5, intel: 1, audience: 2 },
+        switches: {
+          relationship: { contacts: true, nudges: true, ask: true, email_log: true },
+          intel: { contacts: false, nudges: false, ask: false, email_log: true },
+          audience: { contacts: false, nudges: false, ask: false, email_log: true },
+        },
+        moveUps: [],
+        moveUpTotal: 0,
+      },
+    } as never);
+    render(<MonsoonApp />);
+    await ready();
+    await user.click(within(header()).getByRole("button", { name: "Dana Lee" }));
+    await user.click(screen.getByRole("menuitem", { name: "Groups" }));
+    expect(await within(left()).findByRole("heading", { name: "Groups — Traxo" })).toBeInTheDocument();
+    await user.click(within(header()).getByRole("button", { name: "Capture" }));
+    expect(await within(left()).findByRole("button", { name: "Save" })).toBeInTheDocument();
   });
 
   it("while Ask is answering, the other header tabs, the CRM select and the name menu are disabled", async () => {

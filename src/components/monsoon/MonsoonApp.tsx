@@ -5,6 +5,7 @@ import ClaudeChip from "./ClaudeChip";
 import ClaudeKeyPanel from "./ClaudeKeyPanel";
 import { nextChipStatus, onClaudeStatus, type ClaudeChipStatus } from "./claudeStatus";
 import UpdateBanner from "./UpdateBanner";
+import GroupsPanel from "./GroupsPanel";
 import UserPanel, { EMPTY_USER_DRAFT, type UserDraft } from "./UserPanel";
 import type { ImportJob, ImportJobChange } from "./ImportPanel";
 import MonsoonLoader from "./MonsoonLoader";
@@ -146,6 +147,8 @@ export default function MonsoonApp() {
   // here so they survive the passcode screen. They belong to one person: when someone else signs in
   // on this phone, the page is closed and the draft dropped.
   const [userOpen, setUserOpen] = useState(false);
+  // The Groups screen (counts, switches, move-up flags) for the CRM in use.
+  const [groupsOpen, setGroupsOpen] = useState(false);
   const [userDraft, setUserDraft] = useState<UserDraft>(EMPTY_USER_DRAFT);
   // A contact import opened from that page: the file's rows and how far the import has got. It lives
   // here so an import interrupted by the passcode screen carries on after signing in. It belongs to
@@ -1111,10 +1114,11 @@ export default function MonsoonApp() {
   const headerBusy = busy || batchRunning || askBusy || profileBusy || pageWriting;
   const desktopHeader = wide ? (
     <DesktopHeader
-      mode={keyOpen || userOpen ? null : mode}
+      mode={keyOpen || userOpen || groupsOpen ? null : mode}
       onMode={(m: Mode) => {
         setKeyOpen(false);
         setUserOpen(false);
+        setGroupsOpen(false);
         // Contacts chosen while a contact is open: back to the list, with its search and filters.
         if (m === "contacts" && mode === "contacts") setContacts((c) => withOpen(c, null));
         setMode(m);
@@ -1127,23 +1131,25 @@ export default function MonsoonApp() {
         if (e) chooseEstate(e);
       }}
       estateDisabled={batchStarted || tidying || reading || batchRunning || askBusy || profileBusy || pageWriting}
-      chip={<ClaudeChip status={claude} disabled={headerBusy} onClick={() => { setUserOpen(false); setKeyOpen(true); }} />}
+      chip={<ClaudeChip status={claude} disabled={headerBusy} onClick={() => { setUserOpen(false); setGroupsOpen(false); setKeyOpen(true); }} />}
       personName={personName}
       menu={[
         ...(estate?.available
           ? [
-              { label: "Your page", onSelect: () => { setKeyOpen(false); setUserOpen(true); } },
+              { label: "Your page", onSelect: () => { setKeyOpen(false); setGroupsOpen(false); setUserOpen(true); } },
+              { label: "Groups", onSelect: () => { setKeyOpen(false); setUserOpen(false); setGroupsOpen(true); } },
               {
                 label: "Import contacts",
                 onSelect: () => {
                   setKeyOpen(false);
+                  setGroupsOpen(false);
                   setUserOpen(true);
                   setImportJob(keepOrStartImport);
                 },
               },
             ]
           : []),
-        { label: "Claude key", onSelect: () => { setUserOpen(false); setKeyOpen(true); } },
+        { label: "Claude key", onSelect: () => { setUserOpen(false); setGroupsOpen(false); setKeyOpen(true); } },
       ]}
       menuDisabled={headerBusy}
     />
@@ -1182,6 +1188,15 @@ export default function MonsoonApp() {
           }}
           onStatus={setClaude}
         />
+      </main>,
+    );
+  }
+
+  // The Groups screen, for the CRM in use. A 401 keeps it open: it is there again after sign-in.
+  if (groupsOpen && !keyOpen && !userOpen && estate?.available) {
+    return frame(
+      <main className={mainClass}>
+        <GroupsPanel estate={estate} onBack={() => setGroupsOpen(false)} onUnauthorized={() => setPhase("locked")} />
       </main>,
     );
   }
