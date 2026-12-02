@@ -1193,7 +1193,8 @@ export default function MonsoonApp() {
   }
 
   // The Groups screen, for the CRM in use. A 401 keeps it open: it is there again after sign-in.
-  if (groupsOpen && !keyOpen && !userOpen && estate?.available) {
+  // Opened from Your page (the phone's way in), it stands over that page, and Back returns to it.
+  if (groupsOpen && !keyOpen && estate?.available) {
     return frame(
       <main className={mainClass}>
         <GroupsPanel key={estate.key} estate={estate} onBack={() => setGroupsOpen(false)} onUnauthorized={() => setPhase("locked")} />
@@ -1214,6 +1215,7 @@ export default function MonsoonApp() {
           onBack={() => setUserOpen(false)}
           onUnauthorized={() => setPhase("locked")}
           onName={setPersonName}
+          onGroups={() => setGroupsOpen(true)}
         />
       </main>,
     );

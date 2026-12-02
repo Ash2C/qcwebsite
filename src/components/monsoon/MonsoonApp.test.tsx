@@ -42,6 +42,7 @@ vi.mock("./api", () => ({
   loadImportContacts: vi.fn(),
   loadTodos: vi.fn(),
   todoAction: vi.fn(),
+  fetchGroups: vi.fn(),
 }));
 vi.mock("./image", () => ({
   downsizeImage: vi.fn(),
@@ -3026,6 +3027,32 @@ describe("Importing contacts", () => {
     await user.click(await screen.findByRole("button", { name: "Import contacts" }));
     expect(await screen.findByRole("heading", { name: "Import contacts" })).toBeInTheDocument();
     expect(screen.getByText(/The contacts go into Traxo\./)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("heading", { name: "Your page" })).toBeInTheDocument();
+  });
+
+  it("Groups opens from Your page (the phone's way in), and Back returns to Your page", async () => {
+    const user = userEvent.setup();
+    m.fetchGroups.mockResolvedValue({
+      status: 200,
+      body: {
+        ready: true,
+        counts: { relationship: 5, intel: 1, audience: 2 },
+        switches: {
+          relationship: { contacts: true, nudges: true, ask: true, email_log: true },
+          intel: { contacts: false, nudges: false, ask: false, email_log: true },
+          audience: { contacts: false, nudges: false, ask: false, email_log: true },
+        },
+        moveUps: [],
+        moveUpTotal: 0,
+      },
+    } as never);
+    render(<MonsoonApp />);
+    await ready();
+    await user.click(await screen.findByRole("button", { name: "Dana Lee, your page" }));
+    await user.click(await screen.findByRole("button", { name: "Groups" }));
+    expect(await screen.findByRole("heading", { name: "Groups — Traxo" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Your page" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Back" }));
     expect(await screen.findByRole("heading", { name: "Your page" })).toBeInTheDocument();
   });

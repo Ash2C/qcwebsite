@@ -611,6 +611,11 @@ describe("UserPanel", () => {
       expect(m.loadUserPage).toHaveBeenCalledTimes(1);
     });
 
+    it("has no Groups row unless the app passes a way to open it", async () => {
+      await view();
+      expect(screen.queryByRole("button", { name: "Groups" })).toBeNull();
+    });
+
     it("the row is off while a save is away", async () => {
       const user = userEvent.setup();
       await view();

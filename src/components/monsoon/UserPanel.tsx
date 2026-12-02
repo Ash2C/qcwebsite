@@ -70,6 +70,7 @@ export default function UserPanel({
   onBack,
   onUnauthorized,
   onName,
+  onGroups,
 }: {
   /** The CRM the work fields and the notes belong to. */
   estate: EstateInfo;
@@ -85,6 +86,8 @@ export default function UserPanel({
   onUnauthorized: () => void;
   /** Told the name on file after a save, so the header agrees at once. */
   onName: (name: string) => void;
+  /** Opens the Groups screen for this CRM: the phone's way in (the desktop also has it in the header menu). */
+  onGroups?: () => void;
 }) {
   const [page, setPage] = useState<UserPage | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -441,7 +444,7 @@ export default function UserPanel({
             <h3 id="user-import" className={sectionTitle}>
               Contacts in {estate.label}
             </h3>
-            <div className={`${card} overflow-hidden`}>
+            <div className={`${card} divide-y divide-neutral-200 overflow-hidden dark:divide-white/10`}>
               <button
                 type="button"
                 onClick={() => onImportJob({ ...NEW_IMPORT_JOB })}
@@ -453,6 +456,19 @@ export default function UserPanel({
                   {chevron}
                 </span>
               </button>
+              {onGroups && (
+                <button
+                  type="button"
+                  onClick={onGroups}
+                  disabled={saving || adding}
+                  className={`${rowLook} active:bg-neutral-100 disabled:opacity-50 dark:active:bg-white/10`}
+                >
+                  <span className="font-medium">Groups</span>
+                  <span aria-hidden="true" className={rowState}>
+                    {chevron}
+                  </span>
+                </button>
+              )}
             </div>
           </section>
 
