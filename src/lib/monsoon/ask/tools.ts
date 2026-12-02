@@ -15,6 +15,7 @@ import type { ClientBase } from "pg";
 import { GMAIL_TOOL_NAMES, type GmailAsk } from "../gmail/ask-tools";
 import { DETAIL_LABELS, proposeDetails, type DetailInput } from "../details";
 import { GRANOLA_TIMEOUT_MS, getGranolaNote, searchGranolaNotes, searchGranolaTranscripts, type GranolaFailure } from "../granola/client";
+import { GROUPS, type ContactGroup, type GroupSwitches } from "../group-names";
 import { groupsOn, groupsReady, readSwitches } from "../groups";
 import { listNudges, type Nudge } from "../nudges";
 import { readSubject } from "../research-subject";
@@ -67,6 +68,8 @@ export type ToolContext = {
   todos?: { viewer: Viewer };
   /** Set only for a request from the desktop layout; without it the show tools do not exist. */
   show?: boolean;
+  /** The group switches, read once per request; absent on a CRM below schema version 3 (no groups). */
+  switches?: GroupSwitches;
   /** Set only for the Gmail owner with a link for this pipeline; without it the email tools do not exist. */
   gmail?: GmailAsk;
 };
@@ -88,6 +91,11 @@ const TODO_DUE = ["overdue", "today", "week", "later", "undated"];
 export const MAX_RESULT_CHARS = 24_000;
 // What list_todos fills with rows: well under the limit, leaving room for the totals and the note.
 const TODO_BUDGET = MAX_RESULT_CHARS - 5_000;
+const GROUP_PROP: Prop = {
+  type: "string",
+  description: "Which contact group to cover: relationship, intel, audience, or all. Leave it out for the groups switched on for Ask.",
+  enum: [...GROUPS, "all"],
+};
 const MEMBER_ID: Prop = { type: "string", description: "A member id taken from an earlier tool result." };
 const PERSON_ID: Prop = { type: "string", description: "A person id taken from an earlier tool result." };
 const ORG_ID: Prop = { type: "string", description: "A company id (orgId) taken from an earlier tool result." };
@@ -131,13 +139,14 @@ export const TOOLS: ToolDef[] = [
       priority: { type: "string", description: "A priority; none means no priority set.", enum: ["high", "medium", "low", "none"] },
       quiet_days: { type: "integer", description: "Only members with no logged contact in at least this many days (never contacted counts)." },
       no_todo: { type: "string", description: "Pass yes for only members with no open to-do. Works only where the CRM has to-dos.", enum: ["yes"] },
+      group: GROUP_PROP,
     },
   ),
-  tool("pipeline_summary", "Count pipeline members by stage, role and due bucket. Use it for how-many and overview questions.", {}),
+  tool("pipeline_summary", "Count pipeline members by stage, role and due bucket. Use it for how-many and overview questions.", { group: GROUP_PROP }),
   tool(
     "chase_list",
     "List members whose next action is due or that have gone quiet, optionally for one owner. Passing owner includes unassigned contacts too (that owner plus unassigned); leave it out for the whole team. Use it for who to chase or follow up.",
-    { owner: { type: "string", description: "An owner key." } },
+    { owner: { type: "string", description: "An owner key." }, group: GROUP_PROP },
   ),
   tool(
     "search_notes",
@@ -436,6 +445,21 @@ function slim(value: unknown): unknown {
   return out;
 }
 
+/**
+ * The groups a pipeline answer covers: all three for `group: all`, the one named, or the groups
+ * switched on for Ask. Undefined on a CRM without groups, where nothing is filtered.
+ */
+function askGroups(ctx: ToolContext, a: Record<string, string | number>): ContactGroup[] | undefined {
+  if (!ctx.switches) return undefined;
+  if (a.group === "all") return [...GROUPS];
+  if (typeof a.group === "string") return [a.group as ContactGroup];
+  return groupsOn(ctx.switches, "ask");
+}
+/** `{ leftOut }` for a result, only when something was left out. Asked for by name, nothing is left out. */
+function leftOutField(a: Record<string, string | number>, leftOut: { group: ContactGroup; count: number }[] | undefined): { leftOut?: unknown } {
+  return a.group === undefined && leftOut && leftOut.length > 0 ? { leftOut } : {};
+}
+
 /** List rows for the model: an owner that is null is said outright, not left out. */
 function withOwner(rows: unknown[]): unknown[] {
   return rows.map((r) => (isObj(r) && !r.owner ? { ...r, owner: "unassigned" } : r));
@@ -477,6 +501,7 @@ async function dispatch(ctx: ToolContext, name: string, a: Record<string, string
           ...(a.priority !== undefined ? { priority: a.priority as "high" } : {}),
           ...(a.quiet_days !== undefined ? { quietDays: a.quiet_days as number } : {}),
           ...(a.no_todo === "yes" ? { noTodo: true } : {}),
+          ...(askGroups(ctx, a) ? { groups: askGroups(ctx, a) } : {}),
         },
         today,
         opts,
@@ -485,13 +510,19 @@ async function dispatch(ctx: ToolContext, name: string, a: Record<string, string
       return read({
         rows,
         total: r.total,
+        ...leftOutField(a, r.leftOut),
         ...(r.total > LIST_ROWS ? { note: `Showing the first ${LIST_ROWS} of ${r.total}; ${r.total - LIST_ROWS} not shown.` } : {}),
       });
     }
-    case "pipeline_summary":
-      return read(await pipelineSummary(db, today, opts));
+    case "pipeline_summary": {
+      const groups = askGroups(ctx, a);
+      const s = await pipelineSummary(db, today, groups ? { ...opts, groups } : opts);
+      const { leftOut, ...rest } = s;
+      return read({ ...rest, ...leftOutField(a, leftOut) });
+    }
     case "chase_list": {
-      const r = await chaseList(db, a.owner !== undefined ? { owner: a.owner as string } : {}, today, opts);
+      const groups = askGroups(ctx, a);
+      const r = await chaseList(db, { ...(a.owner !== undefined ? { owner: a.owner as string } : {}), ...(groups ? { groups } : {}) }, today, opts);
       const due = r.due.slice(0, CHASE_DUE_ROWS);
       const stale = r.stale.slice(0, CHASE_STALE_ROWS);
       const hidden = r.dueTotal - due.length + (r.staleTotal - stale.length);
@@ -500,6 +531,7 @@ async function dispatch(ctx: ToolContext, name: string, a: Record<string, string
         stale: slim(withOwner(stale)),
         dueTotal: r.dueTotal,
         staleTotal: r.staleTotal,
+        ...leftOutField(a, r.leftOut),
         ...(hidden > 0
           ? {
               note: `Showing the ${due.length} most urgent due and ${stale.length} longest-quiet of ${r.dueTotal} due and ${r.staleTotal} quiet; ${hidden} not shown.`,

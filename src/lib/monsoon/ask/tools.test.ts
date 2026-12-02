@@ -54,6 +54,54 @@ describe("TOOLS", () => {
   });
 });
 
+describe("group input", () => {
+  const ON: ToolContext["switches"] = {
+    relationship: { contacts: true, nudges: true, ask: true, email_log: true },
+    intel: { contacts: true, nudges: false, ask: false, email_log: false },
+    audience: { contacts: true, nudges: false, ask: false, email_log: false },
+  };
+  const LEFT = [{ group: "intel", count: 2 }];
+
+  it("tool schemas list the group enum", () => {
+    for (const name of ["list_pipeline", "pipeline_summary", "chase_list"]) {
+      const t = TOOLS.find((x) => x.name === name)!;
+      expect(t.input_schema.properties.group.enum).toEqual(["relationship", "intel", "audience", "all"]);
+      expect(t.input_schema.required).not.toContain("group");
+    }
+  });
+
+  it("applies the Ask switches by default and reports leftOut", async () => {
+    q.pipelineSummary.mockResolvedValue({ total: 4, leftOut: LEFT });
+    q.listPipeline.mockResolvedValue({ rows: [], total: 0, leftOut: LEFT });
+    q.chaseList.mockResolvedValue({ due: [], stale: [], dueTotal: 0, staleTotal: 0, leftOut: LEFT });
+    const c = { ...ctx, switches: ON };
+    const s = await runTool(c, "pipeline_summary", {});
+    expect(q.pipelineSummary).toHaveBeenCalledWith(db, "2026-11-13", { groups: ["relationship"] });
+    expect(s.result).toMatchObject({ total: 4, leftOut: LEFT });
+    expect((await runTool(c, "list_pipeline", {})).result).toMatchObject({ leftOut: LEFT });
+    expect(q.listPipeline.mock.calls[0][1]).toMatchObject({ groups: ["relationship"] });
+    expect((await runTool(c, "chase_list", {})).result).toMatchObject({ leftOut: LEFT });
+    expect(q.chaseList.mock.calls[0][1]).toEqual({ groups: ["relationship"] });
+  });
+
+  it("group all and a named group override the switches and report nothing left out", async () => {
+    q.pipelineSummary.mockResolvedValue({ total: 4, leftOut: LEFT });
+    const c = { ...ctx, switches: ON };
+    const all = await runTool(c, "pipeline_summary", { group: "all" });
+    expect(q.pipelineSummary).toHaveBeenLastCalledWith(db, "2026-11-13", { groups: ["relationship", "intel", "audience"] });
+    expect(all.result).not.toHaveProperty("leftOut");
+    await runTool(c, "pipeline_summary", { group: "intel" });
+    expect(q.pipelineSummary).toHaveBeenLastCalledWith(db, "2026-11-13", { groups: ["intel"] });
+  });
+
+  it("passes no groups without switches, and the result has no leftOut", async () => {
+    q.pipelineSummary.mockResolvedValue({ total: 4, leftOut: [] });
+    const out = await runTool(ctx, "pipeline_summary", {});
+    expect(q.pipelineSummary).toHaveBeenCalledWith(db, "2026-11-13", undefined);
+    expect(out.result).not.toHaveProperty("leftOut");
+  });
+});
+
 describe("read tools", () => {
   it("call their query with mapped arguments and today", async () => {
     q.findContacts.mockResolvedValue([]);

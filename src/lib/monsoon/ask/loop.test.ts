@@ -552,11 +552,11 @@ describe("Granola meetings", () => {
     const s = setup([use("tu_1", "find_contacts", { query: "jane" }), text("Done.")]);
     await s.run();
     for (const req of s.calls) {
-      // The tool list was re-pinned 2026-11-30 (list_pipeline gained priority, quiet_days and no_todo); the
-      // system prompt is still pinned from commit 36d6f89, the last one before the Granola connector.
-      expect(sha(JSON.stringify(req.tools))).toBe("f7aa532ccf3bcdbc58c151230975ab9b7a7f7dd8d7eff538a8a918de4f229823");
-      expect(sha(req.system as string)).toBe("41a17365db06227e39ef44afe816d9049be7c1b08e59dd125a95785f1d51fe60");
-      expect(req.system).toHaveLength(2836);
+      // The tool list was re-pinned 2026-11-30 (list_pipeline gained priority, quiet_days and no_todo) and again for contact groups (a group input on three tools); the
+      // system prompt was pinned from commit 36d6f89 and re-pinned for the contact-groups rule.
+      expect(sha(JSON.stringify(req.tools))).toBe("272522a1dd6c7f2ee8f07c300456e33a3b359e74e76d46a84750841441c2a778");
+      expect(sha(req.system as string)).toBe("eae0d474eca1666cbe3b86c10ba43c066c26daebde9ede603f1f59363f71b4d3");
+      expect(req.system).toHaveLength(3025);
       expect(JSON.stringify(req)).not.toMatch(/granola|meeting/i);
     }
     expect(runTool.mock.calls[0][0]).not.toHaveProperty("granola");

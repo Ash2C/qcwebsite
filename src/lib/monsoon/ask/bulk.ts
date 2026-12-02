@@ -3,10 +3,11 @@
 // build it, so the Confirm route verifies and applies every one by the rules it already has. The
 // user sees them as one card with a tick box each. All the contacts are looked up in one query: the
 // CRM can be on another continent from the server.
+import { GROUPS, type ContactGroup } from "../group-names";
 import { MAX_TODO_TITLE, validDay } from "../todos";
 import { resolveMany, signFor, type Resolved } from "./actions";
 import { PRIORITIES, type Binding, type Priority, type SignedProposal } from "./proposal";
-import { vocabulary } from "./queries";
+import { readOnly, vocabulary } from "./queries";
 import type { AnyToolDef } from "./show";
 import { signAddTodo } from "./todo-actions";
 import type { ToolContext, ToolOutcome } from "./tools";
@@ -30,13 +31,14 @@ function definition(withTodo: boolean): AnyToolDef {
         change: {
           type: "string",
           description: withTodo
-            ? "What to change: stage, priority, role (the contact type), or todo (add the same to-do for each)."
-            : "What to change: stage, priority, or role (the contact type).",
-          enum: withTodo ? ["stage", "priority", "role", "todo"] : ["stage", "priority", "role"],
+            ? "What to change: stage, priority, role (the contact type), group (the contact group), or todo (add the same to-do for each)."
+            : "What to change: stage, priority, role (the contact type), or group (the contact group).",
+          enum: withTodo ? ["stage", "priority", "role", "group", "todo"] : ["stage", "priority", "role", "group"],
         },
         stage: { type: "string", description: "For change stage: the target stage key." },
         priority: { type: "string", description: "For change priority: the priority; none clears it.", enum: ["high", "medium", "low", "none"] },
         role: { type: "string", description: "For change role: the target role key." },
+        group: { type: "string", description: "For change group: the target contact group.", enum: [...GROUPS] },
         ...(withTodo
           ? {
               title: { type: "string", description: "For change todo: what to do, 1 to 300 characters." },
@@ -70,16 +72,22 @@ export async function runBulkTool(ctx: ToolContext, input: unknown): Promise<Too
   if (ids.length > MAX_BULK) return fail("At most 25 contacts.");
 
   const change = text(input.change);
-  if (!["stage", "priority", "role", "todo"].includes(change) || (change === "todo" && !ctx.todos)) return fail("Unknown change.");
+  if (!["stage", "priority", "role", "group", "todo"].includes(change) || (change === "todo" && !ctx.todos)) return fail("Unknown change.");
   const stage = text(input.stage);
   const role = text(input.role);
   const priorityIn = text(input.priority);
+  const groupIn = text(input.group);
   const title = text(input.title);
   const dueDate = text(input.due_date) === "" ? null : text(input.due_date);
   if (change === "stage" && stage === "") return fail("Give the stage.");
   if (change === "role" && role === "") return fail("Give the role.");
   if (change === "priority" && priorityIn !== "none" && !(PRIORITIES as readonly string[]).includes(priorityIn)) {
     return fail("priority must be one of: high, medium, low, none.");
+  }
+  if (change === "group") {
+    // Groups exist from schema version 3; the route leaves the switches out of a CRM without them.
+    if (!ctx.switches) return fail("This CRM needs an upgrade before groups can be changed.");
+    if (!(GROUPS as readonly string[]).includes(groupIn)) return fail(`group must be one of: ${GROUPS.join(", ")}.`);
   }
   if (change === "todo") {
     if (title.length < 1) return fail("The to-do is empty.");
@@ -109,6 +117,20 @@ export async function runBulkTool(ctx: ToolContext, input: unknown): Promise<Too
 
   // One lookup for everyone.
   const members = await resolveMany(ctx.db, ids, opts);
+  const groupOf = new Map<string, ContactGroup>();
+  if (change === "group") {
+    const found = [...members.values()].map((m) => m.memberId);
+    if (found.length > 0) {
+      await readOnly(
+        ctx.db,
+        async () => {
+          const r = await ctx.db.query("SELECT id, contact_group FROM members WHERE id = ANY($1::uuid[])", [found]);
+          for (const row of r.rows) groupOf.set(String(row.id).toLowerCase(), row.contact_group as ContactGroup);
+        },
+        opts,
+      );
+    }
+  }
   const proposals: SignedProposal[] = [];
   const skipped: Skipped[] = [];
   for (const id of ids) {
@@ -123,6 +145,11 @@ export async function runBulkTool(ctx: ToolContext, input: unknown): Promise<Too
     } else if (change === "role") {
       if (m.role === role) skipped.push({ name: nameOf(m), reason: `already ${roleLabel}` });
       else proposals.push(signFor(m, bind, ctx.nowMs, { fromRole: m.role, toRole: role }));
+    } else if (change === "group") {
+      const from = groupOf.get(m.memberId.toLowerCase());
+      if (!from) skipped.push({ memberId: id, reason: "not in this CRM" });
+      else if (from === groupIn) skipped.push({ name: nameOf(m), reason: `already in ${groupIn}` });
+      else proposals.push(signFor(m, bind, ctx.nowMs, { fromGroup: from, toGroup: groupIn as ContactGroup }));
     } else if (change === "priority") {
       if (m.priority === priority) skipped.push({ name: nameOf(m), reason: priority ? `already ${priority} priority` : "has no priority set" });
       else proposals.push(signFor(m, bind, ctx.nowMs, { fromPriority: m.priority, toPriority: priority }));
@@ -141,6 +168,8 @@ export async function runBulkTool(ctx: ToolContext, input: unknown): Promise<Too
       ? `Move ${count(n)} to ${stageLabel}`
       : change === "role"
         ? `Set ${count(n)} to ${roleLabel}`
+        : change === "group"
+          ? `Move ${count(n)} to ${groupIn}`
         : change === "priority"
           ? priority
             ? `Set priority to ${priority} for ${count(n)}`

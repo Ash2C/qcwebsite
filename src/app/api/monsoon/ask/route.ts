@@ -10,6 +10,7 @@ import type { Ref } from "@/lib/monsoon/ask/tools";
 import { captionsFor, MAX_SPOKEN_CHARS, speak, speechConfigured, SPOKEN_DAILY_LIMIT, type Caption, speechAllowedFor } from "@/lib/monsoon/ask/speech";
 import { readJson } from "@/lib/monsoon/body";
 import { resolveToday } from "@/lib/monsoon/today";
+import { groupsReady, readSwitches } from "@/lib/monsoon/groups";
 import { todosReady } from "@/lib/monsoon/todos";
 import { withAccountsDb } from "@/lib/monsoon/accounts/store";
 import { contactEmails, makeGmailAsk, type GmailAsk } from "@/lib/monsoon/gmail/ask-tools";
@@ -313,6 +314,8 @@ export async function POST(request: Request) {
       // With the to-do table, Ask is offered the to-do tools for this viewer. A failed check is an
       // error (answered below), never "not ready".
       const todos = (await todosReady(db)) ? { viewer: await account.viewer() } : undefined;
+      // Which groups Ask covers; a CRM without groups passes nothing and nothing is filtered.
+      const switches = (await groupsReady(db)) ? await readSwitches(db) : undefined;
       return runAsk(
         {
           db,
@@ -332,6 +335,7 @@ export async function POST(request: Request) {
           ...(screen ? { screen } : {}),
           ...(context ? { about: aboutOf(context.page), ownerNames: context.ownerNames } : {}),
           ...(todos ? { todos } : {}),
+          ...(switches ? { switches } : {}),
           ...(granola !== null ? { granola: { key: granola, onStatus: granolaStatusRecorder(who) } } : {}),
           ...(gmail ? { gmail: gmailAsk(gmail, db) } : {}),
         },

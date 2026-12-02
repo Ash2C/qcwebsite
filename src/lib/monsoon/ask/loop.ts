@@ -3,6 +3,7 @@
 import type { ClientBase } from "pg";
 import type { GmailAsk } from "../gmail/ask-tools";
 import type { SignedProposal } from "./proposal";
+import type { GroupSwitches } from "../group-names";
 import type { Viewer } from "../todos";
 import { vocabulary, type Vocabulary } from "./queries";
 import { cleanForSpeech, SPEECH_TIMEOUT_MS, spokenText } from "./speech";
@@ -247,7 +248,8 @@ Rules:
 - For a change about a person filed under a company, call the propose tool with person_id, never the company's member_id. If you do not have the person id, look the person up again first.
 - Use the ids from earlier tool results; never invent an id.
 - When the user dictates a note, the note text is the user's own words, tidied only for grammar. Add no facts from the record, no dates, nothing the user did not say, and do not restate what is already on file.
-- Do not say a person is not in the CRM unless a lookup for that person returned nothing in this turn.`;
+- Do not say a person is not in the CRM unless a lookup for that person returned nothing in this turn.
+- Pipeline answers cover only the groups switched on for Ask; when a result lists leftOut, say which groups and how many contacts were left out, and that the user can ask for them by name.`;
   const withMeetings = granola === true ? `${base}\n\n${GRANOLA_RULES}` : base;
   const withTodos = todos === true ? `${withMeetings}\n\n${TODO_RULES}` : withMeetings;
   const withShow = show === true ? `${withTodos}\n\n${SHOW_RULES}\n\n${BULK_RULES}` : withTodos;
@@ -347,6 +349,8 @@ export async function runAsk(
     granola?: GranolaAccess;
     /** Set only when the CRM has the to-do table: adds the six to-do tools, for this viewer. */
     todos?: { viewer: Viewer };
+    /** The group switches, read once per request; absent on a CRM without groups. */
+    switches?: GroupSwitches;
     /** A spoken reply: written for the ear, markdown-free, and the deadline leaves room for the audio. */
     spoken?: boolean;
     /** The request comes from the desktop layout: adds the show tools and their rules. */
@@ -462,6 +466,7 @@ export async function runAsk(
             remainingMs: remaining,
             ...(granola ? { granola } : {}),
             ...(todos ? { todos } : {}),
+            ...(deps.switches ? { switches: deps.switches } : {}),
             ...(show ? { show: true } : {}),
             ...(gmail ? { gmail } : {}),
           },

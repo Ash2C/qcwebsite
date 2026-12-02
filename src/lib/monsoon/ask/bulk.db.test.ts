@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_SWITCHES } from "../group-names";
 import { testDb } from "../testing/db";
 import type { Viewer } from "../todos";
 import { runBulkTool, type BulkGroup } from "./bulk";
@@ -95,6 +96,29 @@ describe.skipIf(!testDb.available)("propose_bulk (real Postgres)", () => {
     const role = group(await runBulkTool(ctx, { member_ids: [id.mSam, id.mRaf], change: "role", role: "introducer" }));
     expect(role.title).toBe("Set 2 contacts to Introducer");
     expect(role.proposals[0].proposal).toMatchObject({ kind: "set_role", fromRole: "investor", toRole: "introducer" });
+  });
+
+  it("bulk group change proposes set_group and skips already-in", async () => {
+    await db.query("UPDATE members SET contact_group = 'intel' WHERE id = $1", [id.mRaf]);
+    const gctx = { ...ctx, switches: DEFAULT_SWITCHES };
+    const before = await counts();
+    const out = await runBulkTool(gctx, { member_ids: [id.mSam, id.mRaf], change: "group", group: "intel" });
+    const g = group(out);
+    expect(g.title).toBe("Move 1 contact to intel");
+    expect(g.proposals.map((p) => p.proposal)).toMatchObject([
+      { kind: "set_group", memberId: id.mSam, fromGroup: "relationship", toGroup: "intel" },
+    ]);
+    for (const p of g.proposals) expect(verifyProposal(p.proposal, p.signature, NOW)).toBe(true);
+    expect((out.result as { skipped: unknown }).skipped).toEqual([{ name: "Raffles Family Office", reason: "already in intel" }]);
+    expect(await counts()).toEqual(before);
+    const bad = await runBulkTool(gctx, { member_ids: [id.mSam], change: "group", group: "nope" });
+    expect((bad.result as { error: string }).error).toMatch(/^group must be one of/);
+  });
+
+  it("a CRM without groups answers a clear failure for a group change", async () => {
+    const out = await runBulkTool(ctx, { member_ids: [id.mSam], change: "group", group: "intel" });
+    expect(out.bulk).toBeUndefined();
+    expect(out.result).toEqual({ error: "This CRM needs an upgrade before groups can be changed." });
   });
 
   it("prepares the same to-do for each contact", async () => {

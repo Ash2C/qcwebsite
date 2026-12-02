@@ -68,8 +68,8 @@ describe("propose_bulk is a desktop tool", () => {
     expect(toolsFor(false, false, false)).toBe(toolsFor(false, false));
     expect(changeEnum(toolsFor(false, false))).toBeUndefined();
     expect(changeEnum(toolsFor(true, true))).toBeUndefined();
-    expect(changeEnum(toolsFor(false, false, true))).toEqual(["stage", "priority", "role"]);
-    expect(changeEnum(toolsFor(false, true, true))).toEqual(["stage", "priority", "role", "todo"]);
+    expect(changeEnum(toolsFor(false, false, true))).toEqual(["stage", "priority", "role", "group"]);
+    expect(changeEnum(toolsFor(false, true, true))).toEqual(["stage", "priority", "role", "group", "todo"]);
     expect(toolsFor(false, true, true).filter((t) => t.name === "propose_bulk")).toHaveLength(1);
   });
 });

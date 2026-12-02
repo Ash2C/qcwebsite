@@ -32,8 +32,8 @@ describe("the tool list", () => {
     // The list as sent to the model without a Granola key. Re-pinned 2026-11-30 on purpose: list_pipeline
     // gained priority, quiet_days and no_todo (it was last pinned at commit 36d6f89, before the Granola connector).
     const sent = JSON.stringify(toolsFor(false));
-    expect(sent).toHaveLength(7026);
-    expect(createHash("sha256").update(sent).digest("hex")).toBe("f7aa532ccf3bcdbc58c151230975ab9b7a7f7dd8d7eff538a8a918de4f229823");
+    expect(sent).toHaveLength(7652);
+    expect(createHash("sha256").update(sent).digest("hex")).toBe("272522a1dd6c7f2ee8f07c300456e33a3b359e74e76d46a84750841441c2a778");
   });
 
   it("adds exactly the three meeting tools, after the twelve, with a key", () => {

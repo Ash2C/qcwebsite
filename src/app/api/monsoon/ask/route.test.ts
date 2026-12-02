@@ -15,6 +15,12 @@ vi.mock("@/lib/monsoon/accounts/granola-key", () => ({
 }));
 const todosReady = vi.fn();
 vi.mock("@/lib/monsoon/todos", () => ({ todosReady: (...a: unknown[]) => todosReady(...a) }));
+const groupsReady = vi.fn();
+const readSwitches = vi.fn();
+vi.mock("@/lib/monsoon/groups", () => ({
+  groupsReady: (...a: unknown[]) => groupsReady(...a),
+  readSwitches: (...a: unknown[]) => readSwitches(...a),
+}));
 const speak = vi.fn();
 vi.mock("@/lib/monsoon/ask/speech", async (orig) => ({
   ...(await orig<typeof import("@/lib/monsoon/ask/speech")>()),
@@ -72,6 +78,8 @@ beforeEach(() => {
   runAsk.mockReset().mockResolvedValue(RESULT);
   speak.mockReset().mockResolvedValue({ audio: "QUJD", captions: [{ text: "Hi.", start: 0, end: 1 }] });
   todosReady.mockReset().mockResolvedValue(false);
+  groupsReady.mockReset().mockResolvedValue(false);
+  readSwitches.mockReset().mockResolvedValue({});
   getProfile.mockReset();
   loadAskContext.mockReset().mockResolvedValue(null);
   readGranolaKeyForAsk.mockReset().mockResolvedValue(null);
@@ -665,6 +673,23 @@ describe("POST /api/monsoon/ask: to-do tools", () => {
     const res = await POST(post(valid()));
     expect(res.status).toBe(502);
     expect(runAsk).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/monsoon/ask: contact groups", () => {
+  it("reads the switches once and hands them to runAsk when the CRM has groups", async () => {
+    const switches = { relationship: { ask: true } };
+    groupsReady.mockResolvedValue(true);
+    readSwitches.mockResolvedValue(switches);
+    await POST(post(valid()));
+    expect(readSwitches).toHaveBeenCalledTimes(1);
+    expect(runAsk.mock.calls[0][0].switches).toBe(switches);
+  });
+
+  it("hands nothing on a CRM below schema version 3", async () => {
+    await POST(post(valid()));
+    expect(readSwitches).not.toHaveBeenCalled();
+    expect(runAsk.mock.calls[0][0]).not.toHaveProperty("switches");
   });
 });
 

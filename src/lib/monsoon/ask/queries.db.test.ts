@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { dueBucket } from "../rules";
-import { testDb } from "../testing/db";
+import { makeV2TestDb, testDb } from "../testing/db";
 import {
   CUT,
   chaseList,
@@ -419,7 +419,7 @@ describe.skipIf(!testDb.available)("Ask read queries (real Postgres)", () => {
       expect(r.total).toBe(63);
     });
     it("matches nothing for an unknown stage or role", async () => {
-      expect(await listPipeline(db, { stage: "nope" }, TODAY)).toEqual({ rows: [], total: 0 });
+      expect(await listPipeline(db, { stage: "nope" }, TODAY)).toEqual({ rows: [], total: 0, leftOut: [] });
       expect((await listPipeline(db, { role: "nope" }, TODAY)).total).toBe(0);
     });
   });
@@ -482,6 +482,62 @@ describe.skipIf(!testDb.available)("Ask read queries (real Postgres)", () => {
       // unchanged from the seed: Li Wei (40) and Raj (never) lack a 30-day action; Raj lacks a 90-day one
       expect(s.noActionIn30Days).toBe(2);
       expect(s.noActionIn90Days).toBe(1);
+    });
+  });
+
+  describe("contact groups", () => {
+    let intelId: string;
+    let audienceId: string;
+    beforeEach(async () => {
+      // Overdue next actions, so the group shows up in the due list as well.
+      intelId = await addMember({ person: await addPerson("Ivy Intel", null) }, { stage: "contacted", action: "Read", date: day(-5) });
+      audienceId = await addMember({ person: await addPerson("Ann Audience", null) }, { stage: "contacted", action: "Mail", date: day(-5) });
+      await db.query("UPDATE members SET contact_group = 'intel' WHERE id = $1", [intelId]);
+      await db.query("UPDATE members SET contact_group = 'audience' WHERE id = $1", [audienceId]);
+      await db.query("INSERT INTO members (person_id, role, stage, contact_group, source) VALUES ($1, 'investor', 'contacted', 'audience', 'test')", [await addPerson("Ben Audience", null)]);
+    });
+
+    it("pipelineSummary leaves out intel and audience and reports leftOut", async () => {
+      const s = await pipelineSummary(db, TODAY, { groups: ["relationship"] });
+      expect(s.total).toBe(3);
+      expect(s.leftOut).toEqual([
+        { group: "intel", count: 1 },
+        { group: "audience", count: 2 },
+      ]);
+      expect(s.byStage.reduce((a, b) => a + b.count, 0)).toBe(3);
+    });
+
+    it("group all includes everyone with empty leftOut", async () => {
+      const s = await pipelineSummary(db, TODAY, { groups: ["relationship", "intel", "audience"] });
+      expect(s.total).toBe(6);
+      expect(s.leftOut).toEqual([]);
+      const l = await listPipeline(db, { groups: ["relationship", "intel", "audience"] }, TODAY);
+      expect(l.total).toBe(6);
+      expect(l.leftOut).toEqual([]);
+    });
+
+    it("listPipeline honours groups and counts left-out members matching the other filters", async () => {
+      const l = await listPipeline(db, { stage: "contacted", groups: ["relationship"] }, TODAY);
+      expect(l.rows.map((r) => r.name)).toEqual(["Li Wei"]);
+      expect(l.leftOut).toEqual([
+        { group: "intel", count: 1 },
+        { group: "audience", count: 2 },
+      ]);
+      const none = await listPipeline(db, { stage: "engaged", groups: ["relationship"] }, TODAY);
+      expect(none.leftOut).toEqual([]);
+    });
+
+    it("chaseList honours groups", async () => {
+      const c = await chaseList(db, { groups: ["relationship"] }, TODAY);
+      expect(c.due.map((r) => r.name)).toEqual(["Northwind Capital", "Li Wei"]);
+      expect(c.leftOut).toEqual([
+        { group: "intel", count: 1 },
+        { group: "audience", count: 2 },
+      ]);
+      const all = await chaseList(db, { groups: ["relationship", "intel", "audience"] }, TODAY);
+      expect(all.due.map((r) => r.name)).toContain("Ivy Intel");
+      expect(all.leftOut).toEqual([]);
+      expect((await chaseList(db, {}, TODAY)).leftOut).toEqual([]);
     });
   });
 
@@ -741,5 +797,28 @@ describe.skipIf(!testDb.available)("Ask read queries (real Postgres)", () => {
       expect(await recentActivity(db, 7, TODAY, o)).toHaveLength(2);
       await outsideTransaction();
     });
+  });
+});
+
+describe.skipIf(!testDb.available)("Ask pipeline queries on a CRM below schema version 3 (real Postgres)", () => {
+  const v2 = makeV2TestDb("ask_queries_v2");
+  let db: Client;
+  beforeEach(async () => {
+    await v2.reset();
+    db = await v2.connect();
+    const person = randomUUID();
+    await db.query("INSERT INTO people (id, name, name_key, source) VALUES ($1, 'Vee Lone', 'vee lone', 'test')", [person]);
+    await db.query("INSERT INTO members (person_id, role, stage, source) VALUES ($1, 'investor', 'engaged', 'test')", [person]);
+  });
+  afterEach(async () => {
+    await db.end();
+  });
+
+  it("v2 CRM: summary unchanged with empty leftOut", async () => {
+    const s = await pipelineSummary(db, TODAY);
+    expect(s.total).toBe(1);
+    expect(s.leftOut).toEqual([]);
+    expect((await listPipeline(db, {}, TODAY)).leftOut).toEqual([]);
+    expect((await chaseList(db, {}, TODAY)).leftOut).toEqual([]);
   });
 });

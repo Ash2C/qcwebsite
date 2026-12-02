@@ -3,7 +3,7 @@
 // timeout, uses unnamed statements only (safe on a transaction-mode pooler), and leaves the
 // connection outside a transaction whether it returns or throws.
 import type { ClientBase } from "pg";
-import type { ContactGroup } from "../group-names";
+import { GROUPS, type ContactGroup } from "../group-names";
 import { actionLabel, dueBucket, lastAction, type DueBucket } from "../rules";
 
 export type MemberKind = "person" | "company";
@@ -81,6 +81,7 @@ export type Summary = {
   byDue: Record<DueBucket, number>;
   noActionIn30Days: number;
   noActionIn90Days: number;
+  leftOut: LeftOut;
 };
 export type NoteHit = {
   member: MemberRef | null;
@@ -93,7 +94,9 @@ export type NoteHit = {
   at: string | null;
 };
 export type SearchResult = { hits: NoteHit[]; total: number };
-export type ChaseResult = { due: PipelineRow[]; stale: PipelineRow[]; dueTotal: number; staleTotal: number };
+export type ChaseResult = { due: PipelineRow[]; stale: PipelineRow[]; dueTotal: number; staleTotal: number; leftOut: LeftOut };
+/** The groups an answer did not cover, with how many members each holds. Empty when nothing was left out. */
+export type LeftOut = { group: ContactGroup; count: number }[];
 export type ActivityRow = TimelineEntry & { memberId: string; name: string; company: string | null };
 
 export const CUT = " …[cut]";
@@ -448,42 +451,70 @@ export type PipelineFilter = {
   quietDays?: number;
   /** No open to-do filed under the member. Only for a CRM with the to-do table. */
   noTodo?: boolean;
+  /** Only these contact groups. Absent: everyone (and the right choice on a CRM below schema version 3). */
+  groups?: ContactGroup[];
 };
+
+/**
+ * How many members sit in each group that `groups` leaves out, for the same WHERE as the answer
+ * (`where` and `params` are the query's own, without the group condition). Absent `groups`: nothing
+ * was left out. Run inside the caller's read-only transaction.
+ */
+async function leftOutOf(db: ClientBase, groups: ContactGroup[] | undefined, where: string, params: unknown[]): Promise<LeftOut> {
+  if (!groups) return [];
+  const missing = GROUPS.filter((g) => !groups.includes(g));
+  if (missing.length === 0) return [];
+  const r = await db.query(
+    `SELECT m.contact_group AS grp, count(*)::int AS n ${MEMBER_FROM} ${where} ${where ? "AND" : "WHERE"} m.contact_group = ANY($${params.length + 1}::text[]) GROUP BY m.contact_group`,
+    [...params, missing],
+  );
+  const by = new Map<string, number>(r.rows.map((x) => [x.grp as string, x.n as number]));
+  return missing.filter((g) => (by.get(g) ?? 0) > 0).map((g) => ({ group: g, count: by.get(g) as number }));
+}
 
 export function listPipeline(
   db: ClientBase,
   filter: PipelineFilter,
   today: string,
   opts?: QueryOptions,
-): Promise<{ rows: PipelineRow[]; total: number }> {
+): Promise<{ rows: PipelineRow[]; total: number; leftOut: LeftOut }> {
   // The to-do table exists only from CRM version 2, so it is named only when the filter is asked for.
   const noTodo = filter.noTodo === true ? "AND NOT EXISTS (SELECT 1 FROM todos t WHERE t.member_id = m.id AND t.status = 'open')" : "";
-  return readOnly(db, async () => {
-    const r = await db.query(
-      `SELECT ${MEMBER_COLUMNS} ${MEMBER_FROM}
-        WHERE ($1::text IS NULL OR m.stage = $1)
+  const where = `WHERE ($1::text IS NULL OR m.stage = $1)
           AND ($2::text IS NULL OR m.role = $2)
           AND ($3::text IS NULL OR m.owner = $3)
           AND ($4::text IS NULL OR ($4 = 'none' AND m.priority IS NULL) OR m.priority = $4)
-          ${noTodo}
+          ${noTodo}`;
+  const params: unknown[] = [filter.stage ?? null, filter.role ?? null, filter.owner ?? null, filter.priority ?? null];
+  return readOnly(db, async () => {
+    // Left out: the members of the other groups that the stage, role, owner, priority and to-do
+    // filters would have kept (not the due and quiet filters, which are judged afterwards).
+    const leftOut = await leftOutOf(db, filter.groups, where, params);
+    const r = await db.query(
+      `SELECT ${MEMBER_COLUMNS} ${MEMBER_FROM}
+        ${where}${filter.groups ? " AND m.contact_group = ANY($5::text[])" : ""}
         ${MEMBER_ORDER}`,
-      [filter.stage ?? null, filter.role ?? null, filter.owner ?? null, filter.priority ?? null],
+      filter.groups ? [...params, filter.groups] : params,
     );
     let members = r.rows as MemberRow[];
     if (filter.due) members = members.filter((m) => dueBucket(m, today) === filter.due);
     if (filter.quietDays === undefined) {
-      return { rows: await pipelineRows(db, members.slice(0, LIST_MAX), today), total: members.length };
+      return { rows: await pipelineRows(db, members.slice(0, LIST_MAX), today), total: members.length, leftOut };
     }
     // Quiet is judged on the last action, which lives in the timeline: read it for everyone left, then cut.
     const cutoff = cutoffIso(today, filter.quietDays);
     const quiet = (await pipelineRows(db, members, today)).filter((row) => row.lastActionAt === null || row.lastActionAt < cutoff);
-    return { rows: quiet.slice(0, LIST_MAX), total: quiet.length };
+    return { rows: quiet.slice(0, LIST_MAX), total: quiet.length, leftOut };
   }, opts);
 }
 
-export function pipelineSummary(db: ClientBase, today: string, opts?: QueryOptions): Promise<Summary> {
+export function pipelineSummary(db: ClientBase, today: string, opts?: QueryOptions & { groups?: ContactGroup[] }): Promise<Summary> {
+  const groups = opts?.groups;
   return readOnly(db, async () => {
-    const r = await db.query(`SELECT ${MEMBER_COLUMNS} ${MEMBER_FROM} ${MEMBER_ORDER}`);
+    const leftOut = await leftOutOf(db, groups, "", []);
+    const r = groups
+      ? await db.query(`SELECT ${MEMBER_COLUMNS} ${MEMBER_FROM} WHERE m.contact_group = ANY($1::text[]) ${MEMBER_ORDER}`, [groups])
+      : await db.query(`SELECT ${MEMBER_COLUMNS} ${MEMBER_FROM} ${MEMBER_ORDER}`);
     const members = r.rows as MemberRow[];
     const touches = await actionTouches(db, members.map((m) => m.id));
     const byStage = new Map<string, number>();
@@ -509,22 +540,26 @@ export function pipelineSummary(db: ClientBase, today: string, opts?: QueryOptio
       byDue,
       noActionIn30Days: none30,
       noActionIn90Days: none90,
+      leftOut,
     };
   }, opts);
 }
 
 export function chaseList(
   db: ClientBase,
-  filter: { owner?: string },
+  filter: { owner?: string; groups?: ContactGroup[] },
   today: string,
   opts?: QueryOptions,
 ): Promise<ChaseResult> {
+  const where = "WHERE ($1::text IS NULL OR m.owner = $1 OR m.owner IS NULL)";
   return readOnly(db, async () => {
+    // Left out: the members of the other groups that the owner filter would have kept.
+    const leftOut = await leftOutOf(db, filter.groups, where, [filter.owner ?? null]);
     const r = await db.query(
       `SELECT ${MEMBER_COLUMNS} ${MEMBER_FROM}
-        WHERE ($1::text IS NULL OR m.owner = $1 OR m.owner IS NULL)
+        ${where}${filter.groups ? " AND m.contact_group = ANY($2::text[])" : ""}
         ${MEMBER_ORDER}`,
-      [filter.owner ?? null],
+      filter.groups ? [filter.owner ?? null, filter.groups] : [filter.owner ?? null],
     );
     const members = r.rows as MemberRow[];
     const touches = await actionTouches(db, members.map((m) => m.id));
@@ -555,7 +590,7 @@ export function chaseList(
       )
       .map((x) => x.row);
     // The totals are counted before the 50-row cut.
-    return { due: due.slice(0, LIST_MAX), stale: stale.slice(0, LIST_MAX), dueTotal: due.length, staleTotal: stale.length };
+    return { due: due.slice(0, LIST_MAX), stale: stale.slice(0, LIST_MAX), dueTotal: due.length, staleTotal: stale.length, leftOut };
   }, opts);
 }
 
