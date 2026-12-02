@@ -3,7 +3,7 @@
 // Every proposal names the customer it was made for and the pipeline key, both inside the signature,
 // so a proposal made for one customer can never be carried out for another.
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { GROUPS, type ContactGroup } from "../groups";
+import { GROUPS, type ContactGroup } from "../group-names";
 import type { MemberKind } from "./queries";
 
 /** Who a proposal is for: the customer's id (uuid) and the pipeline key. Never from a request body. */

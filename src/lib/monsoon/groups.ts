@@ -4,19 +4,10 @@
 import type { ClientBase } from "pg";
 import { transaction } from "./ask/actions";
 import { readOnly } from "./ask/queries";
+import { DEFAULT_SWITCHES, GROUPS, PROCESSES, type ContactGroup, type GroupProcess, type GroupSwitches, type MoveUp } from "./group-names";
 
-export const GROUPS = ["relationship", "intel", "audience"] as const;
-export type ContactGroup = (typeof GROUPS)[number];
-export const PROCESSES = ["contacts", "nudges", "ask", "email_log"] as const;
-export type GroupProcess = (typeof PROCESSES)[number];
-export type GroupSwitches = Record<ContactGroup, Record<GroupProcess, boolean>>;
-
-/** What the schema seeds: a relationship takes part in everything, the others only have email logged. */
-export const DEFAULT_SWITCHES: GroupSwitches = {
-  relationship: { contacts: true, nudges: true, ask: true, email_log: true },
-  intel: { contacts: false, nudges: false, ask: false, email_log: true },
-  audience: { contacts: false, nudges: false, ask: false, email_log: true },
-};
+export { DEFAULT_SWITCHES, GROUPS, PROCESSES };
+export type { ContactGroup, GroupProcess, GroupSwitches, MoveUp };
 
 function freshDefaults(): GroupSwitches {
   return {
@@ -101,16 +92,6 @@ export async function setGroup(db: ClientBase, memberId: string, from: ContactGr
     return { value: { status: "set" as const, group: to }, commit: true };
   });
 }
-
-export type MoveUp = {
-  memberId: string;
-  name: string;
-  company: string | null;
-  group: Exclude<ContactGroup, "relationship">;
-  reason: "two_way_email" | "meeting" | "logged";
-  emails: number;
-  lastAt: string;
-};
 
 // Touches written by the Gmail log end in " [gm:<messageId>]" and start "Email in: " / "Email out: ".
 // Only touches after group_checked_at count (all of them when it is null).
