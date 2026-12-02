@@ -20,6 +20,7 @@ import type { PageInput, UserPage } from "@/lib/monsoon/accounts/profile";
 import type { SignupRow } from "@/lib/monsoon/accounts/signups";
 import type { Nudge, Nudges } from "@/lib/monsoon/nudges";
 import type { Todo, TodoContact } from "@/lib/monsoon/todos";
+import type { ContactGroup, GroupProcess, GroupSwitches, MoveUp } from "@/lib/monsoon/group-names";
 import { claudeStatusOf, reportClaudeStatus, type ClaudeChipStatus } from "./claudeStatus";
 
 export type EstateInfo = {
@@ -568,4 +569,38 @@ export async function todoAction(
       TIMEOUT_MS.standard,
     ),
   );
+}
+
+export type GroupsReply = {
+  ready: boolean;
+  counts: Record<ContactGroup, number>;
+  switches: GroupSwitches;
+  moveUps: MoveUp[];
+  moveUpTotal: number;
+};
+
+/** The contact groups: counts, process switches and the move-up flags. */
+export async function fetchGroups(estate: string): Promise<ApiResult<GroupsReply | { error: string }>> {
+  const params = new URLSearchParams({ estate });
+  return parse(await request(`/api/monsoon/groups?${params}`, { cache: "no-store" }, TIMEOUT_MS.quick));
+}
+
+async function postGroups<T>(estate: string, body: object): Promise<ApiResult<T | { error: string }>> {
+  const params = new URLSearchParams({ estate });
+  return parse(
+    await request(
+      `/api/monsoon/groups?${params}`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+      TIMEOUT_MS.standard,
+    ),
+  );
+}
+
+export function setGroupSwitch(estate: string, group: ContactGroup, process: GroupProcess, enabled: boolean) {
+  return postGroups<{ ok: true }>(estate, { action: "switch", group, process, enabled });
+}
+
+/** "Not now" on a move-up flag: it returns only on newer contact. */
+export function dismissMoveUp(estate: string, memberId: string) {
+  return postGroups<{ status: "ok" }>(estate, { action: "dismiss", memberId });
 }
