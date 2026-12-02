@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ProfileView, { phoneSegments } from "./ProfileView";
 import * as api from "./api";
 
-vi.mock("./api", () => ({ searchContacts: vi.fn(), loadProfile: vi.fn(), loadTodos: vi.fn(), todoAction: vi.fn() }));
+vi.mock("./api", () => ({ proposeChange: vi.fn(), actOnCrm: vi.fn(), dismissMoveUp: vi.fn(), searchContacts: vi.fn(), loadProfile: vi.fn(), loadTodos: vi.fn(), todoAction: vi.fn() }));
 const m = vi.mocked(api);
 
 const ESTATE = {
@@ -489,5 +489,69 @@ describe("phoneSegments", () => {
     const started = Date.now();
     for (const value of hostile) expect(phoneSegments(value).map((s) => s.text).join("")).toBe(value);
     expect(Date.now() - started).toBeLessThan(3000);
+  });
+});
+
+describe("ProfileView group", () => {
+  const owned = { member: MEMBER, memberOf: "self" };
+  const MOVE = { memberId: "m1", name: "Jane Tan", company: null, group: "intel", reason: "two_way_email", emails: 3, lastAt: new Date(2026, 10, 13, 12).toISOString() };
+
+  it("chip only for intel and audience", async () => {
+    for (const [group, shown] of [["intel", "Intel"], ["audience", "Audience"]] as const) {
+      m.loadProfile.mockResolvedValue(profile({ ...owned, group, moveUp: null }));
+      view({ actions: () => null });
+      await flush();
+      expect(screen.getByRole("button", { name: `Group: ${shown}. Change group` })).toHaveTextContent(shown);
+      cleanup();
+    }
+    for (const group of ["relationship", null]) {
+      m.loadProfile.mockResolvedValue(profile({ ...owned, group, moveUp: null }));
+      view({ actions: () => null });
+      await flush();
+      expect(screen.queryByText("Relationship")).toBeNull();
+      expect(screen.queryByText("Intel")).toBeNull();
+      expect(screen.queryByText("Audience")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("the group chip opens the group chooser", async () => {
+    m.loadProfile.mockResolvedValue(profile({ ...owned, group: "intel", moveUp: null }));
+    view({ actions: (_p, _r, _b, pick) => <div data-testid="acts">{String(pick.open)}</div> });
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Group: Intel. Change group" }));
+    expect(screen.getByTestId("acts")).toHaveTextContent("group");
+  });
+
+  it("no group controls on a v2 CRM", async () => {
+    m.loadProfile.mockResolvedValue(profile({ ...owned, group: null, moveUp: null }));
+    view({ actions: () => null });
+    await flush();
+    expect(screen.queryByRole("button", { name: /Change group/ })).toBeNull();
+    expect(screen.queryByText(/Engaging with you/)).toBeNull();
+  });
+
+  it("move-up line with buttons", async () => {
+    m.loadProfile.mockResolvedValue(profile({ ...owned, group: "intel", moveUp: MOVE }));
+    m.proposeChange.mockResolvedValue({ status: 200, body: { ok: true, signed: { proposal: { kind: "set_group" }, signature: "sig" } } } as never);
+    m.actOnCrm.mockResolvedValue({ status: 200, body: { message: "Done." } } as never);
+    m.dismissMoveUp.mockResolvedValue({ status: 200, body: { status: "ok" } } as never);
+    view({ actions: () => null });
+    await flush();
+    expect(screen.getByText(/^Engaging with you: 3 emails, last .*\. Move to relationships\?$/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Make relationship" }));
+    await flush();
+    expect(m.proposeChange).toHaveBeenCalledWith({ estate: "traxo", kind: "set_group", target: { memberId: "m1" }, group: "relationship" });
+    expect(m.actOnCrm).toHaveBeenCalledWith({ estate: "traxo", proposal: { kind: "set_group" }, signature: "sig" });
+    expect(m.loadProfile).toHaveBeenCalledTimes(2);
+
+    cleanup();
+    m.loadProfile.mockResolvedValue(profile({ ...owned, group: "intel", moveUp: MOVE }));
+    view({ actions: () => null });
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    await flush();
+    expect(m.dismissMoveUp).toHaveBeenCalledWith("traxo", "m1");
+    expect(screen.queryByText(/Engaging with you/)).toBeNull();
   });
 });

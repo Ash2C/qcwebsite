@@ -119,6 +119,18 @@ describe("BulkCard", () => {
   });
 });
 
+describe("BulkCard group moves", () => {
+  it("set_group bulk shows each contact and the group change", () => {
+    const g = (id: string, name: string) =>
+      ({ proposal: { kind: "set_group", memberId: id, memberName: name, company: "Acme Capital", about: null, fromGroup: "intel", toGroup: "relationship" }, signature: "s" }) as never;
+    setup(bulkFromGroup("b", { title: "Move 2 to relationship", proposals: [g("m1", "Jane Tan"), g("m2", "Ravi Patel")] }));
+    expect(screen.getByText("Move 2 to relationship")).toBeInTheDocument();
+    expect(within(row("Jane Tan")).getByText("intel → relationship")).toBeInTheDocument();
+    expect(within(row("Jane Tan")).getByText("Acme Capital")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm 2" })).toBeEnabled();
+  });
+});
+
 describe("isSaved", () => {
   it("counts the statuses that mean a change was written", () => {
     expect(["moved", "set", "added"].every(isSaved)).toBe(true);

@@ -6,7 +6,7 @@ import type { ShownContact } from "@/lib/monsoon/ask/show";
 import type { ImportInfo, SiftHit, Sort, StageInfo } from "@/lib/monsoon/sift";
 import AskList from "./AskList";
 import MonsoonLoader from "./MonsoonLoader";
-import { loadImportContacts, loadImports, searchContacts, type EstateInfo, type Sift, type Todo } from "./api";
+import { loadImportContacts, loadImports, searchContacts, type EstateInfo, type GroupChoice, type Sift, type Todo } from "./api";
 import type { AskViewing } from "./AskPanel";
 import ProfileActions, { type ProfileDraft } from "./ProfileActions";
 import ProfileView, { roleLabel } from "./ProfileView";
@@ -28,6 +28,8 @@ export type ContactsState = {
   sort?: Sort;
   flip?: boolean;
   stage?: string | null;
+  /** Which groups the list shows; absent for the default (the ones switched on for Contacts). */
+  group?: GroupChoice;
   importLabel?: string | null;
   /** Desktop layout: the contacts an Ask answer listed, shown in place of the search list; absent or null for none. */
   askList?: { title: string; contacts: ShownContact[] } | null;
@@ -79,6 +81,13 @@ function workLines(hit: SiftHit): { next: string; last: string; overdue: boolean
   return { next, last, overdue: w?.due === "overdue" };
 }
 const FAILURE = "Could not load contacts. Check signal.";
+const GROUP_OPTIONS: [GroupChoice, string][] = [
+  ["default", "Default"],
+  ["relationship", "Relationships"],
+  ["intel", "Intel"],
+  ["audience", "Audience"],
+  ["all", "All"],
+];
 
 type Phase = "loading" | "ready" | "failed";
 
@@ -135,7 +144,11 @@ export default function ContactsPanel({
   const sort: Sort = state.sort ?? "recent";
   const flip = state.flip === true && sort !== "recent";
   const stage = state.stage || null;
-  const sifted = high || sort !== "recent" || stage !== null;
+  const group: GroupChoice = state.group ?? "default";
+  const sifted = high || sort !== "recent" || stage !== null || group !== "default";
+  // Groups exist on this CRM once an answer says so (a filter, the note, or a row carrying its group); never on a v2 CRM.
+  const [grouped, setGrouped] = useState(false);
+  const [allShown, setAllShown] = useState(false);
   const [phase, setPhase] = useState<Phase>("loading");
   const [tick, setTick] = useState(0);
   // The pipeline's bulk imports, for the Imports control; empty until known, and then there is no control.
@@ -154,8 +167,10 @@ export default function ContactsPanel({
     if (shownEstate.current === estate.key) return;
     shownEstate.current = estate.key;
     setHits([]);
+    setGrouped(false);
+    setAllShown(false);
     setPhase("loading");
-    onChange((s) => ({ ...withOpen(s, null), importLabel: null, askList: null, stage: null }));
+    onChange((s) => ({ ...withOpen(s, null), importLabel: null, askList: null, stage: null, group: "default" }));
   });
 
   // The imports are asked for when the tab opens (and for another estate). A failure of any kind
@@ -191,7 +206,7 @@ export default function ContactsPanel({
     if (!listing) return;
     let live = true; // a response for an older query (or after leaving the list) is dropped
     setPhase("loading");
-    const sift: Sift = { high, sort, ...(flip ? { flip } : {}), ...(stage !== null ? { stage } : {}) };
+    const sift: Sift = { high, sort, ...(flip ? { flip } : {}), ...(stage !== null ? { stage } : {}), ...(group !== "default" ? { group } : {}) };
     const run = () =>
       (importLabel !== null
         ? loadImportContacts(estate.key, importLabel, sift)
@@ -204,6 +219,8 @@ export default function ContactsPanel({
           if (res.status === 401) return unauthorizedRef.current();
           if (res.status === 200 && "contacts" in res.body) {
             setHits(res.body.contacts);
+            setAllShown(res.body.allShown === true);
+            if (Array.isArray(res.body.groupFilter) || res.body.allShown === true || res.body.contacts.some((c) => c.member?.group)) setGrouped(true);
             setTotal(typeof res.body.total === "number" ? res.body.total : null);
             return setPhase("ready");
           }
@@ -219,7 +236,7 @@ export default function ContactsPanel({
       clearTimeout(timer);
     };
     // reloadSignal: a change confirmed in Ask makes the rows (stage, next and last action) stale.
-  }, [estate.key, term, tick, listing, high, sort, flip, stage, sifted, reloadSignal, importLabel]);
+  }, [estate.key, term, tick, listing, high, sort, flip, stage, group, sifted, reloadSignal, importLabel]);
 
   const stageName = stage === null ? null : (stages.find((s) => s.key === stage)?.label ?? stageLabel(stage));
   // The empty list says what was asked for: "No high-priority contacts in Lead match ...".
@@ -377,6 +394,25 @@ export default function ContactsPanel({
             </select>
           </div>
         ) : null}
+        {grouped || group !== "default" ? (
+          <div className={card}>
+            <label htmlFor="contacts-group" className={fieldLabel}>
+              Group
+            </label>
+            <select
+              id="contacts-group"
+              value={group}
+              onChange={(e) => onChange((s) => ({ ...s, group: e.target.value as GroupChoice }))}
+              className={`${fieldInput} appearance-none`}
+            >
+              {GROUP_OPTIONS.map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
         {imports.length > 0 || importing ? (
           <div className={card}>
             <label htmlFor="contacts-import" className={fieldLabel}>
@@ -398,6 +434,10 @@ export default function ContactsPanel({
           </div>
         ) : null}
       </div>
+
+      {allShown ? (
+        <p className="px-1 text-[14px] text-neutral-600 dark:text-neutral-400">Every group is switched off for Contacts, so all are shown.</p>
+      ) : null}
 
       {!searching && !sifted && !importing ? (
         <h2 className="px-1 text-sm font-semibold text-neutral-500 dark:text-neutral-400">
@@ -425,7 +465,7 @@ export default function ContactsPanel({
             ? `${none} in this import.`
             : searching
               ? `${none} match "${q}".`
-              : high || stage !== null
+              : high || stage !== null || group !== "default"
                 ? `${none}.`
                 : "No contacts yet."}
         </p>
@@ -443,6 +483,14 @@ export default function ContactsPanel({
                     {hit.work?.priority === "high" ? (
                       <span className="shrink-0 rounded-full bg-ms-blue px-2 py-0.5 text-[12px] font-bold text-white dark:bg-ms-marigold dark:text-ms-on-marigold">
                         High
+                      </span>
+                    ) : null}
+                    {hit.member?.group === "intel" || hit.member?.group === "audience" ? (
+                      <span
+                        data-group-chip
+                        className="shrink-0 rounded-full bg-neutral-200 px-2 py-0.5 text-[12px] font-semibold text-neutral-700 dark:bg-white/10 dark:text-neutral-200"
+                      >
+                        {hit.member.group === "intel" ? "Intel" : "Audience"}
                       </span>
                     ) : null}
                   </span>

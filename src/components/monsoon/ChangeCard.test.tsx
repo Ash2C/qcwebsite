@@ -64,3 +64,16 @@ describe("to-do change cards", () => {
     expect(describeChange(card({ kind: "complete_todo", ...todo, outcome: null }))).toBe('tick off the to-do "Send deck"');
   });
 });
+
+describe("set_group card", () => {
+  const group = { kind: "set_group", ...base, memberId: ID, memberKind: "person", memberName: "Mia Chen", company: "Raffles", about: null, fromGroup: "relationship", toGroup: "intel" } as Proposal;
+
+  it("set_group card wording", () => {
+    show(group);
+    expect(screen.getByText("Contact group")).toBeInTheDocument();
+    expect(screen.getByText("Mia Chen")).toBeInTheDocument();
+    expect(screen.getByText("relationship → intel")).toBeInTheDocument();
+    expect(screen.queryByText("Move stage")).toBeNull();
+    expect(describeChange(card(group))).toBe("move Mia Chen from relationship to intel");
+  });
+});

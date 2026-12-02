@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Profile } from "@/lib/monsoon/contacts";
+import type { ContactGroup } from "@/lib/monsoon/group-names";
 import { claudeFailureText } from "./claudeFailure";
 import MonsoonLoader from "./MonsoonLoader";
 import { proposeChange, researchContact, type EstateInfo, type ProposeBody } from "./api";
@@ -53,6 +54,11 @@ const PRIORITY_CHOICES: { key: "high" | "medium" | "low" | null; label: string }
   { key: "low", label: "Low priority" },
   { key: null, label: "No priority" },
 ];
+const GROUP_CHOICES: { key: ContactGroup; label: string }[] = [
+  { key: "relationship", label: "Relationship" },
+  { key: "intel", label: "Intel" },
+  { key: "audience", label: "Audience" },
+];
 const panelBox = `${cardClass} flex min-w-0 flex-col gap-3 p-4`;
 const alertClass = "break-words text-[15px] font-medium text-red-600 dark:text-red-400";
 
@@ -76,7 +82,7 @@ export default function ProfileActions({
   stagePick,
 }: {
   /** The stage chooser, opened by the stage bubble under the name and drawn into its slot there. */
-  stagePick?: { open: "role" | "stage" | "priority" | null; slot: HTMLElement | null; close: () => void };
+  stagePick?: { open: "role" | "stage" | "priority" | "group" | null; slot: HTMLElement | null; close: () => void };
   estate: EstateInfo;
   profile: Profile;
   reload: () => void;
@@ -461,6 +467,35 @@ export default function ProfileActions({
                         stagePick.close();
                         // Choosing the priority it already has keeps it: nothing is sent.
                         if (!current) void propose({ kind: "set_priority", target: timelineTarget, priority: c.key });
+                      }}
+                      className={`${secondaryButton} flex items-center justify-between gap-2 text-left`}
+                    >
+                      <span className="break-words">{c.label}</span>
+                      {current && <span className="shrink-0 text-[14px] text-neutral-500 dark:text-neutral-400">Current</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>,
+            stagePick.slot,
+          )
+        : null}
+      {stagePick?.open === "group" && stagePick.slot && p.memberOf === "self" && p.member && p.group
+        ? createPortal(
+            <div className={panelBox}>
+              <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">Group</p>
+              <div className="flex flex-col gap-2">
+                {GROUP_CHOICES.map((c) => {
+                  const current = p.group === c.key;
+                  return (
+                    <button
+                      key={c.key}
+                      type="button"
+                      disabled={held || openWork}
+                      onClick={() => {
+                        stagePick.close();
+                        // Choosing the group it is already in keeps it: nothing is sent.
+                        if (!current) void propose({ kind: "set_group", target: timelineTarget, group: c.key });
                       }}
                       className={`${secondaryButton} flex items-center justify-between gap-2 text-left`}
                     >

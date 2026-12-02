@@ -275,8 +275,11 @@ function localDay(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-/** How the Contacts list is filtered and ordered: `flip` reverses a sort other than recent; `stage` keeps one stage. */
-export type Sift = { high: boolean; sort: Sort; flip?: boolean; stage?: string };
+/** Which groups the Contacts list shows: the ones switched on for it (default), one group, or every group. */
+export type GroupChoice = "default" | "all" | ContactGroup;
+
+/** How the Contacts list is filtered and ordered: `flip` reverses a sort other than recent; `stage` keeps one stage; `group` narrows or widens the groups shown. */
+export type Sift = { high: boolean; sort: Sort; flip?: boolean; stage?: string; group?: GroupChoice };
 
 function siftParams(params: URLSearchParams, sift?: Sift): void {
   if (sift?.high) params.set("high", "1");
@@ -285,14 +288,18 @@ function siftParams(params: URLSearchParams, sift?: Sift): void {
     if (sift.flip) params.set("flip", "1");
   }
   if (sift?.stage) params.set("stage", sift.stage);
+  if (sift?.group && sift.group !== "default") params.set("group", sift.group);
 }
+
+/** What the Contacts list comes back with; `groupFilter` is null when no group filter applied (including a CRM without groups). */
+export type ContactsReply = { contacts: SiftHit[]; total?: number; groupFilter?: ContactGroup[] | null; allShown?: boolean };
 
 /** The Contacts list: a search when `q` has text, else the pipeline; `sift` filters and orders it. */
 export async function searchContacts(
   estate: string,
   q: string,
   sift?: Sift,
-): Promise<ApiResult<{ contacts: SiftHit[]; total?: number } | { error: string }>> {
+): Promise<ApiResult<ContactsReply | { error: string }>> {
   const params = new URLSearchParams({ estate, q, today: localDay() });
   siftParams(params, sift);
   return parse(await request(`/api/monsoon/contacts?${params}`, { cache: "no-store" }, TIMEOUT_MS.quick));
@@ -522,7 +529,7 @@ export async function loadImportContacts(
   estate: string,
   label: string,
   sift?: Sift,
-): Promise<ApiResult<{ contacts: SiftHit[]; total?: number } | { error: string }>> {
+): Promise<ApiResult<ContactsReply | { error: string }>> {
   const params = new URLSearchParams({ estate, import: label, today: localDay() });
   siftParams(params, sift);
   return parse(await request(`/api/monsoon/contacts?${params}`, { cache: "no-store" }, TIMEOUT_MS.quick));

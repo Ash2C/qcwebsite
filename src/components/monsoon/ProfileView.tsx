@@ -9,6 +9,7 @@ import ProfileTodos from "./ProfileTodos";
 import { localDate } from "./AskPanel";
 import type { ContactTarget } from "./ContactsPanel";
 import { stageLabel } from "./labels";
+import { GROUP_SAVE_FAILURE, makeRelationship, moveUpDetail, notNow, type MoveOutcome } from "./groupMoves";
 import { card, secondaryButton } from "./styles";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -187,7 +188,9 @@ function ExternalLink({ value }: { value: string }) {
 
 /** Which chooser is open (the type bubble's or the stage bubble's) and where it is drawn: right under the bubbles. */
 export type StagePick = { open: Picking; slot: HTMLElement | null; close: () => void };
-type Picking = "role" | "stage" | "priority" | null;
+type Picking = "role" | "stage" | "priority" | "group" | null;
+
+const GROUP_NAME = { relationship: "Relationship", intel: "Intel", audience: "Audience" } as const;
 
 /** "High priority", "Medium priority", "Low priority" or "No priority". */
 export function priorityLabel(priority: string | null | undefined): string {
@@ -229,6 +232,10 @@ export default function ProfileView({
   const [stageSlot, setStageSlot] = useState<HTMLDivElement | null>(null);
   const closeStage = useCallback(() => setPicking(null), []);
   const [actionBusy, setActionBusy] = useState(false);
+  // The move-up line's buttons: one at a time; a dismissed or moved flag is hidden at once.
+  const [moving, setMoving] = useState(false);
+  const [moveError, setMoveError] = useState<string | null>(null);
+  const [moveDone, setMoveDone] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
   const [profile, setProfile] = useState<Profile | null>(null);
   const [tick, setTick] = useState(0);
@@ -238,6 +245,23 @@ export default function ProfileView({
   const loadFailedRef = useRef(onLoadFailed);
   loadFailedRef.current = onLoadFailed;
   const { memberId, personId, orgId } = target;
+
+  async function moveUp(flagged: string, make: boolean) {
+    if (moving) return;
+    setMoving(true);
+    setMoveError(null);
+    let out: MoveOutcome;
+    try {
+      out = await (make ? makeRelationship(estate.key, flagged) : notNow(estate.key, flagged));
+    } catch {
+      out = GROUP_SAVE_FAILURE;
+    }
+    setMoving(false);
+    if (out === "unauthorized") return unauthorizedRef.current();
+    if (out !== null) return setMoveError(out);
+    setMoveDone(flagged);
+    if (make) reload();
+  }
 
   useEffect(() => {
     let live = true; // a response that arrives after the target changed or the view closed is dropped
@@ -424,6 +448,25 @@ export default function ProfileView({
               ) : member.priority ? (
                 <span className={chip}>{priorityLabel(member.priority)}</span>
               ) : null}
+              {p.group ? (
+                actions ? (
+                  <button
+                    type="button"
+                    aria-expanded={picking === "group"}
+                    aria-label={`Group: ${GROUP_NAME[p.group]}. Change group`}
+                    disabled={actionBusy}
+                    onClick={() => setPicking((o) => (o === "group" ? null : "group"))}
+                    className={`${chip} flex min-h-[36px] items-center gap-1 ring-1 ring-ms-blue/50 disabled:opacity-50 dark:ring-ms-marigold/50`}
+                  >
+                    {p.group === "relationship" ? "Group" : GROUP_NAME[p.group]}
+                    <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <path d={picking === "group" ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"} />
+                    </svg>
+                  </button>
+                ) : p.group !== "relationship" ? (
+                  <span className={chip}>{GROUP_NAME[p.group]}</span>
+                ) : null
+              ) : null}
             </>
           ) : p.memberOf === "company" ? (
             <>
@@ -452,6 +495,27 @@ export default function ProfileView({
         </div>
         <div ref={setStageSlot} />
       </header>
+
+      {p.moveUp && moveDone !== p.moveUp.memberId ? (
+        <div className={`${card} flex flex-col gap-2 p-4`}>
+          <p className="break-words text-[15px] text-neutral-800 dark:text-neutral-100">
+            {`Engaging with you: ${moveUpDetail(p.moveUp)}. Move to relationships?`}
+          </p>
+          {moveError ? (
+            <p role="alert" className="break-words text-[15px] font-medium text-red-600 dark:text-red-400">
+              {moveError}
+            </p>
+          ) : null}
+          <div className="flex gap-2">
+            <button type="button" className={secondaryButton} disabled={actionBusy || moving} onClick={() => moveUp(p.moveUp!.memberId, true)}>
+              Make relationship
+            </button>
+            <button type="button" className={secondaryButton} disabled={actionBusy || moving} onClick={() => moveUp(p.moveUp!.memberId, false)}>
+              Not now
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {/* The contact's to-dos take the place of the old single next action line. */}
       {estate.todos && member ? (

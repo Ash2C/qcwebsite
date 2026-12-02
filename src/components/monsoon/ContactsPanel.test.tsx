@@ -736,3 +736,55 @@ describe("ContactsPanel: reversing a sort and the stage filter", () => {
     expect(stagePicker()).toHaveValue("");
   });
 });
+
+describe("ContactsPanel groups", () => {
+  const grouped = (contacts: unknown[], extra: object = {}) => ({ status: 200, body: { contacts, groupFilter: ["relationship"], ...extra } }) as never;
+  const INTEL = { ...SELF, personId: "p9", name: "Ivy Intel", member: { ...SELF.member, memberId: "m9", group: "intel" } };
+  const AUD = { ...SELF, personId: "p8", name: "Abe Aud", member: { ...SELF.member, memberId: "m8", group: "audience" } };
+  const REL = { ...SELF, member: { ...SELF.member, group: "relationship" } };
+  const picker = () => screen.queryByRole("combobox", { name: "Group" });
+
+  it("Group select sends group param", async () => {
+    m.searchContacts.mockResolvedValue(grouped([REL]));
+    render(<Harness />);
+    await advance(0);
+    const select = picker() as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["Default", "Relationships", "Intel", "Audience", "All"]);
+    expect(select).toHaveValue("default");
+    fireEvent.change(select, { target: { value: "intel" } });
+    await advance(0);
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "recent", group: "intel" });
+    fireEvent.change(picker() as HTMLSelectElement, { target: { value: "all" } });
+    await advance(0);
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "recent", group: "all" });
+    expect(picker()).toHaveValue("all");
+    fireEvent.change(picker() as HTMLSelectElement, { target: { value: "default" } });
+    await advance(0);
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "");
+  });
+
+  it("chip only for intel and audience", async () => {
+    m.searchContacts.mockResolvedValue(grouped([REL, INTEL, AUD]));
+    render(<Harness />);
+    await advance(0);
+    const list = screen.getByRole("list");
+    expect(Array.from(list.querySelectorAll("[data-group-chip]")).map((e) => e.textContent)).toEqual(["Intel", "Audience"]);
+  });
+
+  it("allShown note", async () => {
+    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [INTEL], groupFilter: null, allShown: true } } as never);
+    render(<Harness />);
+    await advance(0);
+    expect(screen.getByText("Every group is switched off for Contacts, so all are shown.")).toBeInTheDocument();
+    expect(picker()).not.toBeNull();
+  });
+
+  it("no group controls on a v2 CRM", async () => {
+    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [SELF], groupFilter: null } } as never);
+    render(<Harness />);
+    await advance(0);
+    expect(picker()).toBeNull();
+    expect(screen.queryByText(/Every group is switched off/)).toBeNull();
+    expect(document.querySelector("[data-group-chip]")).toBeNull();
+  });
+});

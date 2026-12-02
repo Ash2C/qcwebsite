@@ -72,7 +72,7 @@ function view(profile: object = PERSON, props: Props = {}) {
 const click = (user: User, name: string | RegExp) => user.click(screen.getByRole("button", { name }));
 const failed = { status: 500, body: { error: "x" } } as never;
 /** What the profile hands the actions when a bubble under the name is open: the chooser is drawn into the slot. */
-function picking(open: "role" | "stage" | "priority") {
+function picking(open: "role" | "stage" | "priority" | "group") {
   const slot = document.createElement("div");
   document.body.appendChild(slot);
   return { stagePick: { open, slot, close: vi.fn() } };
@@ -953,5 +953,45 @@ describe("Research", () => {
     await click(user, "Save selected");
     expect(await screen.findByText("Could not save. Check signal and try again.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save selected" })).toBeEnabled();
+  });
+});
+
+describe("ProfileActions group chooser", () => {
+  const GROUPED = { ...PERSON, group: "relationship", moveUp: null };
+  const signed = {
+    proposal: {
+      kind: "set_group", estate: "traxo", memberId: "m1", memberKind: "person", memberName: "Jane Tan",
+      company: "Acme Capital", about: null, fromGroup: "relationship", toGroup: "intel", customer: "c", expires: 1,
+    },
+    signature: "s".repeat(64),
+  };
+
+  it("chooser proposes set_group", async () => {
+    const user = userEvent.setup();
+    m.proposeChange.mockResolvedValue({ status: 200, body: { ok: true, signed } } as never);
+    m.actOnCrm.mockResolvedValue({ status: 200, body: { status: "set", message: "Done. Jane Tan is now in intel." } } as never);
+    const pick = picking("group");
+    const h = view(GROUPED, pick);
+    expect(["Relationship Current", "Intel", "Audience"].map((n) => screen.getByRole("button", { name: n })).length).toBe(3);
+    await click(user, "Intel");
+    expect(pick.stagePick.close).toHaveBeenCalled();
+    expect(m.proposeChange).toHaveBeenCalledWith({ estate: "traxo", kind: "set_group", target: { memberId: "m1" }, group: "intel" });
+    expect(await screen.findByText("Done. Jane Tan is now in intel.")).toBeInTheDocument();
+    expect(h.reload).toHaveBeenCalled();
+  });
+
+  it("choosing the current group sends nothing", async () => {
+    const user = userEvent.setup();
+    const pick = picking("group");
+    view({ ...GROUPED, group: "audience" }, pick);
+    await click(user, "Audience Current");
+    expect(pick.stagePick.close).toHaveBeenCalled();
+    expect(m.proposeChange).not.toHaveBeenCalled();
+  });
+
+  it("no group controls on a v2 CRM", () => {
+    view({ ...PERSON, group: null, moveUp: null }, picking("group"));
+    expect(screen.queryByRole("button", { name: "Intel" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Audience" })).toBeNull();
   });
 });

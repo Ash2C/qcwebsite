@@ -150,7 +150,7 @@ export default function ChangeCard({
   return (
     <div className={`${cardClass} flex min-w-0 flex-col gap-3 p-4`}>
       <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-        {isNote ? "Add note" : p.kind === "set_priority" ? "Priority" : p.kind === "set_role" ? "Contact type" : p.kind === "set_next_action" ? "Next action" : "Move stage"}
+        {isNote ? "Add note" : p.kind === "set_priority" ? "Priority" : p.kind === "set_group" ? "Contact group" : p.kind === "set_role" ? "Contact type" : p.kind === "set_next_action" ? "Next action" : "Move stage"}
       </p>
       <div className="flex min-w-0 flex-col">
         <p className="break-words text-[17px] font-semibold leading-snug">{p.memberName}</p>
@@ -166,6 +166,9 @@ export default function ChangeCard({
         <p className="break-words text-[17px]">
           {stageLabel(p.fromRole)} → {stageLabel(p.toRole)}
         </p>
+      )}
+      {p.kind === "set_group" && (
+        <p className="break-words text-[17px]">{`${p.fromGroup} → ${p.toGroup}`}</p>
       )}
       {p.kind === "set_priority" && (
         <p className="break-words text-[17px]">

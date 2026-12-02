@@ -2,15 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GROUPS, PROCESSES, type ContactGroup, type GroupProcess, type GroupSwitches, type MoveUp } from "@/lib/monsoon/group-names";
-import { actOnCrm, dismissMoveUp, fetchGroups, proposeChange, setGroupSwitch, type EstateInfo, type GroupsReply } from "./api";
-import { shortDay } from "./ContactsPanel";
+import { fetchGroups, setGroupSwitch, type EstateInfo, type GroupsReply } from "./api";
+import { GROUP_SAVE_FAILURE, makeRelationship as makeRel, moveUpDetail, notNow as dismiss } from "./groupMoves";
 import MonsoonLoader from "./MonsoonLoader";
 import { card, secondaryButton } from "./styles";
 import { useReportBusy } from "./askPage";
 import { useWide } from "./useWide";
 
 const LOAD_FAILURE = "Could not load. Check signal.";
-const SAVE_FAILURE = "Could not save. Check signal and try again.";
+const SAVE_FAILURE = GROUP_SAVE_FAILURE;
 const NOT_READY = "This CRM needs an upgrade before groups can be used.";
 
 const GROUP_LABEL: Record<ContactGroup, string> = { relationship: "Relationships", intel: "Intel", audience: "Audience" };
@@ -44,12 +44,6 @@ function Switch({ label, on, disabled, onChange }: { label: string; on: boolean;
       </span>
     </button>
   );
-}
-
-function moveUpDetail(m: MoveUp): string {
-  if (m.reason === "meeting") return "meeting";
-  if (m.reason === "logged") return "logged contact";
-  return `${m.emails} emails, last ${shortDay(m.lastAt)}`;
 }
 
 /** The warnings the current switches call for, one line each. */
@@ -144,39 +138,28 @@ export default function GroupsPanel({
   const drop = (memberId: string) =>
     setData((d) => (d ? { ...d, moveUps: d.moveUps.filter((x) => x.memberId !== memberId), moveUpTotal: Math.max(0, d.moveUpTotal - 1) } : d));
 
+  // Both buttons end the same way: signed out, a failure to show, or the list read again / the row dropped.
   function notNow(m: MoveUp) {
     void write(async () => {
-      const res = await dismissMoveUp(estateKey, m.memberId);
-      if (res.status === 401) {
+      const out = await dismiss(estateKey, m.memberId);
+      if (out === "unauthorized") {
         unauthorizedRef.current();
         return null;
       }
-      if (res.status !== 200) return SAVE_FAILURE;
-      drop(m.memberId);
-      return null;
+      if (out === null) drop(m.memberId);
+      return out;
     });
   }
 
-  // The same propose then confirm the profile uses for a priority: one deliberate tap carries it out.
   function makeRelationship(m: MoveUp) {
     void write(async () => {
-      const proposed = await proposeChange({ estate: estateKey, kind: "set_group", target: { memberId: m.memberId }, group: "relationship" });
-      if (proposed.status === 401) {
+      const out = await makeRel(estateKey, m.memberId);
+      if (out === "unauthorized") {
         unauthorizedRef.current();
         return null;
       }
-      const body = proposed.body;
-      if (proposed.status !== 200 || !body || !("ok" in body)) return SAVE_FAILURE;
-      if (!body.ok) return body.reason;
-      const { proposal, signature } = body.signed;
-      const done = await actOnCrm({ estate: estateKey, proposal, signature });
-      if (done.status === 401) {
-        unauthorizedRef.current();
-        return null;
-      }
-      if (done.status !== 200 || !done.body || !("message" in done.body)) return SAVE_FAILURE;
-      if (alive.current) void load();
-      return null;
+      if (out === null && alive.current) void load();
+      return out;
     });
   }
 

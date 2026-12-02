@@ -35,13 +35,15 @@ const words = (v: string | null) => (v ? stageLabel(v) : "No priority");
 /** Who the row is about and what changes, as plain text. */
 function describe(item: BulkItem): { name: string; beside: string | null; change: string | null } {
   const p = item.signed.proposal;
-  if (p.kind === "move_stage" || p.kind === "set_role" || p.kind === "set_priority") {
+  if (p.kind === "move_stage" || p.kind === "set_role" || p.kind === "set_priority" || p.kind === "set_group") {
     const change =
       p.kind === "move_stage"
         ? `${stageLabel(p.fromStage)} → ${stageLabel(p.toStage)}`
         : p.kind === "set_role"
           ? `${stageLabel(p.fromRole)} → ${stageLabel(p.toRole)}`
-          : `${words(p.fromPriority)} → ${words(p.toPriority)}`;
+          : p.kind === "set_group"
+            ? `${p.fromGroup} → ${p.toGroup}`
+            : `${words(p.fromPriority)} → ${words(p.toPriority)}`;
     return { name: p.about ?? p.memberName, beside: p.about ? p.memberName : p.company, change };
   }
   if (p.kind === "add_todo") {
