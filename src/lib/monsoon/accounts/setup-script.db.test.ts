@@ -11,7 +11,7 @@ import { ensureOwner } from "../owners";
 import { applyResearch } from "../research-apply";
 import { makeTestDb, testDb, testRoleName } from "../testing/db";
 import { CRM_LATEST_VERSION, CRM_SCHEMA_SQL } from "./crm-schema.generated";
-import { MONSOON_TABLES_V2, generateSetupScript, loginAndPoliciesScript, todoGrantStatements } from "./setup-script";
+import { MONSOON_TABLES_V3, generateSetupScript, groupGrantStatements, loginAndPoliciesScript, todoGrantStatements } from "./setup-script";
 
 const PLACEHOLDER = "REPLACE-WITH-A-PASSWORD-OF-AT-LEAST-16-CHARACTERS";
 const CUSTOMER = "c0000000-0000-4000-8000-00000000000a";
@@ -42,9 +42,9 @@ describe("generated schema", () => {
     expect(norm(CRM_SCHEMA_SQL)).toBe(joined);
   });
 
-  it("carries the latest version, 2, and both schema files", () => {
-    expect(files).toEqual(["0001_init.sql", "0002_todos.sql"]);
-    expect(CRM_LATEST_VERSION).toBe(2);
+  it("carries the latest version, 3, and all three schema files", () => {
+    expect(files).toEqual(["0001_init.sql", "0002_todos.sql", "0003_groups.sql"]);
+    expect(CRM_LATEST_VERSION).toBe(3);
   });
 });
 
@@ -126,7 +126,7 @@ describe.skipIf(!testDb.available)("Setup script and restricted login (real Post
     expect((await admin.query("SELECT label FROM roles WHERE key = 'desk'")).rows[0].label).toBe("O'Brien Desk");
     expect((await admin.query("SELECT display_name FROM owners WHERE key = 'VF'")).rows[0].display_name).toBe("Pat O'Brien");
     expect((await admin.query("SELECT count(*)::int AS n FROM stages")).rows[0].n).toBe(3);
-    expect((await admin.query("SELECT version FROM schema_migrations ORDER BY version")).rows).toEqual([{ version: 1 }, { version: 2 }]);
+    expect((await admin.query("SELECT version FROM schema_migrations ORDER BY version")).rows).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }]);
     expect((await admin.query("SELECT to_regclass('todos') AS t")).rows[0].t).toBe("todos");
     const role = (
       await admin.query(
@@ -285,6 +285,29 @@ describe.skipIf(!testDb.available)("Setup script and restricted login (real Post
     expect(() => todoGrantStatements(roleA, "pg_catalog")).toThrow("invalid schema name");
   });
 
+  it("groupGrantStatements gives an existing login its group-settings rights, and is safe to repeat", async () => {
+    await admin.query(withPassword(generateSetupScript({ ...vocabulary, roleName: roleA })));
+    await admin.query(`REVOKE ALL ON group_settings FROM ${roleA}`);
+    await admin.query(`DROP POLICY ${roleA}_select ON group_settings`);
+    await admin.query(`DROP POLICY ${roleA}_insert ON group_settings`);
+    await admin.query(`DROP POLICY ${roleA}_update ON group_settings`);
+    const c = await asRole(setupDb, roleA);
+    try {
+      expect(await code(c, "SELECT 1 FROM group_settings")).toBe("42501");
+      await admin.query(groupGrantStatements(roleA, "public"));
+      await admin.query(groupGrantStatements(roleA, "public"));
+      expect((await c.query("SELECT count(*)::int AS n FROM group_settings")).rows[0].n).toBe(12);
+      expect(await code(c, "INSERT INTO group_settings (contact_group, process, enabled) VALUES ('intel', 'ask', true) ON CONFLICT (contact_group, process) DO UPDATE SET enabled = true")).toBeUndefined();
+      expect(await code(c, "UPDATE group_settings SET enabled = false")).toBeUndefined();
+      expect(await code(c, "UPDATE members SET contact_group = 'intel', group_checked_at = now()")).toBeUndefined();
+      expect(await code(c, "DELETE FROM group_settings")).toBe("42501");
+    } finally {
+      await c.end();
+    }
+    expect(() => groupGrantStatements("Bad Role", "public")).toThrow("invalid role name");
+    expect(() => groupGrantStatements(roleA, "pg_catalog")).toThrow("invalid schema name");
+  });
+
   // A role shaped like Supabase's `postgres`: not a superuser, but may create roles and bypass RLS.
   async function makeOwner(db: typeof setupDb, ownTables: boolean): Promise<Client> {
     const a = await db.connect();
@@ -350,7 +373,7 @@ describe.skipIf(!testDb.available)("Setup script and restricted login (real Post
         `SELECT r.role || ':' || t.name AS g
            FROM unnest($1::text[]) AS r(role), unnest($2::text[]) AS t(name)
           WHERE has_table_privilege(r.role, 'public.' || t.name, $3)`,
-        [PUBLIC_ROLES, [...MONSOON_TABLES_V2], ALL_PRIVS],
+        [PUBLIC_ROLES, [...MONSOON_TABLES_V3], ALL_PRIVS],
       );
       return r.rows.map((x) => x.g);
     }
@@ -458,7 +481,7 @@ describe.skipIf(!testDb.available)("Setup script and restricted login (real Post
         ).rows;
       expect(await privs(other, roleB)).toEqual(await privs(admin, roleA));
       expect(await pols(other, roleB)).toEqual(await pols(admin, roleA));
-      expect((await privs(other, roleB)).length).toBe(12 + 7 + 5);
+      expect((await privs(other, roleB)).length).toBe(13 + 8 + 6);
       const c = await asRole(testDb, roleB);
       try {
         expect(await code(c, "DELETE FROM touches")).toBe("42501");

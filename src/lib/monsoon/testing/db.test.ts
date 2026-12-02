@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { makeAccountsTestDb, makeTestDb, makeV1TestDb, testDb, testRoleName } from "./db";
+import { makeAccountsTestDb, makeTestDb, makeV1TestDb, makeV2TestDb, testDb, testRoleName } from "./db";
 
 const POOL = /^\d+$/.test(process.env.VITEST_POOL_ID ?? "") ? process.env.VITEST_POOL_ID : "0";
 const dbName = (url: string) => new URL(url).pathname.slice(1);
@@ -20,14 +20,15 @@ describe("test harness", () => {
     expect(() => makeTestDb("bad name;")).toThrow();
   });
 
-  it.skipIf(!testDb.available)("reset() records every schema version, up to 2, and builds the to-do table", async () => {
+  it.skipIf(!testDb.available)("reset() records every schema version, up to 3, and builds the to-do and group-settings tables", async () => {
     const db = makeTestDb("crm");
     await db.reset();
     const client = await db.connect();
     try {
       const res = await client.query("SELECT version FROM schema_migrations ORDER BY version");
-      expect(res.rows.map((r) => Number(r.version))).toEqual([1, 2]);
+      expect(res.rows.map((r) => Number(r.version))).toEqual([1, 2, 3]);
       expect((await client.query("SELECT to_regclass('todos') AS t")).rows[0].t).toBe("todos");
+      expect((await client.query("SELECT to_regclass('group_settings') AS t")).rows[0].t).toBe("group_settings");
     } finally {
       await client.end();
     }
@@ -42,6 +43,20 @@ describe("test harness", () => {
       expect(res.rows.map((r) => Number(r.version))).toEqual([1]);
       expect((await client.query("SELECT to_regclass('todos') AS t")).rows[0].t).toBeNull();
       expect((await client.query("SELECT count(*)::int AS n FROM stages")).rows[0].n).toBe(5);
+    } finally {
+      await client.end();
+    }
+  });
+
+  it.skipIf(!testDb.available)("makeV2TestDb builds a CRM at schema version 2, with to-dos but no group settings", async () => {
+    const db = makeV2TestDb("crm_v2");
+    await db.reset();
+    const client = await db.connect();
+    try {
+      const res = await client.query("SELECT version FROM schema_migrations ORDER BY version");
+      expect(res.rows.map((r) => Number(r.version))).toEqual([1, 2]);
+      expect((await client.query("SELECT to_regclass('todos') AS t")).rows[0].t).toBe("todos");
+      expect((await client.query("SELECT to_regclass('group_settings') AS t")).rows[0].t).toBeNull();
     } finally {
       await client.end();
     }

@@ -30,11 +30,15 @@ export const MONSOON_TABLES: readonly string[] = [
 export const TODO_TABLE = "todos";
 /** The eleven tables plus the to-do table: what a version 2 CRM holds. */
 export const MONSOON_TABLES_V2: readonly string[] = [...MONSOON_TABLES, TODO_TABLE];
-const ALL_TABLES = MONSOON_TABLES_V2;
+/** The contact-group switches, added at schema version 3. */
+export const GROUP_SETTINGS_TABLE = "group_settings";
+/** The to-do tables plus the group switches: what a version 3 CRM holds. */
+export const MONSOON_TABLES_V3: readonly string[] = [...MONSOON_TABLES_V2, GROUP_SETTINGS_TABLE];
+const ALL_TABLES = MONSOON_TABLES_V3;
 // The triggers on members and todos run as the invoking login, so it needs to read, insert and
 // update todos (and be let through by row security) for a direct next_action write to work.
-const INSERT_TABLES = ["orgs", "people", "members", "touches", "captures", "owners", TODO_TABLE];
-const UPDATE_TABLES = ["orgs", "people", "members", "touches", TODO_TABLE];
+const INSERT_TABLES = ["orgs", "people", "members", "touches", "captures", "owners", TODO_TABLE, GROUP_SETTINGS_TABLE];
+const UPDATE_TABLES = ["orgs", "people", "members", "touches", TODO_TABLE, GROUP_SETTINGS_TABLE];
 
 const lit = (v: string) => `'${v.replace(/'/g, "''")}'`;
 
@@ -144,6 +148,33 @@ REVOKE ALL ON ${TODO_TABLE} FROM ${role};
 GRANT SELECT, INSERT, UPDATE ON ${TODO_TABLE} TO ${role};
 
 ${policyStatements(role, [TODO_TABLE], [TODO_TABLE], [TODO_TABLE]).join("\n")}
+`;
+}
+
+/**
+ * Grants and row-security policies on the group-settings table for a login that already exists, such as
+ * a client whose CRM was just upgraded to version 3. Safe to repeat.
+ */
+export function groupGrantStatements(roleName: string, schema: string): string {
+  const role = checkRole(roleName);
+  const sch = checkSchemaName(schema);
+  return `DO $$
+DECLARE
+  r text;
+BEGIN
+  FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      EXECUTE format('REVOKE ALL ON ${GROUP_SETTINGS_TABLE} FROM %I', r);
+    END IF;
+  END LOOP;
+END
+$$;
+
+GRANT USAGE ON SCHEMA ${sch} TO ${role};
+REVOKE ALL ON ${GROUP_SETTINGS_TABLE} FROM ${role};
+GRANT SELECT, INSERT, UPDATE ON ${GROUP_SETTINGS_TABLE} TO ${role};
+
+${policyStatements(role, [GROUP_SETTINGS_TABLE], [GROUP_SETTINGS_TABLE], [GROUP_SETTINGS_TABLE]).join("\n")}
 `;
 }
 

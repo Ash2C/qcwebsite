@@ -138,6 +138,11 @@ export function makeV1TestDb(name: string): TestDb {
   return makeNamedDb(`monsoon_${name}_test_w${POOL_ID}`, (client) => populateCrmUpTo(client, SCHEMA_FILES.slice(0, 1)));
 }
 
+/** A CRM at schema version 2 (0001 and 0002), the way a client's database is before the contact groups arrive. */
+export function makeV2TestDb(name: string): TestDb {
+  return makeNamedDb(`monsoon_${name}_test_w${POOL_ID}`, (client) => populateCrmUpTo(client, SCHEMA_FILES.slice(0, 2)));
+}
+
 export function makeAccountsTestDb(): TestDb {
   return makeNamedDb(`monsoon_accounts_test_w${POOL_ID}`, populateAccounts);
 }

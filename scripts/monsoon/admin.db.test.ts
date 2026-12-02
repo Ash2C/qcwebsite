@@ -747,7 +747,7 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       const c = await crm.connect();
       try {
         const t = await c.query("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname = 'public'");
-        expect(t.rows[0].n).toBe(12);
+        expect(t.rows[0].n).toBe(13);
         expect((await c.query("SELECT key FROM stages ORDER BY ord")).rows.map((r) => r.key)).toEqual(["new", "won"]);
         expect((await c.query("SELECT key FROM roles")).rows.map((r) => r.key)).toEqual(["investor"]);
         expect((await c.query("SELECT key, display_name FROM owners ORDER BY key")).rows).toEqual([
@@ -1179,7 +1179,7 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       const c = await crm.connect();
       try {
         await c.query(`SET search_path TO ${schema}`);
-        expect((await c.query("SELECT max(version)::int AS v FROM schema_migrations")).rows[0].v).toBe(2);
+        expect((await c.query("SELECT max(version)::int AS v FROM schema_migrations")).rows[0].v).toBe(3);
         expect((await c.query("SELECT title, source, status FROM todos")).rows).toEqual([{ title: "Send deck", source: "migrated", status: "open" }]);
       } finally {
         await c.end();
@@ -1187,6 +1187,11 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       const l = await loginTo(schema, user);
       try {
         await l.query("INSERT INTO todos (title, source) VALUES ('Call back', 'app')");
+        // The login can read and switch the group settings, and sort a member, but not delete a switch.
+        expect((await l.query("SELECT count(*)::int AS n FROM group_settings")).rows[0].n).toBe(12);
+        await l.query("UPDATE group_settings SET enabled = true WHERE contact_group = 'intel' AND process = 'ask'");
+        await l.query("UPDATE members SET contact_group = 'audience', group_checked_at = now()");
+        await expect(l.query("DELETE FROM group_settings")).rejects.toMatchObject({ code: "42501" });
         await expect(l.query("DELETE FROM todos")).rejects.toMatchObject({ code: "42501" });
         expect((await l.query("SELECT count(*)::int AS n FROM todos")).rows[0].n).toBe(2);
       } finally {
@@ -1247,7 +1252,7 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       return { schema, login };
     }
 
-    it("brings a version 1 CRM on its own project to version 2, migrates the next action, and the login cannot delete a to-do", async () => {
+    it("brings a version 1 CRM on its own project to version 3, migrates the next action, and the login cannot delete a to-do", async () => {
       const c = await crm.connect();
       await seedMember(c);
       await v1Login(c, "public", role);
@@ -1255,21 +1260,21 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       await client.query("UPDATE pipelines SET project_ref = $1", [REF]);
 
       expect(await upgrade(ownArgs)).toBe(0);
-      expect(lines).toEqual(["acme/main: 1 -> 2"]);
+      expect(lines).toEqual(["acme/main: 1 -> 3"]);
       noSecrets();
       expect(connects).toEqual([`postgresql://postgres.${REF}:${encodeURIComponent(OWNER_PW)}@${POOLER}:5432/postgres`]);
       await expectUpgraded("public", role);
 
       // The second run changes nothing.
       expect(await upgrade(ownArgs)).toBe(0);
-      expect(lines).toEqual(["acme/main: already at 2"]);
+      expect(lines).toEqual(["acme/main: already at 3"]);
       expect(await count("public")).toBe(2);
     });
 
-    it("brings a shared CRM to version 2 through the shared admin address, applying only what is above its version", async () => {
+    it("brings a shared CRM to version 3 through the shared admin address, applying only what is above its version", async () => {
       const { schema, login } = await sharedV1("acme");
       expect(await upgrade(["acme", "main"], { MONSOON_SHARED_DB_ADMIN_URL: SHARED_URL })).toBe(0);
-      expect(lines).toEqual(["acme/main: 1 -> 2"]);
+      expect(lines).toEqual(["acme/main: 1 -> 3"]);
       noSecrets();
       expect(connects).toEqual([SHARED_URL]);
       await expectUpgraded(schema, login);
@@ -1278,13 +1283,13 @@ describe.skipIf(!db.available)("monsoon admin", () => {
         // Nothing leaked into public, and version 1 was not applied again.
         expect((await c.query("SELECT to_regclass('public.todos') AS t")).rows[0].t).toBeNull();
         await c.query(`SET search_path TO ${schema}`);
-        expect((await c.query("SELECT version FROM schema_migrations ORDER BY version")).rows.map((r) => r.version)).toEqual([1, 2]);
+        expect((await c.query("SELECT version FROM schema_migrations ORDER BY version")).rows.map((r) => r.version)).toEqual([1, 2, 3]);
       } finally {
         await c.end();
       }
 
       expect(await upgrade(["acme", "main"], { MONSOON_SHARED_DB_ADMIN_URL: SHARED_URL })).toBe(0);
-      expect(lines).toEqual(["acme/main: already at 2"]);
+      expect(lines).toEqual(["acme/main: already at 3"]);
       expect(await count(schema)).toBe(2);
     });
 
@@ -1343,9 +1348,9 @@ describe.skipIf(!db.available)("monsoon admin", () => {
 
       expect(await upgrade(["--all-shared"], { MONSOON_SHARED_DB_ADMIN_URL: SHARED_URL })).toBe(1);
       expect(lines).toHaveLength(3);
-      expect(lines[0]).toBe("acme/main: 1 -> 2");
+      expect(lines[0]).toBe("acme/main: 1 -> 3");
       expect(lines[1]).toMatch(/^other\/main: failed \(/);
-      expect(lines[2]).toBe("zeta/main: 1 -> 2");
+      expect(lines[2]).toBe("zeta/main: 1 -> 3");
       noSecrets();
       expect(connects).toEqual([SHARED_URL]);
       for (const code of ["acme", "zeta"]) {

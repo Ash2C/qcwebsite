@@ -15,6 +15,7 @@ import {
   checkSchemaName,
   generateSetupScript,
   loginAndPoliciesScript,
+  groupGrantStatements,
   todoGrantStatements,
   type SetupVocabulary,
 } from "../../src/lib/monsoon/accounts/setup-script";
@@ -218,6 +219,7 @@ async function upgradeSchema(conn: ClientBase, schema: string, role: string, fil
       await conn.query("INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING", [f.version]);
     }
     await conn.query(todoGrantStatements(role, sch));
+    await conn.query(groupGrantStatements(role, sch));
     await conn.query("COMMIT");
     return `${cur} -> ${CRM_LATEST_VERSION}`;
   } catch (err) {

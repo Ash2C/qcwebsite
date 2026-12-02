@@ -22,16 +22,16 @@ const PASSWORD = "fixed-test-password-0123456789";
 
 describe("the setup script for existing callers does not change by a byte", () => {
   it("generateSetupScript with the default login", () => {
-    expect(sha(generateSetupScript(vocabulary))).toMatchInlineSnapshot(`"0a95d4b088383ab8b9ce35e128f1f890a44d113b9505927c5734621b62b207f0"`);
+    expect(sha(generateSetupScript(vocabulary))).toMatchInlineSnapshot(`"2767b679cea7574480e3bd18db471f65779d271fb80e506ad95d1d5d6112fae7"`);
   });
 
   it("generateSetupScript with a named login and a password (the host command)", () => {
-    expect(sha(generateSetupScript({ ...vocabulary, roleName: "monsoon_app", password: PASSWORD }))).toMatchInlineSnapshot(`"e2f9f726e41f3a3261c44f4c822b0b45834ef607cf5f885c7312ddf2364507a8"`);
-    expect(sha(generateSetupScript({ ...vocabulary, roleName: "monsoon_app_w3", password: PASSWORD }))).toMatchInlineSnapshot(`"589f617e20f448ffd34e14b818ba747424ec7ae166c4c3f05c1adf4ab2600f17"`);
+    expect(sha(generateSetupScript({ ...vocabulary, roleName: "monsoon_app", password: PASSWORD }))).toMatchInlineSnapshot(`"a3c2d5aa60b143c23c7b8eb51437f15beda9b74ee32cac59d1189d5f1e7d8024"`);
+    expect(sha(generateSetupScript({ ...vocabulary, roleName: "monsoon_app_w3", password: PASSWORD }))).toMatchInlineSnapshot(`"ec94d67676e1173a3ca454bbba415c3cadd32fb71f5e3e9ab8c528b765214b4e"`);
   });
 
   it("generateSetupScript with an empty vocabulary", () => {
-    expect(sha(generateSetupScript({ stages: [], roles: [], owners: [] }))).toMatchInlineSnapshot(`"1bfc0dd779cae28647f85148433e9724f28ede09e20483d77487c5fa95dac5ad"`);
+    expect(sha(generateSetupScript({ stages: [], roles: [], owners: [] }))).toMatchInlineSnapshot(`"d88b8ae17685ae8f736e86569cf58f72c2b482d655c3304a87d36a3dc8e30c4f"`);
   });
 
   it("naming the schema public is the same as not naming one", () => {
@@ -40,8 +40,8 @@ describe("the setup script for existing callers does not change by a byte", () =
   });
 
   it("loginAndPoliciesScript", () => {
-    expect(sha(loginAndPoliciesScript())).toMatchInlineSnapshot(`"40cf293ee23e2474ded85c36c916acef552ed227dabc04853ea647c01b7e2d22"`);
-    expect(sha(loginAndPoliciesScript("monsoon_app_w3"))).toMatchInlineSnapshot(`"b0a147edd1dbe46d73de50b4f7eba2ca9ae2853bbd4e0e8999f1818551666562"`);
+    expect(sha(loginAndPoliciesScript())).toMatchInlineSnapshot(`"d4a5ed5dc4a51fc0ed0f3c76167d40faadd15bc47e78a0c9396cc57ebabf5900"`);
+    expect(sha(loginAndPoliciesScript("monsoon_app_w3"))).toMatchInlineSnapshot(`"8fbe51a1edc9e25a5bd5c44745092504cf6f6ddfad080bc57e598a0e0aba64a0"`);
   });
 });
 

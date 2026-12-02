@@ -4,7 +4,7 @@
 import type { Client } from "pg";
 import { parseAllowedDbUrl } from "./address";
 import { withPipelineDb } from "../db";
-import { MONSOON_TABLES, MONSOON_TABLES_V2, checkSchemaName } from "./setup-script";
+import { MONSOON_TABLES, MONSOON_TABLES_V2, MONSOON_TABLES_V3, checkSchemaName } from "./setup-script";
 
 export type SetupFailure =
   | "address"
@@ -63,7 +63,7 @@ function inSchema(sql: string, schema: string): string {
 }
 
 async function checkDatabase(db: Client, roleName: string, defaultRole: string, schema: string): Promise<SetupFailure | null> {
-  // The version says which tables to expect: the eleven at version 1, plus todos from version 2.
+  // The version says which tables to expect: the eleven at version 1, plus todos from version 2 and group_settings from version 3.
   // A database with no schema_migrations table yet reads as no version, and fails on its tables.
   let latest = 0;
   try {
@@ -71,7 +71,7 @@ async function checkDatabase(db: Client, roleName: string, defaultRole: string, 
   } catch {
     latest = 0;
   }
-  const TABLES = latest >= 2 ? [...MONSOON_TABLES_V2] : [...MONSOON_TABLES];
+  const TABLES = latest >= 3 ? [...MONSOON_TABLES_V3] : latest >= 2 ? [...MONSOON_TABLES_V2] : [...MONSOON_TABLES];
 
   const present = await step("tables", () =>
     db.query(inSchema("SELECT count(*)::int AS n FROM unnest($1::text[]) AS t(name) WHERE to_regclass('public.' || t.name) IS NOT NULL", schema), [

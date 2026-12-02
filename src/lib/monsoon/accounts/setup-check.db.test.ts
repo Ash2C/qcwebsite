@@ -1,16 +1,24 @@
 import { randomBytes } from "node:crypto";
 import { Client } from "pg";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ensureAnonRole, makeTestDb, makeV1TestDb, testRoleName } from "../testing/db";
+import { ensureAnonRole, makeTestDb, makeV1TestDb, makeV2TestDb, testRoleName } from "../testing/db";
 import { SETUP_MESSAGES, runSetupChecks, type SetupFailure } from "./setup-check";
 import { loginAndPoliciesScript } from "./setup-script";
 
 const PLACEHOLDER = "REPLACE-WITH-A-PASSWORD-OF-AT-LEAST-16-CHARACTERS";
 const db = makeTestDb("setupcheck");
 
-// The login script as it was before to-dos: the eleven tables only, for a database still at version 1.
-function loginAndPoliciesScriptV1(): string {
+// The login script as it was before the group switches: the twelve tables, for a database still at version 2.
+function loginAndPoliciesScriptV2(): string {
   return loginAndPoliciesScript(ROLE)
+    .replace(/, group_settings/g, "")
+    .split("\n")
+    .filter((l) => !/ ON group_settings[ ;]/.test(l))
+    .join("\n");
+}
+// ... and before to-dos: the eleven tables only, for a database still at version 1.
+function loginAndPoliciesScriptV1(): string {
+  return loginAndPoliciesScriptV2()
     .replace(/, todos/g, "")
     .split("\n")
     .filter((l) => !/ ON todos[ ;]/.test(l))
@@ -66,8 +74,8 @@ describe.skipIf(!db.available)("runSetupChecks (real Postgres)", { timeout: 20_0
     expect(tryClaude).toHaveBeenCalledWith("sk-ant-test-key");
   });
 
-  it("passes a version 2 database that has the to-do table", async () => {
-    expect((await admin.query("SELECT max(version)::int AS v FROM schema_migrations")).rows[0].v).toBe(2);
+  it("passes a version 3 database that has the to-do and group-settings tables", async () => {
+    expect((await admin.query("SELECT max(version)::int AS v FROM schema_migrations")).rows[0].v).toBe(3);
     expect(await check({ claudeKey: null })).toEqual({ ok: true });
   });
 
@@ -87,6 +95,27 @@ describe.skipIf(!db.available)("runSetupChecks (real Postgres)", { timeout: 20_0
       await a.query(`DROP OWNED BY ${ROLE}`);
       await a.end();
     }
+  });
+
+  it("still passes a database built from 0001 and 0002, at version 2", async () => {
+    const v2 = makeV2TestDb("setupcheck_v2");
+    await v2.reset();
+    const a = await v2.connect();
+    try {
+      await a.query(`DROP OWNED BY ${ROLE}`);
+      await a.query(loginAndPoliciesScriptV2().replace(PLACEHOLDER, password));
+      const u = new URL(v2.url());
+      const dbUrl = `postgresql://${ROLE}:${encodeURIComponent(password)}@${u.hostname}:${u.port}${u.pathname}`;
+      expect(await check({ claudeKey: null, dbUrl })).toEqual({ ok: true });
+    } finally {
+      await a.query(`DROP OWNED BY ${ROLE}`);
+      await a.end();
+    }
+  });
+
+  it("tables: the database says version 3 but has no group_settings table", async () => {
+    await admin.query("DROP TABLE group_settings CASCADE");
+    expect(await check()).toEqual(failure("tables"));
   });
 
   it("tables: the database says version 2 but has no todos table", async () => {
