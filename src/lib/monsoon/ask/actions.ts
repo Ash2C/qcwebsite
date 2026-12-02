@@ -10,6 +10,7 @@ import {
   type Proposal,
   type SignedProposal,
 } from "./proposal";
+import type { ContactGroup } from "../groups";
 import { readOnly, vocabulary, type MemberKind } from "./queries";
 
 export type Target = { memberId?: string; personId?: string };
@@ -120,7 +121,8 @@ export function signFor(
     | { fromStage: string; toStage: string }
     | { fromRole: string; toRole: string }
     | { fromAction: string | null; fromDate: string | null; toAction: string | null; toDate: string | null }
-    | { fromPriority: Priority | null; toPriority: Priority | null },
+    | { fromPriority: Priority | null; toPriority: Priority | null }
+    | { fromGroup: ContactGroup; toGroup: ContactGroup },
 ): SignedProposal {
   const base = {
     customer: bind.customer,
@@ -140,7 +142,9 @@ export function signFor(
         ? { kind: "set_next_action", ...base, ...extra }
       : "toRole" in extra
         ? { kind: "set_role", ...base, ...extra }
-        : { kind: "set_priority", ...base, ...extra };
+        : "toGroup" in extra
+          ? { kind: "set_group", ...base, ...extra }
+          : { kind: "set_priority", ...base, ...extra };
   return { proposal, signature: signProposal(proposal) };
 }
 const sign = signFor;
@@ -245,6 +249,25 @@ export async function proposePriority(
     return { ok: false, reason: to ? `${memberName} is already ${to} priority.` : `${memberName} has no priority set.` };
   }
   return { ok: true, signed: sign(found.member, bind, nowMs, { fromPriority: priority, toPriority: to }) };
+}
+
+/** Moves a member to another contact group. Only for a CRM at schema version 3 or later (the route checks). */
+export async function proposeGroup(
+  db: ClientBase,
+  bind: Binding,
+  target: Target,
+  to: ContactGroup,
+  nowMs: number,
+): Promise<ProposeResult> {
+  const found = await resolve(db, target);
+  if (!found.ok) return found;
+  const r = await readOnly(db, async () =>
+    (await db.query("SELECT contact_group FROM members WHERE id = $1", [found.member.memberId])).rows[0],
+  );
+  if (!r) return { ok: false, reason: NO_CONTACT };
+  const from = r.contact_group as ContactGroup;
+  if (from === to) return { ok: false, reason: `${found.member.memberName} is already in ${to}.` };
+  return { ok: true, signed: sign(found.member, bind, nowMs, { fromGroup: from, toGroup: to }) };
 }
 
 /** Run `fn` in one read-committed transaction; commit when it asks to, otherwise roll back. */

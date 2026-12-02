@@ -411,6 +411,7 @@ function describeChange(p: SignedProposal): string {
   }
   if (x.kind === "set_role") return `Change the type of ${who}${via} from ${x.fromRole} to ${x.toRole}`;
   if (x.kind === "set_priority") return `Change the priority of ${who}${via} from ${x.fromPriority ?? "none"} to ${x.toPriority ?? "none"}`;
+  if (x.kind === "set_group") return `Move ${who}${via} from ${x.fromGroup} to ${x.toGroup}`;
   return x.kind === "add_note"
     ? `Add a note to ${who}${via}: ${p.text ?? ""}`
     : `Move ${who} from ${x.fromStage} to ${x.toStage}`;

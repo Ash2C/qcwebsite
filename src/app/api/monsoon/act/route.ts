@@ -3,6 +3,7 @@ import { ensureOwner } from "@/lib/monsoon/owners";
 import { requireAccount, type Account } from "@/lib/monsoon/accounts/account";
 import type { ActivityAction } from "@/lib/monsoon/accounts/store";
 import { addNote, moveStage, setNextAction, setPriority, setRole } from "@/lib/monsoon/ask/actions";
+import { groupsReady, setGroup } from "@/lib/monsoon/groups";
 import { verifyProposal, type Proposal } from "@/lib/monsoon/ask/proposal";
 import { vocabulary } from "@/lib/monsoon/ask/queries";
 import { carryOutTodo } from "@/lib/monsoon/ask/todo-actions";
@@ -28,6 +29,7 @@ const ACTIVITY: Record<Proposal["kind"], ActivityAction> = {
   move_stage: "act_stage",
   // A priority change is a detail of the contact; the accounts activity log has no kind of its own for it.
   set_priority: "act_details",
+  set_group: "act_details",
   set_role: "act_details",
   set_next_action: "act_details",
   update_details: "act_details",
@@ -127,6 +129,18 @@ async function applyOne(
         set: `Done. ${who} is now ${label(proposal.toRole)}.`,
         already: `${who} is already ${label(proposal.toRole)}; nothing changed.`,
         changed: `${who} is now ${label(done.role)}; nothing changed.`,
+        missing: `${who} is no longer on the pipeline; nothing changed.`,
+      };
+      return { status: done.status, message: messages[done.status] };
+    }
+    if (proposal.kind === "set_group") {
+      const who = proposal.memberName;
+      if (!(await groupsReady(db))) return { status: "failed", message: "This CRM needs an upgrade before groups can be changed" };
+      const done = await setGroup(db, proposal.memberId, proposal.fromGroup, proposal.toGroup, owner);
+      const messages = {
+        set: `${who} is now in ${proposal.toGroup}.`,
+        already: `${who} is already in ${proposal.toGroup}; nothing changed.`,
+        changed: `${who} is now in ${done.group}; nothing changed.`,
         missing: `${who} is no longer on the pipeline; nothing changed.`,
       };
       return { status: done.status, message: messages[done.status] };

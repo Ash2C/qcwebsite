@@ -3,6 +3,7 @@
 // Every proposal names the customer it was made for and the pipeline key, both inside the signature,
 // so a proposal made for one customer can never be carried out for another.
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { GROUPS, type ContactGroup } from "../groups";
 import type { MemberKind } from "./queries";
 
 /** Who a proposal is for: the customer's id (uuid) and the pipeline key. Never from a request body. */
@@ -72,6 +73,19 @@ export type Proposal =
       about: string | null;
       fromPriority: Priority | null;
       toPriority: Priority | null;
+      expires: number;
+    }
+  | {
+      kind: "set_group";
+      customer: string;
+      estate: string;
+      memberId: string;
+      memberKind: MemberKind;
+      memberName: string;
+      company: string | null;
+      about: string | null;
+      fromGroup: ContactGroup;
+      toGroup: ContactGroup;
       expires: number;
     }
   | {
@@ -146,6 +160,7 @@ export type Proposal =
 
 export const PRIORITIES = ["high", "medium", "low"] as const;
 export type Priority = (typeof PRIORITIES)[number];
+const isGroup = (v: unknown): v is ContactGroup => (GROUPS as readonly unknown[]).includes(v);
 const isPriorityOrNull = (v: unknown): v is Priority | null => v === null || (PRIORITIES as readonly unknown[]).includes(v);
 
 export type ResearchField = "title" | "linkedin" | "country" | "email" | "phone" | "website";
@@ -189,6 +204,7 @@ const KEYS: Record<string, readonly string[]> = {
   add_note: COMMON,
   move_stage: [...COMMON, "fromStage", "toStage"],
   set_priority: [...COMMON, "fromPriority", "toPriority"],
+  set_group: [...COMMON, "fromGroup", "toGroup"],
   set_role: [...COMMON, "fromRole", "toRole"],
   set_next_action: [...COMMON, "fromAction", "fromDate", "toAction", "toDate"],
   update_details: ["kind", "customer", "estate", "target", "targetName", "company", "changes", "logMemberId", "addsToPipeline", "expires"],
@@ -349,6 +365,7 @@ function wellFormed(p: unknown): p is Proposal {
   if (o.kind === "set_priority" && (!isPriorityOrNull(o.fromPriority) || !isPriorityOrNull(o.toPriority) || o.fromPriority === o.toPriority)) {
     return false;
   }
+  if (o.kind === "set_group" && (!isGroup(o.fromGroup) || !isGroup(o.toGroup) || o.fromGroup === o.toGroup)) return false;
   return true;
 }
 

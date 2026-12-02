@@ -6,6 +6,7 @@ import { testDb } from "../testing/db";
 import {
   addNote,
   moveStage,
+  proposeGroup,
   proposeNextAction,
   proposeNote,
   proposePriority,
@@ -15,6 +16,7 @@ import {
   setPriority,
   setRole,
 } from "./actions";
+import { setGroup } from "../groups";
 import { verifyProposal } from "./proposal";
 
 const NOW = 1_800_000_000_000;
@@ -308,6 +310,37 @@ describe.skipIf(!testDb.available)("Ask writes (real Postgres)", () => {
       expect(await setRole(db, id.mLi, "investor", "client", "VF")).toEqual({ status: "changed", role: "introducer" });
       expect(await setRole(db, id.mLi, "investor", "introducer", "VF")).toEqual({ status: "already", role: "introducer" });
       expect(await setRole(db, randomUUID(), "investor", "introducer", "VF")).toEqual({ status: "missing", role: null });
+      expect(await snapshot()).toEqual(before);
+    });
+  });
+
+  describe("contact group", () => {
+    const group = async (member: string) => (await db.query("SELECT contact_group FROM members WHERE id = $1", [member])).rows[0].contact_group;
+
+    it("proposes a move with the current group of the member, signed, and reads only", async () => {
+      const before = await snapshot();
+      const r = await proposeGroup(db, ZEROONE, { memberId: id.mLi }, "intel", NOW);
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(r.signed.proposal).toMatchObject({ kind: "set_group", memberId: id.mLi, memberName: "Li Wei", fromGroup: "relationship", toGroup: "intel" });
+      expect(verifyProposal(r.signed.proposal, r.signed.signature, NOW)).toBe(true);
+      expect(await snapshot()).toEqual(before);
+      expect(await proposeGroup(db, ZEROONE, { memberId: id.mLi }, "relationship", NOW)).toEqual({ ok: false, reason: "Li Wei is already in relationship." });
+      expect(await proposeGroup(db, ZEROONE, { memberId: randomUUID() }, "intel", NOW)).toEqual({ ok: false, reason: "No such contact." });
+    });
+
+    it("act applies set_group and writes the touch", async () => {
+      expect(await setGroup(db, id.mLi, "relationship", "audience", "VF")).toEqual({ status: "set", group: "audience" });
+      expect(await group(id.mLi)).toBe("audience");
+      const log = await db.query("SELECT kind, by_whom, summary FROM touches WHERE member_id = $1", [id.mLi]);
+      expect(log.rows).toEqual([{ kind: "system", by_whom: "VF", summary: "Group: relationship → audience" }]);
+    });
+
+    it("act reports changed when the group moved since proposing", async () => {
+      await db.query("UPDATE members SET contact_group = 'intel' WHERE id = $1", [id.mLi]);
+      const before = await snapshot();
+      expect(await setGroup(db, id.mLi, "relationship", "audience", "VF")).toEqual({ status: "changed", group: "intel" });
+      expect(await setGroup(db, id.mLi, "relationship", "intel", "VF")).toEqual({ status: "already", group: "intel" });
       expect(await snapshot()).toEqual(before);
     });
   });

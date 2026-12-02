@@ -33,6 +33,7 @@ export function describeChange(c: AskCard): string {
   if (p.kind === "drop_todo") return `drop the to-do "${p.title}"`;
   if (p.kind === "set_next_action") return p.toAction ? `set the next action for ${p.memberName}` : `clear the next action for ${p.memberName}`;
   if (p.kind === "set_role") return `change the type of ${p.memberName} from ${stageLabel(p.fromRole)} to ${stageLabel(p.toRole)}`;
+  if (p.kind === "set_group") return `move ${p.memberName} from ${p.fromGroup} to ${p.toGroup}`;
   if (p.kind === "set_priority") return `change the priority of ${p.memberName} from ${p.fromPriority ?? "none"} to ${p.toPriority ?? "none"}`;
   return p.kind === "add_note"
     ? `add a note to ${p.memberName}`

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireAccount } from "@/lib/monsoon/accounts/account";
-import { proposeNextAction, proposeNote, proposePriority, proposeRole, proposeStage } from "@/lib/monsoon/ask/actions";
+import { proposeGroup, proposeNextAction, proposeNote, proposePriority, proposeRole, proposeStage } from "@/lib/monsoon/ask/actions";
 import { PRIORITIES, type Priority } from "@/lib/monsoon/ask/proposal";
+import { GROUPS, groupsReady, type ContactGroup } from "@/lib/monsoon/groups";
 import { readJson } from "@/lib/monsoon/body";
 import { DETAIL_LABELS, proposeDetails, type DetailInput } from "@/lib/monsoon/details";
 
@@ -10,7 +11,9 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 const MAX_BODY = 16_384;
-const KINDS = ["add_note", "move_stage", "set_next_action", "set_priority", "set_role", "update_details"];
+const KINDS = ["add_note", "move_stage", "set_next_action", "set_priority", "set_group", "set_role", "update_details"];
+
+const GROUPS_NOT_READY = "This CRM needs an upgrade before groups can be changed";
 
 function bad(error: string) {
   return NextResponse.json({ error }, { status: 400 });
@@ -67,6 +70,8 @@ export async function POST(request: Request) {
     stage = b.stage;
   } else if (b.kind === "set_priority") {
     if (b.priority !== null && !(PRIORITIES as readonly unknown[]).includes(b.priority)) return bad("Invalid priority");
+  } else if (b.kind === "set_group") {
+    if (!(GROUPS as readonly unknown[]).includes(b.group)) return bad("Invalid group");
   } else if (b.kind === "set_role") {
     if (typeof b.role !== "string") return bad("Invalid type");
   } else if (b.kind === "set_next_action") {
@@ -96,6 +101,10 @@ export async function POST(request: Request) {
       if (b.kind === "set_role") {
         return proposeRole(db, bind, { memberId: target.memberId, personId: target.personId }, b.role as string, nowMs);
       }
+      if (b.kind === "set_group") {
+        if (!(await groupsReady(db))) return { error: GROUPS_NOT_READY };
+        return proposeGroup(db, bind, { memberId: target.memberId, personId: target.personId }, b.group as ContactGroup, nowMs);
+      }
       if (b.kind === "set_priority") {
         return proposePriority(db, bind, { memberId: target.memberId, personId: target.personId }, b.priority as Priority | null, nowMs);
       }
@@ -105,6 +114,7 @@ export async function POST(request: Request) {
         newCompany: b.newCompany === true,
       });
     });
+    if ("error" in result) return NextResponse.json(result, { status: 409 });
     return NextResponse.json(result);
   } catch (err) {
     // Name and code only: the message can carry connection details or contact data.

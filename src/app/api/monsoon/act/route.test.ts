@@ -5,6 +5,8 @@ import { signProposal, type Proposal } from "@/lib/monsoon/ask/proposal";
 const addNote = vi.fn();
 const moveStage = vi.fn();
 const setPriority = vi.fn();
+const setGroup = vi.fn();
+const groupsReady = vi.fn();
 const vocabulary = vi.fn();
 const applyDetails = vi.fn();
 vi.mock("@/lib/monsoon/details", async (importOriginal) => ({
@@ -26,6 +28,11 @@ vi.mock("@/lib/monsoon/ask/actions", () => ({
   addNote: (...args: unknown[]) => addNote(...args),
   moveStage: (...args: unknown[]) => moveStage(...args),
   setPriority: (...args: unknown[]) => setPriority(...args),
+}));
+vi.mock("@/lib/monsoon/groups", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/monsoon/groups")>()),
+  groupsReady: (...args: unknown[]) => groupsReady(...args),
+  setGroup: (...args: unknown[]) => setGroup(...args),
 }));
 vi.mock("@/lib/monsoon/ask/queries", () => ({
   vocabulary: (...args: unknown[]) => vocabulary(...args),
@@ -480,6 +487,43 @@ describe("apply_research", () => {
     (body.proposal as unknown as { findings: { to: string }[] }).findings[0].to = "CEO";
     expect((await POST(post(body))).status).toBe(403);
     nothingCalled();
+  });
+});
+
+describe("POST /api/monsoon/act set_group", () => {
+  const groupProposal = (over: Record<string, unknown> = {}): Proposal =>
+    ({
+      kind: "set_group", customer: CUSTOMER, estate: "traxo", memberId: MEMBER, memberKind: "person", memberName: "Li Wei",
+      company: "Acme Capital", about: null, fromGroup: "relationship", toGroup: "intel", expires: Date.now() + 10 * 60 * 1000, ...over,
+    }) as Proposal;
+
+  beforeEach(() => {
+    groupsReady.mockReset().mockResolvedValue(true);
+    setGroup.mockReset();
+  });
+
+  it("applies the move and records act_details", async () => {
+    setGroup.mockResolvedValue({ status: "set", group: "intel" });
+    const res = await POST(post(signed(groupProposal())));
+    expect(await res.json()).toEqual({ status: "set", message: "Li Wei is now in intel." });
+    expect(setGroup).toHaveBeenCalledWith(fakeClient, MEMBER, "relationship", "intel", "AB");
+    expect(account.record).toHaveBeenCalledWith("act_details", "traxo");
+  });
+
+  it("says already and changed", async () => {
+    setGroup.mockResolvedValueOnce({ status: "already", group: "intel" }).mockResolvedValueOnce({ status: "changed", group: "audience" });
+    const first = await POST(post(signed(groupProposal())));
+    expect((await first.json()).message).toBe("Li Wei is already in intel; nothing changed.");
+    const second = await POST(post(signed(groupProposal({ toGroup: "relationship", fromGroup: "intel" }))));
+    expect((await second.json()).message).toBe("Li Wei is now in audience; nothing changed.");
+  });
+
+  it("does not throw on a v2 CRM", async () => {
+    groupsReady.mockResolvedValue(false);
+    const res = await POST(post(signed(groupProposal())));
+    expect(res.status).toBe(200);
+    expect((await res.json()).message).toBe("This CRM needs an upgrade before groups can be changed");
+    expect(setGroup).not.toHaveBeenCalled();
   });
 });
 

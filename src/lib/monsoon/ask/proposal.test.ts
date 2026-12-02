@@ -381,3 +381,20 @@ describe("to-do proposals", () => {
     for (const p of bad) expect(ok(p)).toBe(false);
   });
 });
+
+describe("set_group proposals", () => {
+  const group = (over: Record<string, unknown> = {}) =>
+    ({ ...stage, kind: "set_group", fromStage: undefined, toStage: undefined, fromGroup: "relationship", toGroup: "intel", ...over }) as unknown as Proposal;
+  const clean = (p: Proposal) => JSON.parse(JSON.stringify(p)) as Proposal;
+
+  it("set_group proposal validates groups and rejects from === to", () => {
+    const ok = clean(group());
+    expect(verifyProposal(ok, signProposal(ok), NOW)).toBe(true);
+    for (const over of [{ toGroup: "relationship" }, { toGroup: "vip" }, { fromGroup: null }, { fromGroup: "other" }]) {
+      const bad = clean(group(over));
+      expect(verifyProposal(bad, signProposal(bad), NOW)).toBe(false);
+    }
+    const sig = signProposal(ok);
+    expect(verifyProposal({ ...ok, toGroup: "audience" }, sig, NOW)).toBe(false);
+  });
+});

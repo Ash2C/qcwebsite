@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const proposeNote = vi.fn();
 const proposeStage = vi.fn();
 const proposeDetails = vi.fn();
+const proposeGroup = vi.fn();
+const groupsReady = vi.fn();
 const addNote = vi.fn();
 const moveStage = vi.fn();
 const applyDetails = vi.fn();
@@ -13,8 +15,13 @@ vi.mock("@/lib/monsoon/accounts/account", async () =>
 vi.mock("@/lib/monsoon/ask/actions", () => ({
   proposeNote: (...a: unknown[]) => proposeNote(...a),
   proposeStage: (...a: unknown[]) => proposeStage(...a),
+  proposeGroup: (...a: unknown[]) => proposeGroup(...a),
   addNote: (...a: unknown[]) => addNote(...a),
   moveStage: (...a: unknown[]) => moveStage(...a),
+}));
+vi.mock("@/lib/monsoon/groups", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/monsoon/groups")>()),
+  groupsReady: (...a: unknown[]) => groupsReady(...a),
 }));
 vi.mock("@/lib/monsoon/details", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/monsoon/details")>()),
@@ -57,7 +64,7 @@ function neverWrites() {
 }
 
 beforeEach(() => {
-  for (const f of [proposeNote, proposeStage, proposeDetails, addNote, moveStage, applyDetails]) f.mockReset();
+  for (const f of [proposeNote, proposeStage, proposeDetails, proposeGroup, groupsReady, addNote, moveStage, applyDetails]) f.mockReset();
   account = fakeAccount({ customer: { id: CUSTOMER }, pipelines: PIPELINES, db: fakeClient });
   withDb = vi.spyOn(account, "withDb");
   signInAs(account);
@@ -121,6 +128,24 @@ describe("POST /api/monsoon/propose", () => {
     expect(await res.json()).toEqual({ ok: true, signed });
     expect(proposeStage).toHaveBeenCalledWith(fakeClient, { customer: CUSTOMER, estate: "zeroone" }, { personId: PERSON }, "engaged", expect.any(Number));
     neverWrites();
+  });
+
+  it("maps set_group to proposeGroup, and rejects an unknown group", async () => {
+    groupsReady.mockResolvedValue(true);
+    proposeGroup.mockResolvedValue({ ok: true, signed });
+    const res = await POST(post({ estate: "traxo", kind: "set_group", target: { memberId: MEMBER }, group: "intel" }));
+    expect(await res.json()).toEqual({ ok: true, signed });
+    expect(proposeGroup).toHaveBeenCalledWith(fakeClient, TRAXO, { memberId: MEMBER, personId: undefined }, "intel", expect.any(Number));
+    expect((await POST(post({ estate: "traxo", kind: "set_group", target: { memberId: MEMBER }, group: "vip" }))).status).toBe(400);
+    neverWrites();
+  });
+
+  it("propose set_group on a v2 CRM is refused", async () => {
+    groupsReady.mockResolvedValue(false);
+    const res = await POST(post({ estate: "traxo", kind: "set_group", target: { memberId: MEMBER }, group: "intel" }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "This CRM needs an upgrade before groups can be changed" });
+    expect(proposeGroup).not.toHaveBeenCalled();
   });
 
   it("maps update_details to proposeDetails with the estate's default role", async () => {
