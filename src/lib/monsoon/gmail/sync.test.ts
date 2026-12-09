@@ -638,11 +638,11 @@ describe("syncForOwner", () => {
   });
 
   it("a link with no configured mailbox is never synced and is recorded as failed", async () => {
-    const { e, runSyncFn, recordRun } = env({ links: [link({ pipelineKey: "traxo" })] });
+    const { e, runSyncFn, recordRun } = env({ links: [link({ pipelineKey: "nomailbox" })] });
     const r = await syncForOwner({ now: fixedNow }, e);
     expect(runSyncFn).not.toHaveBeenCalled();
-    expect(recordRun).toHaveBeenCalledWith(expect.anything(), owner, "traxo", { ok: false, error: "failed" });
-    expect(r).toEqual([{ pipelineKey: "traxo", scanned: 0, logged: 0, skipped: 0, stoppedEarly: false, error: "failed" }]);
+    expect(recordRun).toHaveBeenCalledWith(expect.anything(), owner, "nomailbox", { ok: false, error: "failed" });
+    expect(r).toEqual([{ pipelineKey: "nomailbox", scanned: 0, logged: 0, skipped: 0, stoppedEarly: false, error: "failed" }]);
   });
 
   it("a link with no OAuth client is never synced and is recorded as failed", async () => {

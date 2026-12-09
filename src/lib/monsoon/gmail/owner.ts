@@ -4,10 +4,10 @@ export const GMAIL_CUSTOMER = "quantcloud";
 export const GMAIL_OWNER_KEY = "VF";
 
 // One mailbox per pipeline: mail from one mailbox must never reach another pipeline.
-// The traxo entry is added when its address is supplied.
 export type GmailMailbox = { pipelineKey: string; address: string; internalDomains: readonly string[] };
 export const GMAIL_MAILBOXES: readonly GmailMailbox[] = [
   { pipelineKey: "zeroone", address: "vincent@01.co", internalDomains: ["01.co"] },
+  { pipelineKey: "traxo", address: "vincent@traxocapital.com", internalDomains: ["traxocapital.com"] },
 ];
 
 /** The mailbox for a pipeline key. Exact match, no case folding. */

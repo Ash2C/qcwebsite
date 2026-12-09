@@ -58,9 +58,10 @@ describe("mailbox per pipeline", () => {
     expect(mailboxFor("zeroone")).toEqual({ pipelineKey: "zeroone", address: "vincent@01.co", internalDomains: ["01.co"] });
     expect(mailboxFor("zeroone")?.address).toBe("vincent@01.co");
   });
-  it("has no traxo mailbox until one is configured", () => {
-    expect(mailboxFor("traxo")).toBeUndefined();
-    expect(GMAIL_MAILBOXES.map((m) => m.pipelineKey)).toEqual(["zeroone"]);
+  it("has exactly the zeroone and traxo mailboxes, each on its own domain", () => {
+    expect(GMAIL_MAILBOXES.map((m) => m.pipelineKey)).toEqual(["zeroone", "traxo"]);
+    expect(mailboxFor("traxo")?.address).toBe("vincent@traxocapital.com");
+    expect(mailboxFor("traxo")?.internalDomains).toEqual(["traxocapital.com"]);
   });
   it("matches the key exactly", () => {
     expect(mailboxFor("ZeroOne")).toBeUndefined();
