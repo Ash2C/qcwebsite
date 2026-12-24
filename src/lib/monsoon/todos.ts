@@ -147,6 +147,17 @@ async function loadOne(db: ClientBase, viewer: Viewer, id: string, today: string
   return (await loadTodos(db, viewer, today, "WHERE t.id = $1", [id]))[0] ?? null;
 }
 
+/** The conditions for whose to-dos are listed (see listTodos); their values are added to `params`. */
+function scopeOf(viewer: Viewer, memberId: string | undefined, params: unknown[]): string[] {
+  const add = (value: unknown) => {
+    params.push(value);
+    return `$${params.length}`;
+  };
+  if (memberId !== undefined) return [`t.member_id = ${add(memberId)}`];
+  if (viewer.solo) return [];
+  return [`(t.owner = ${add(viewer.ownerKey)} OR t.owner IS NULL OR t.owner <> ALL(${add(viewer.appOwnerKeys)}::text[]))`];
+}
+
 /**
  * Open to-dos in due order and recently done ones. A profile (`memberId`) lists that contact's
  * to-dos whoever owns them; otherwise a viewer in a team sees their own, unowned ones, and ones
@@ -161,20 +172,9 @@ export function listTodos(
   return readOnly(
     db,
     async () => {
-      const where: string[] = [];
+      if (opts?.memberId !== undefined && !UUID_RE.test(opts.memberId)) return { open: [], done: [] };
       const params: unknown[] = [];
-      const add = (value: unknown) => {
-        params.push(value);
-        return `$${params.length}`;
-      };
-      if (opts?.memberId !== undefined) {
-        if (!UUID_RE.test(opts.memberId)) return { open: [], done: [] };
-        where.push(`t.member_id = ${add(opts.memberId)}`);
-      } else if (!viewer.solo) {
-        const key = add(viewer.ownerKey);
-        const keys = add(viewer.appOwnerKeys);
-        where.push(`(t.owner = ${key} OR t.owner IS NULL OR t.owner <> ALL(${keys}::text[]))`);
-      }
+      const where = scopeOf(viewer, opts?.memberId, params);
       const scope = where.length ? `${where.join(" AND ")} AND ` : "";
       const open = await loadTodos(
         db,
@@ -195,6 +195,60 @@ export function listTodos(
         doneParams,
       );
       return { open, done };
+    },
+    opts,
+  );
+}
+
+/**
+ * To-dos by when they were added, newest first, whatever became of them; the same to-dos listTodos
+ * would let this viewer see. `from` and `to` are days, both included, on the viewer's own clock:
+ * `offsetMinutes` is how far that clock is ahead of UTC. To-dos carried over from the old next
+ * actions are left out: their creation time is the day they were carried over.
+ */
+export function listAddedTodos(
+  db: ClientBase,
+  viewer: Viewer,
+  today: string,
+  opts: QueryOptions & {
+    from?: string;
+    to?: string;
+    offsetMinutes?: number;
+    status?: TodoStatus;
+    memberId?: string;
+    aboutPersonId?: string;
+    limit: number;
+  },
+): Promise<{ rows: { todo: Todo; addedOn: string }[]; total: number }> {
+  return readOnly(
+    db,
+    async () => {
+      if (opts.memberId !== undefined && !UUID_RE.test(opts.memberId)) return { rows: [], total: 0 };
+      if (opts.aboutPersonId !== undefined && !UUID_RE.test(opts.aboutPersonId)) return { rows: [], total: 0 };
+      const params: unknown[] = [];
+      const where = ["t.source <> 'migrated'", ...scopeOf(viewer, opts.memberId, params)];
+      const add = (value: unknown) => {
+        params.push(value);
+        return `$${params.length}`;
+      };
+      const addedOn = `((t.created_at AT TIME ZONE 'UTC') + ${add(opts.offsetMinutes ?? 0)}::int * interval '1 minute')::date`;
+      if (opts.from !== undefined) where.push(`${addedOn} >= ${add(opts.from)}::date`);
+      if (opts.to !== undefined) where.push(`${addedOn} <= ${add(opts.to)}::date`);
+      if (opts.status !== undefined) where.push(`t.status = ${add(opts.status)}`);
+      if (opts.aboutPersonId !== undefined) where.push(`t.about_person_id = ${add(opts.aboutPersonId)}`);
+      const found = await db.query(
+        `SELECT t.id, ${addedOn}::text AS added_on, count(*) OVER ()::int AS total
+           FROM todos t WHERE ${where.join(" AND ")}
+          ORDER BY t.created_at DESC, t.id LIMIT ${add(opts.limit)}::int`,
+        params,
+      );
+      const ids = found.rows.map((r) => r.id as string);
+      const todos = new Map((await loadTodos(db, viewer, today, "WHERE t.id = ANY($1::uuid[])", [ids])).map((t) => [t.id, t]));
+      const rows = found.rows.flatMap((r) => {
+        const todo = todos.get(r.id);
+        return todo ? [{ todo, addedOn: r.added_on as string }] : [];
+      });
+      return { rows, total: found.rows[0]?.total ?? 0 };
     },
     opts,
   );

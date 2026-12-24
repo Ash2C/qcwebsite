@@ -162,6 +162,19 @@ describe("POST /api/monsoon/ask", () => {
     }
   });
 
+  it("passes the device's clock offset on, and leaves out one that cannot be real", async () => {
+    for (const offsetMinutes of [480, -300, 0, 840, -720]) {
+      runAsk.mockClear();
+      await POST(post(valid({ offsetMinutes })));
+      expect(runAsk.mock.calls[0][0].offsetMinutes).toBe(offsetMinutes);
+    }
+    for (const offsetMinutes of [841, -721, 1.5, "480", null, undefined]) {
+      runAsk.mockClear();
+      await POST(post(valid({ offsetMinutes })));
+      expect(runAsk.mock.calls[0][0]).not.toHaveProperty("offsetMinutes");
+    }
+  });
+
   it("calls runAsk once with estate, label, date and messages, dropping malformed refs", async () => {
     const good = { memberId: M1, name: "Jane", company: "Acme", kind: "person" };
     const co = { memberId: M2, name: "Northwind", company: null, kind: "company" };

@@ -174,6 +174,8 @@ export type AskReply = AskResult & { audio?: string | null; captions?: Caption[]
 export async function askCrm(body: {
   estate: string;
   today: string;
+  /** Minutes this device's clock is ahead of UTC. */
+  offsetMinutes?: number;
   messages: AskMessage[];
   /** The contact open on screen, by id only; the server reads the rest itself. */
   viewing?: { memberId?: string; personId?: string; orgId?: string };

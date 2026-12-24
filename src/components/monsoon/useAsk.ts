@@ -138,6 +138,7 @@ ${prev.draft}`).slice(0, MAX_DRAFT),
       const res = await askCrm({
         estate: estate.key,
         today: localDate(),
+        offsetMinutes: 0 - new Date().getTimezoneOffset(),
         messages,
         ...(viewing ? { viewing: viewing.target } : {}),
         ...(opts?.spoken ? { spoken: true } : {}),

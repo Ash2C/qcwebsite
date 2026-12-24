@@ -82,7 +82,7 @@ export const SHOW_TODO_TOOLS: AnyToolDef[] = [
       type: "object",
       properties: {
         due: { type: "string", description: "A due bucket.", enum: Object.keys(DUE_HEADINGS) },
-        todo_ids: { type: "array", maxItems: MAX_SHOWN, description: "Ids of to-dos to highlight, from a list_todos result, at most 25.", items: { type: "string" } },
+        todo_ids: { type: "array", maxItems: MAX_SHOWN, description: "Ids of to-dos to highlight, from a list_todos or list_added_todos result, at most 25. Only open ones can be shown.", items: { type: "string" } },
       },
       required: [],
     },

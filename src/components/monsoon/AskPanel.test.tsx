@@ -187,6 +187,7 @@ describe("AskPanel", () => {
     const first = m.askCrm.mock.calls[0][0];
     expect(first.estate).toBe("traxo");
     expect(first.today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(first.offsetMinutes).toBe(0 - new Date().getTimezoneOffset());
     expect(first.messages).toEqual([{ role: "user", content: "Who is hot?" }]);
 
     m.askCrm.mockResolvedValueOnce(answer("Done."));

@@ -53,6 +53,7 @@ function setup(
     todos?: { viewer: { ownerKey: string; solo: boolean; appOwnerKeys: string[] } };
     spoken?: boolean;
     gmail?: GmailAsk;
+    offsetMinutes?: number;
   } = {},
 ) {
   const calls: Record<string, unknown>[] = [];
@@ -87,6 +88,7 @@ function setup(
     ...(extra.todos ? { todos: extra.todos } : {}),
     ...(extra.spoken ? { spoken: true } : {}),
     ...(extra.gmail ? { gmail: extra.gmail } : {}),
+    ...(extra.offsetMinutes !== undefined ? { offsetMinutes: extra.offsetMinutes } : {}),
   };
   return { calls, create, timeouts, run: (m: AskMessage[] = Q) => runAsk(deps, m) };
 }
@@ -1105,11 +1107,11 @@ describe("the about block cannot be made to look finished", () => {
 });
 
 const TODO_PROMPT =
-  `For "what should I do today" or similar: call list_todos, then list_nudges. Give overdue to-dos first, then today's, then the rest of this week, each ordered by the contact's priority and then by how far along its stage is. Name each to-do and its contact. Then mention up to three contacts from the nudges that need a next step. When asked to prepare the user for a to-do, read the contact and its timeline, then give where things stand in a few lines, talking points, and, when the to-do is a message to send, a draft the user can copy. You never send anything.`;
+  `For "what should I do today" or similar: call list_todos, then list_nudges. Give overdue to-dos first, then today's, then the rest of this week, each ordered by the contact's priority and then by how far along its stage is. Name each to-do and its contact. Then mention up to three contacts from the nudges that need a next step. For which to-dos were added, lately or in a period, call list_added_todos: newest first, saying which are already done or dropped. Do not say when a to-do was added unless the user asks. When asked to prepare the user for a to-do, read the contact and its timeline, then give where things stand in a few lines, talking points, and, when the to-do is a message to send, a draft the user can copy. You never send anything.`;
 
 describe("to-do tools in Ask", () => {
   const VIEWER = { ownerKey: "AL", solo: true, appOwnerKeys: ["AL"] };
-  const TODO_NAMES = ["list_todos", "list_nudges", "propose_todo", "propose_complete_todo", "propose_move_todo", "propose_drop_todo"];
+  const TODO_NAMES = ["list_todos", "list_added_todos", "list_nudges", "propose_todo", "propose_complete_todo", "propose_move_todo", "propose_drop_todo"];
 
   it("the prompt gains the to-do paragraph only when the to-do tools are offered", () => {
     const plain = buildSystem("Traxo", VOCAB, "2026-11-13", ANN);
@@ -1124,14 +1126,14 @@ ${TODO_PROMPT}`);
 ${TODO_PROMPT}`)).toBe(true);
   });
 
-  it("offers the six to-do tools and passes the viewer to the tools when the CRM is ready", async () => {
+  it("offers the seven to-do tools and passes the viewer to the tools when the CRM is ready", async () => {
     runTool.mockResolvedValue({ result: { todos: [], total: 0 }, refs: [] });
-    const s = setup([use("tu_1", "list_todos"), text("Nothing due.")], () => 0, { todos: { viewer: VIEWER } });
+    const s = setup([use("tu_1", "list_todos"), text("Nothing due.")], () => 0, { todos: { viewer: VIEWER }, offsetMinutes: 480 });
     await s.run();
     const sent = (s.calls[0].tools as { name: string }[]).map((t) => t.name);
     for (const n of TODO_NAMES) expect(sent).toContain(n);
     expect(s.calls[0].system).toContain(TODO_PROMPT);
-    expect(runTool.mock.calls[0][0]).toMatchObject({ todos: { viewer: VIEWER } });
+    expect(runTool.mock.calls[0][0]).toMatchObject({ todos: { viewer: VIEWER }, offsetMinutes: 480 });
   });
 
   it("offers none of them, and no paragraph, on an older CRM", async () => {

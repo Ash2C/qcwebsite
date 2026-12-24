@@ -178,7 +178,7 @@ const GRANOLA_RULES = `Granola meetings: this user has connected their own Grano
 - Take meeting ids from meeting tool results; never invent one and never show one to the user.`;
 
 // Added to the prompt only when the CRM has the to-do table and the to-do tools are offered.
-const TODO_RULES = `For "what should I do today" or similar: call list_todos, then list_nudges. Give overdue to-dos first, then today's, then the rest of this week, each ordered by the contact's priority and then by how far along its stage is. Name each to-do and its contact. Then mention up to three contacts from the nudges that need a next step. When asked to prepare the user for a to-do, read the contact and its timeline, then give where things stand in a few lines, talking points, and, when the to-do is a message to send, a draft the user can copy. You never send anything.`;
+const TODO_RULES = `For "what should I do today" or similar: call list_todos, then list_nudges. Give overdue to-dos first, then today's, then the rest of this week, each ordered by the contact's priority and then by how far along its stage is. Name each to-do and its contact. Then mention up to three contacts from the nudges that need a next step. For which to-dos were added, lately or in a period, call list_added_todos: newest first, saying which are already done or dropped. Do not say when a to-do was added unless the user asks. When asked to prepare the user for a to-do, read the contact and its timeline, then give where things stand in a few lines, talking points, and, when the to-do is a message to send, a draft the user can copy. You never send anything.`;
 
 /**
  * `ownerNames` maps an owner key to that person's name in their Monsoon account. A person can
@@ -347,8 +347,10 @@ export async function runAsk(
     ownerNames?: Record<string, string>;
     /** The person's own Granola key, when they have one: adds the three meeting tools. */
     granola?: GranolaAccess;
-    /** Set only when the CRM has the to-do table: adds the six to-do tools, for this viewer. */
+    /** Set only when the CRM has the to-do table: adds the seven to-do tools, for this viewer. */
     todos?: { viewer: Viewer };
+    /** Minutes the user's clock is ahead of UTC, as their device says. */
+    offsetMinutes?: number;
     /** The group switches, read once per request; absent on a CRM without groups. */
     switches?: GroupSwitches;
     /** A spoken reply: written for the ear, markdown-free, and the deadline leaves room for the audio. */
@@ -466,6 +468,7 @@ export async function runAsk(
             remainingMs: remaining,
             ...(granola ? { granola } : {}),
             ...(todos ? { todos } : {}),
+            ...(deps.offsetMinutes !== undefined ? { offsetMinutes: deps.offsetMinutes } : {}),
             ...(deps.switches ? { switches: deps.switches } : {}),
             ...(show ? { show: true } : {}),
             ...(gmail ? { gmail } : {}),

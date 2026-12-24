@@ -1,6 +1,6 @@
-// The assistant's toolbox: twelve fixed tools, and six more to-do tools on a CRM with the to-do table.
+// The assistant's toolbox: twelve fixed tools, and seven more to-do tools on a CRM with the to-do table.
 // Eight of the twelve read the CRM; three only prepare a change and return a signed proposal; one
-// offers research, which the user starts with a button. The six: two read to-dos and nudges, four
+// offers research, which the user starts with a button. The seven: three read to-dos and nudges, four
 // prepare a to-do change. Nothing in this
 // file writes to the database, searches the web or calls a model.
 // A person who has connected their own Granola key gets three more, which only read their meetings
@@ -19,7 +19,7 @@ import { GROUPS, type ContactGroup, type GroupSwitches } from "../group-names";
 import { groupsOn, groupsReady, readSwitches } from "../groups";
 import { listNudges, type Nudge } from "../nudges";
 import { readSubject } from "../research-subject";
-import { listTodos, type TodoContact, type Viewer } from "../todos";
+import { listAddedTodos, listTodos, validDay, type TodoContact, type TodoStatus, type Viewer } from "../todos";
 import { proposeNote, proposeStage, resolve, type Target } from "./actions";
 import type { DetailField, SignedProposal } from "./proposal";
 import { proposeAddTodo, proposeCompleteTodo, proposeDropTodo, proposeMoveTodo } from "./todo-actions";
@@ -64,8 +64,10 @@ export type ToolContext = {
   remainingMs?: () => number;
   /** Set only when the person has a Granola key on file; without it the meeting tools do not exist. */
   granola?: GranolaAccess;
-  /** Set only when the CRM has the to-do table; without it the six to-do tools do not exist. */
+  /** Set only when the CRM has the to-do table; without it the seven to-do tools do not exist. */
   todos?: { viewer: Viewer };
+  /** Minutes the user's clock is ahead of UTC, for the day a to-do was added; absent counts as UTC. */
+  offsetMinutes?: number;
   /** Set only for a request from the desktop layout; without it the show tools do not exist. */
   show?: boolean;
   /** The group switches, read once per request; absent on a CRM below schema version 3 (no groups). */
@@ -245,7 +247,7 @@ const WITH_GRANOLA: ToolDef[] = [...TOOLS, ...GRANOLA_TOOLS];
 
 /**
  * The tools sent to the model: the twelve, plus the three meeting tools with a Granola key, plus
- * the six to-do tools when the CRM has the to-do table. Ask has no other way to change a to-do or a
+ * the seven to-do tools when the CRM has the to-do table. Ask has no other way to change a to-do or a
  * next action, so the model never has two ways to do the same thing.
  */
 export function toolsFor(granola: boolean, todos = false, show = false, gmail?: GmailAsk): (ToolDef | AnyToolDef)[] {
@@ -257,14 +259,25 @@ export function toolsFor(granola: boolean, todos = false, show = false, gmail?: 
   return gmail ? [...withShow, ...gmail.tools] : withShow;
 }
 
-const TODO_ID: Prop = { type: "string", description: "A to-do id taken from a list_todos result." };
+const TODO_ID: Prop = { type: "string", description: "A to-do id taken from a list_todos or list_added_todos result." };
 
-/** Offered only when the CRM has the to-do table. Two read the viewer's to-dos; four prepare a change. */
+/** Offered only when the CRM has the to-do table. Three read the viewer's to-dos and nudges; four prepare a change. */
 export const TODO_TOOLS: ToolDef[] = [
   tool(
     "list_todos",
     "List the user's open to-dos, at most 50, in due order, each with its id, due date, due bucket (overdue, today, week, later, undated), how many times it was moved, and its contact with stage, priority and last contact. Optionally only one due bucket, or only one contact's to-dos. Use it for what the user has to do.",
     { due: { type: "string", description: "A due bucket.", enum: TODO_DUE }, member_id: MEMBER_ID, person_id: PERSON_ID },
+  ),
+  tool(
+    "list_added_todos",
+    "List the user's to-dos by when they were added, newest first, at most 25, open, done and dropped alike, each with its id, the day it was added, its status, due date and contact. Optionally only those added in a period, with one status, or for one contact. Use it for which to-dos were added lately or in a period; leave the dates out for the most recent. To-dos carried over from before Monsoon had a to-do list are not included, because the day they were added is not known.",
+    {
+      from_date: { type: "string", description: "The first day of the period, written YYYY-MM-DD. Leave it out for no start." },
+      to_date: { type: "string", description: "The last day of the period, included, written YYYY-MM-DD. Leave it out for no end." },
+      status: { type: "string", description: "Only to-dos that are now open, done or dropped. Leave it out for all.", enum: ["open", "done", "dropped"] },
+      member_id: MEMBER_ID,
+      person_id: PERSON_ID,
+    },
   ),
   tool(
     "list_nudges",
@@ -603,6 +616,25 @@ async function dispatch(ctx: ToolContext, name: string, a: Record<string, string
 }
 
 const TODO_ROWS = 50;
+const ADDED_ROWS = 25; // as many as the left pane can highlight
+
+/** To-do rows for the model, `total` of them in all: added until the next would pass the budget, so the result always fits the loop's limit. */
+function todoRows(rows: Record<string, unknown>[], total: number): Record<string, unknown> {
+  const shown: unknown[] = [];
+  let size = 0;
+  for (const r of rows) {
+    const row = slim(r);
+    const chars = JSON.stringify(row).length + 1;
+    if (size + chars > TODO_BUDGET) break;
+    size += chars;
+    shown.push(row);
+  }
+  return {
+    todos: shown,
+    total,
+    ...(total > shown.length ? { note: `Showing the first ${shown.length} of ${total}; ${total - shown.length} not shown.` } : {}),
+  };
+}
 
 /** A contact as the model reads it. A person filed under a company is named by the person, with the company beside. */
 function contactRow(c: TodoContact): Record<string, unknown> {
@@ -622,7 +654,7 @@ function contactRow(c: TodoContact): Record<string, unknown> {
 
 const nudgeRow = (n: Nudge): Record<string, unknown> => ({ ...contactRow(n.contact), reason: n.kind, quietDays: n.quietDays });
 
-/** The six to-do tools. They read the viewer's to-dos or prepare a signed proposal; nothing is written. */
+/** The seven to-do tools. They read the viewer's to-dos or prepare a signed proposal; nothing is written. */
 async function todoTool(ctx: ToolContext, viewer: Viewer, name: string, a: Record<string, string | number>): Promise<ToolOutcome> {
   const { db, today } = ctx;
   const bind = { customer: ctx.customerId, estate: ctx.estate };
@@ -659,28 +691,48 @@ async function todoTool(ctx: ToolContext, viewer: Viewer, name: string, a: Recor
       // Overdue first, then today: the ones the user needs when the list is cut. Stable within a bucket.
       const rank = (d: string) => (d === "overdue" ? 0 : d === "today" ? 1 : 2);
       const ordered = rows.map((t, i) => ({ t, i })).sort((x, y) => rank(x.t.due) - rank(y.t.due) || x.i - y.i).map((x) => x.t);
-      // Rows are added until the next would pass the budget, so the result always fits the loop's limit.
-      const shown: unknown[] = [];
-      let size = 0;
-      for (const t of ordered.slice(0, TODO_ROWS)) {
-        const row = slim({
-          id: t.id,
-          title: t.title,
-          dueDate: t.dueDate,
-          due: t.due,
-          ...(t.movedCount > 0 ? { movedCount: t.movedCount } : {}),
-          ...(t.contact ? contactRow(t.contact) : {}),
-        });
-        const chars = JSON.stringify(row).length + 1;
-        if (size + chars > TODO_BUDGET) break;
-        size += chars;
-        shown.push(row);
+      const list = ordered.slice(0, TODO_ROWS).map((t) => ({
+        id: t.id,
+        title: t.title,
+        dueDate: t.dueDate,
+        due: t.due,
+        ...(t.movedCount > 0 ? { movedCount: t.movedCount } : {}),
+        ...(t.contact ? contactRow(t.contact) : {}),
+      }));
+      return read(todoRows(list, rows.length));
+    }
+    case "list_added_todos": {
+      const from = text("from_date");
+      const to = text("to_date");
+      if ((from !== null && !validDay(from)) || (to !== null && !validDay(to))) return fail("That date is not a real day.");
+      if (from !== null && to !== null && to < from) return fail("to_date is before from_date.");
+      let memberId: string | undefined;
+      let aboutPersonId: string | undefined;
+      if (hasTarget) {
+        const found = await resolve(db, target);
+        if (!found.ok) return fail(found.reason);
+        memberId = found.member.memberId;
+        if (found.member.about !== null && typeof target.personId === "string") aboutPersonId = target.personId;
       }
-      return read({
-        todos: shown,
-        total: rows.length,
-        ...(rows.length > shown.length ? { note: `Showing the first ${shown.length} of ${rows.length}; ${rows.length - shown.length} not shown.` } : {}),
+      const { rows, total } = await listAddedTodos(db, viewer, today, {
+        ...(from !== null ? { from } : {}),
+        ...(to !== null ? { to } : {}),
+        ...(typeof a.status === "string" ? { status: a.status as TodoStatus } : {}),
+        ...(ctx.offsetMinutes !== undefined ? { offsetMinutes: ctx.offsetMinutes } : {}),
+        ...(memberId ? { memberId } : {}),
+        ...(aboutPersonId ? { aboutPersonId } : {}),
+        limit: ADDED_ROWS,
+        ...opts,
       });
+      const list = rows.map(({ todo: t, addedOn }) => ({
+        id: t.id,
+        title: t.title,
+        added: addedOn,
+        status: t.status,
+        dueDate: t.dueDate,
+        ...(t.contact ? contactRow(t.contact) : {}),
+      }));
+      return read(todoRows(list, total));
     }
     case "list_nudges": {
       // Only the groups switched on for nudges; below schema version 3 there are no groups.

@@ -266,6 +266,11 @@ async function spokenReply(account: Account, estateKey: string, answer: string, 
   return speak(answer, { env: process.env });
 }
 
+/** The device's clock offset in minutes ahead of UTC, only when it is one a real clock can have. */
+function cleanOffset(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= -720 && value <= 840 ? value : undefined;
+}
+
 export async function POST(request: Request) {
   const startedAt = Date.now(); // the loop's deadline counts from here, database connection included
   const auth = await requireAccount(request);
@@ -282,6 +287,7 @@ export async function POST(request: Request) {
   const messages = parseMessages(b.messages);
   if (typeof messages === "string") return bad(messages);
   const today = resolveToday(b.today, startedAt);
+  const offsetMinutes = cleanOffset(b.offsetMinutes);
   const viewingTarget = cleanViewing(b.viewing);
   // Only the literal booleans count; anything else is as if the field were absent.
   const spoken = b.spoken === true;
@@ -335,6 +341,7 @@ export async function POST(request: Request) {
           ...(screen ? { screen } : {}),
           ...(context ? { about: aboutOf(context.page), ownerNames: context.ownerNames } : {}),
           ...(todos ? { todos } : {}),
+          ...(offsetMinutes !== undefined ? { offsetMinutes } : {}),
           ...(switches ? { switches } : {}),
           ...(granola !== null ? { granola: { key: granola, onStatus: granolaStatusRecorder(who) } } : {}),
           ...(gmail ? { gmail: gmailAsk(gmail, db) } : {}),

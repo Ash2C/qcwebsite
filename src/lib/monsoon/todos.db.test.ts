@@ -9,6 +9,7 @@ import {
   dropTodo,
   editTodo,
   getTodo,
+  listAddedTodos,
   listTodos,
   reopenTodo,
   setOutcome,
@@ -238,6 +239,77 @@ describe.skipIf(!testDb.available)("To-dos (real Postgres)", () => {
     await db.query("UPDATE todos SET closed_at = now() - interval '1 day' WHERE id = $1", [a.id]);
     expect((await listTodos(db, VF, TODAY)).done.map((t) => t.title)).toEqual(["b", "a"]);
     expect((await listTodos(db, VF, TODAY, { doneDays: 90 })).done.map((t) => t.title)).toEqual(["b", "a", "old"]);
+  });
+
+  describe("listAddedTodos", () => {
+    const TAIPEI = 480; // minutes ahead of UTC
+    /** A to-do added at a given instant. */
+    async function added(title: string, at: string, over: { owner?: string | null; source?: string; member?: string; about?: string; status?: string } = {}) {
+      const r = await db.query(
+        "INSERT INTO todos (title, owner, source, member_id, about_person_id, status, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+        [title, over.owner === undefined ? "VF" : over.owner, over.source ?? "app", over.member ?? null, over.about ?? null, over.status ?? "open", at],
+      );
+      return r.rows[0].id as string;
+    }
+    const titles = async (opts: Parameters<typeof listAddedTodos>[3], v: Viewer = VF) =>
+      (await listAddedTodos(db, v, TODAY, opts)).rows.map((r) => r.todo.title);
+
+    beforeEach(async () => {
+      await db.query("INSERT INTO owners (key, display_name) VALUES ('VF', 'V') ON CONFLICT DO NOTHING");
+    });
+
+    it("lists the newest first, whatever became of them, with the day each was added", async () => {
+      await added("open one", "2026-11-20T04:00:00Z");
+      await added("done one", "2026-11-22T04:00:00Z", { status: "done" });
+      await added("dropped one", "2026-11-21T04:00:00Z", { status: "dropped" });
+      const r = await listAddedTodos(db, VF, TODAY, { limit: 25 });
+      expect(r.rows.map((x) => [x.todo.title, x.todo.status, x.addedOn])).toEqual([
+        ["done one", "done", "2026-11-22"],
+        ["dropped one", "dropped", "2026-11-21"],
+        ["open one", "open", "2026-11-20"],
+      ]);
+      expect(r.total).toBe(3);
+    });
+
+    it("covers both ends of a period, by the viewer's own day and not the UTC one", async () => {
+      await added("24th, 23:59 in Taipei", "2026-11-24T15:59:00Z");
+      await added("25th, 00:00 in Taipei", "2026-11-24T16:00:00Z");
+      await added("26th, 23:59 in Taipei", "2026-11-26T15:59:00Z");
+      await added("27th, 00:00 in Taipei", "2026-11-26T16:00:00Z");
+      const r = await listAddedTodos(db, VF, TODAY, { from: "2026-11-25", to: "2026-11-26", offsetMinutes: TAIPEI, limit: 25 });
+      expect(r.rows.map((x) => [x.todo.title, x.addedOn])).toEqual([
+        ["26th, 23:59 in Taipei", "2026-11-26"],
+        ["25th, 00:00 in Taipei", "2026-11-25"],
+      ]);
+    });
+
+    it("leaves out to-dos carried over from the old next actions, whose added day is not known", async () => {
+      await added("carried over", "2026-11-26T04:00:00Z", { source: "migrated" });
+      await added("typed", "2026-11-25T04:00:00Z");
+      expect(await titles({ limit: 25 })).toEqual(["typed"]);
+    });
+
+    it("hides a teammate's to-dos, but lists everyone's on one contact", async () => {
+      await added("mine", "2026-11-20T04:00:00Z", { member: id.mRaf });
+      await added("theirs", "2026-11-21T04:00:00Z", { owner: "AB", member: id.mRaf });
+      await added("nobody's", "2026-11-22T04:00:00Z", { owner: null });
+      expect(await titles({ limit: 25 })).toEqual(["nobody's", "mine"]);
+      expect(await titles({ memberId: id.mRaf, limit: 25 })).toEqual(["theirs", "mine"]);
+    });
+
+    it("narrows to one status and to the person a to-do is about", async () => {
+      await added("about Mia", "2026-11-20T04:00:00Z", { member: id.mRaf, about: id.mia });
+      await added("the company", "2026-11-21T04:00:00Z", { member: id.mRaf, status: "done" });
+      expect(await titles({ status: "done", limit: 25 })).toEqual(["the company"]);
+      expect(await titles({ memberId: id.mRaf, aboutPersonId: id.mia, limit: 25 })).toEqual(["about Mia"]);
+    });
+
+    it("cuts at the limit and still counts them all", async () => {
+      for (const d of [20, 21, 22]) await added(`d${d}`, `2026-11-${d}T04:00:00Z`);
+      const r = await listAddedTodos(db, VF, TODAY, { limit: 2 });
+      expect(r.rows.map((x) => x.todo.title)).toEqual(["d22", "d21"]);
+      expect(r.total).toBe(3);
+    });
   });
 
   it("moving the date later twice shows movedCount 2 and the first date kept", async () => {

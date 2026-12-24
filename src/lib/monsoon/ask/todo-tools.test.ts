@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClientBase } from "pg";
 
-const { t } = vi.hoisted(() => ({ t: { listTodos: vi.fn() } }));
+const { t } = vi.hoisted(() => ({ t: { listTodos: vi.fn(), listAddedTodos: vi.fn() } }));
 vi.mock("../todos", async (orig) => ({ ...(await orig<typeof import("../todos")>()), ...t }));
 const { n } = vi.hoisted(() => ({ n: { listNudges: vi.fn() } }));
 vi.mock("../nudges", () => n);
@@ -24,7 +24,7 @@ const ctx: ToolContext = {
 };
 const ID = "11111111-1111-4111-8111-111111111111";
 const TODO = "55555555-5555-4555-8555-555555555555";
-const NAMES = ["list_todos", "list_nudges", "propose_todo", "propose_complete_todo", "propose_move_todo", "propose_drop_todo"];
+const NAMES = ["list_todos", "list_added_todos", "list_nudges", "propose_todo", "propose_complete_todo", "propose_move_todo", "propose_drop_todo"];
 
 beforeEach(() => {
   for (const f of [...Object.values(t), ...Object.values(n), ...Object.values(a), ...Object.values(p)]) f.mockReset();
@@ -45,7 +45,7 @@ function todo(i: number, over: Record<string, unknown> = {}) {
 }
 
 describe("the tool list", () => {
-  it("is unchanged without the to-do table, and gains exactly the six after the twelve with it", () => {
+  it("is unchanged without the to-do table, and gains exactly the seven after the twelve with it", () => {
     expect(toolsFor(false)).toBe(TOOLS);
     expect(toolsFor(false, false)).toBe(TOOLS);
     expect(TODO_TOOLS.map((x) => x.name)).toEqual(NAMES);
@@ -73,7 +73,7 @@ describe("the tool list", () => {
 });
 
 describe("without the to-do table", () => {
-  it("the six tools are unknown to runTool and nothing is called", async () => {
+  it("the seven tools are unknown to runTool and nothing is called", async () => {
     const bare: ToolContext = { ...ctx };
     delete bare.todos;
     for (const name of NAMES) {
@@ -135,6 +135,53 @@ describe("list_todos", () => {
     expect(r.todos).toHaveLength(50);
     expect(r.total).toBe(73);
     expect(r.note).toBe("Showing the first 50 of 73; 23 not shown.");
+  });
+});
+
+describe("list_added_todos", () => {
+  const PERSON = "33333333-3333-4333-8333-333333333333";
+
+  it("gives each to-do with the day it was added and what became of it", async () => {
+    t.listAddedTodos.mockResolvedValue({
+      rows: [
+        { addedOn: "2026-11-25", todo: todo(1, { status: "done" }) },
+        { addedOn: "2026-11-24", todo: todo(2, { contact: null, dueDate: null }) },
+      ],
+      total: 2,
+    });
+    const out = await runTool({ ...ctx, offsetMinutes: 480 }, "list_added_todos", { from_date: "2026-11-20", to_date: "2026-11-26", status: "done" });
+    expect(t.listAddedTodos).toHaveBeenCalledWith(db, VIEWER, "2026-11-26", {
+      from: "2026-11-20", to: "2026-11-26", status: "done", offsetMinutes: 480, limit: 25,
+    });
+    const r = out.result as { todos: Record<string, unknown>[]; total: number };
+    expect(r.total).toBe(2);
+    expect(r.todos[0]).toMatchObject({ title: "Task 1", added: "2026-11-25", status: "done", dueDate: "2026-11-27", name: "Jane Tan" });
+    expect(r.todos[1]).toMatchObject({ added: "2026-11-24", status: "open" });
+    expect(out.refs.map((x) => x.name)).toEqual(["Jane Tan"]);
+  });
+
+  it("narrows to a contact, and to the person when they are filed under a company", async () => {
+    a.resolve.mockResolvedValue({ ok: true, member: { memberId: ID, about: "Mia Chen" } });
+    t.listAddedTodos.mockResolvedValue({ rows: [], total: 0 });
+    const out = await runTool(ctx, "list_added_todos", { person_id: PERSON });
+    expect(t.listAddedTodos).toHaveBeenCalledWith(db, VIEWER, "2026-11-26", { memberId: ID, aboutPersonId: PERSON, limit: 25 });
+    expect(out.result).toEqual({ todos: [], total: 0 });
+  });
+
+  it("refuses an unknown contact, an impossible day and a period that ends before it starts", async () => {
+    a.resolve.mockResolvedValue({ ok: false, reason: "No such contact." });
+    const error = async (input: Record<string, string>) => ((await runTool(ctx, "list_added_todos", input)).result as { error: string }).error;
+    expect(await error({ member_id: ID })).toBe("No such contact.");
+    expect(await error({ from_date: "2026-02-30" })).toMatch(/not a real day/);
+    expect(await error({ from_date: "2026-11-26", to_date: "2026-11-20" })).toMatch(/before/);
+    expect(t.listAddedTodos).not.toHaveBeenCalled();
+  });
+
+  it("says how many are not shown", async () => {
+    t.listAddedTodos.mockResolvedValue({ rows: Array.from({ length: 25 }, (_, i) => ({ addedOn: "2026-11-25", todo: todo(i + 1) })), total: 40 });
+    const r = (await runTool(ctx, "list_added_todos", {})).result as { todos: unknown[]; note: string };
+    expect(r.todos).toHaveLength(25);
+    expect(r.note).toBe("Showing the first 25 of 40; 15 not shown.");
   });
 });
 
@@ -223,6 +270,15 @@ describe("the size of a result", () => {
     expect(r.todos.slice(0, 10).map((x) => x.due)).toEqual(Array(10).fill("overdue"));
     expect(r.todos[0].title).toBe("Overdue 0");
     expect(r.note).toBe(`Showing the first ${r.todos.length} of 50; ${50 - r.todos.length} not shown.`);
+  });
+
+  it("list_added_todos stays under the limit with 25 heavy rows", async () => {
+    t.listAddedTodos.mockResolvedValue({ rows: Array.from({ length: 25 }, (_, i) => ({ addedOn: "2026-11-25", todo: heavy(i + 1) })), total: 25 });
+    const out = await runTool(ctx, "list_added_todos", {});
+    const r = out.result as { todos: unknown[]; note: string };
+    expect(JSON.stringify(out.result).length).toBeLessThan(MAX_RESULT_CHARS);
+    expect(r.todos.length).toBeLessThan(25);
+    expect(r.note).toContain(`Showing the first ${r.todos.length} of 25`);
   });
 
   it("list_nudges with both lists full of heavy contacts stays under the limit", async () => {
