@@ -14,7 +14,8 @@ import type { Client } from "pg";
 // Idle connections are held under a hash of the connection details, never the details themselves,
 // and their passwords are dropped from the client once signed in.
 
-export const MAX_IDLE_MS = 60_000;
+// Long enough to cover a pause between two looks at the app; the check below catches a dead socket.
+export const MAX_IDLE_MS = 240_000;
 export const PING_AFTER_MS = 5_000;
 /** Idle connections kept per CRM; extra ones are closed. */
 export const MAX_IDLE_PER_KEY = 2;

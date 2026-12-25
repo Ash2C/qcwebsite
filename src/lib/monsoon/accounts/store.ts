@@ -2,6 +2,7 @@
 // sign-in attempts and activity. Holds no contact data. Nothing here decrypts anything.
 import { Client } from "pg";
 import { clientConfig } from "../db";
+import { poolKey, withReusedConnection } from "../pipelinePool";
 import { noted } from "../timing";
 
 export type ActivityAction =
@@ -110,6 +111,36 @@ export async function withAccountsDb<T>(fn: (db: Client) => Promise<T>): Promise
   }
 }
 
+/**
+ * For single statements only, never a transaction: the connection is kept for the next call on the
+ * same warm server (see pipelinePool), because the accounts database may be far from the server. A
+ * call that throws closes its connection. Off under the test runner.
+ */
+export async function withAccountsQuick<T>(fn: (db: Client) => Promise<T>): Promise<T> {
+  if (process.env.VITEST) return withAccountsDb(fn);
+  const url = process.env.MONSOON_ACCOUNTS_DATABASE_URL;
+  if (!url) throw new Error("MONSOON_ACCOUNTS_DATABASE_URL is not set");
+  const deps = {
+    async connect() {
+      const client = new Client(clientConfig(url));
+      try {
+        await client.connect();
+        return client;
+      } catch (err) {
+        client.end().catch(() => {});
+        throw err;
+      }
+    },
+    now: () => Date.now(),
+  };
+  const start = performance.now();
+  try {
+    return await withReusedConnection(poolKey(["accounts", url]), deps, fn);
+  } finally {
+    noted("accounts", performance.now() - start);
+  }
+}
+
 export const CUSTOMER_COLUMNS = "id, code, name, status, model, claude_key_enc, key_person_id, claude_status, claude_checked_at";
 export const PERSON_COLUMNS = "id, customer_id, display_name, owner_key, passcode_hash, session_no, status";
 
@@ -181,7 +212,7 @@ export function evictCustomer(customerId: string): void {
 /** Never throws; logs the error class name only. Records the result of a real Claude call. */
 export async function recordClaudeStatus(customerId: string, status: ClaudeStatus): Promise<void> {
   try {
-    await withAccountsDb((db) =>
+    await withAccountsQuick((db) =>
       db.query("UPDATE customers SET claude_status = $2, claude_checked_at = now() WHERE id = $1", [customerId, status]),
     );
     evictCustomer(customerId);
@@ -195,23 +226,43 @@ export function evictAccount(customerId: string, personId: string): void {
   cache.delete(`${customerId}:${personId}`);
 }
 
+const prefixed = (columns: string, table: string) =>
+  columns
+    .split(", ")
+    .map((column) => `${table}.${column} AS ${table}_${column}`)
+    .join(", ");
+
+const ACCOUNT_ROWS_SQL = `SELECT ${prefixed(CUSTOMER_COLUMNS, "c")}, ${prefixed(PERSON_COLUMNS, "p")},
+       (SELECT coalesce(json_agg(json_build_object(
+                 'id', pl.id, 'key', pl.key, 'label', pl.label, 'default_role', pl.default_role,
+                 'position', pl.position, 'db_url_enc', pl.db_url_enc, 'shared_schema', pl.shared_schema)
+               ORDER BY pl.position, pl.key), '[]'::json)
+          FROM pipelines pl WHERE pl.customer_id = c.id) AS pipelines
+  FROM customers c JOIN people p ON p.customer_id = c.id
+ WHERE c.id = $1 AND p.id = $2`;
+
+/** The columns of `row` named with `prefix`, without it. */
+function unprefixed(row: Raw, prefix: string): Raw {
+  const out: Raw = {};
+  for (const [name, value] of Object.entries(row)) if (name.startsWith(prefix)) out[name.slice(prefix.length)] = value;
+  return out;
+}
+
 /** Cached for 60 seconds per customer and person. The cache holds encrypted strings only. */
 export async function loadAccountRows(customerId: string, personId: string): Promise<AccountRows | null> {
   const key = `${customerId}:${personId}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
-  const value = await withAccountsDb(async (db): Promise<AccountRows | null> => {
-    const c = await db.query(`SELECT ${CUSTOMER_COLUMNS} FROM customers WHERE id = $1`, [customerId]);
-    const p = await db.query(`SELECT ${PERSON_COLUMNS} FROM people WHERE id = $1 AND customer_id = $2`, [
-      personId,
-      customerId,
-    ]);
-    if (c.rowCount === 0 || p.rowCount === 0) return null;
-    const pl = await db.query(
-      "SELECT id, key, label, default_role, position, db_url_enc, shared_schema FROM pipelines WHERE customer_id = $1 ORDER BY position, key",
-      [customerId],
-    );
-    return { customer: toCustomer(c.rows[0]), person: toPerson(p.rows[0]), pipelines: pl.rows.map(toPipeline) };
+  // One statement, so one round trip: the customer, the person and the customer's pipelines.
+  const value = await withAccountsQuick(async (db): Promise<AccountRows | null> => {
+    const r = await db.query(ACCOUNT_ROWS_SQL, [customerId, personId]);
+    if (r.rowCount === 0) return null;
+    const row = r.rows[0] as Raw;
+    return {
+      customer: toCustomer(unprefixed(row, "c_")),
+      person: toPerson(unprefixed(row, "p_")),
+      pipelines: (row.pipelines as Raw[]).map(toPipeline),
+    };
   });
   if (value) cache.set(key, { at: Date.now(), value });
   else cache.delete(key);
@@ -274,7 +325,7 @@ export async function settleAttempt(db: Client, id: string, ok: true | null, per
 
 /** The owner keys of a customer's active people: one query. */
 export async function activeOwnerKeys(customerId: string): Promise<string[]> {
-  return withAccountsDb(async (db) => {
+  return withAccountsQuick(async (db) => {
     const r = await db.query("SELECT owner_key FROM people WHERE customer_id = $1 AND status = 'active'", [customerId]);
     return r.rows.map((row) => row.owner_key as string);
   });
@@ -288,7 +339,7 @@ export async function recordActivity(a: {
   action: ActivityAction;
 }): Promise<void> {
   try {
-    await withAccountsDb((db) =>
+    await withAccountsQuick((db) =>
       db.query("INSERT INTO activity (customer_id, person_id, pipeline_key, action) VALUES ($1, $2, $3, $4)", [
         a.customerId,
         a.personId,
@@ -303,7 +354,7 @@ export async function recordActivity(a: {
 
 /** Rows of this action by this person in the last 24 hours. */
 export async function activityInLastDay(customerId: string, personId: string, action: ActivityAction): Promise<number> {
-  return withAccountsDb(async (db) => {
+  return withAccountsQuick(async (db) => {
     const r = await db.query(
       "SELECT count(*)::int AS n FROM activity WHERE customer_id = $1 AND person_id = $2 AND action = $3 AND at > now() - interval '24 hours'",
       [customerId, personId, action],
