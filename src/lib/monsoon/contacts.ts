@@ -425,3 +425,46 @@ function readProfile(
     opts,
   );
 }
+
+// --- profiles in bulk ---------------------------------------------------------------------------
+
+/** How many contact pages one call of listProfilePages may read. */
+export const PAGES_MAX = 20;
+
+/**
+ * The contact pages of the pipeline's members, a few at a time in id order, each exactly what
+ * getProfile answers for that member. The app reads them in the background and keeps them, so a
+ * contact opens at once. `after` is the last member id of the call before; `next` is the value to
+ * pass in the following call, null when there are no more. `groups` keeps only members of those
+ * contact groups; leave it out below schema version 3, where the groups do not exist.
+ */
+export async function listProfilePages(
+  db: ClientBase,
+  today: string,
+  opts: { after?: string | null; limit?: number; groups?: ContactGroup[] },
+): Promise<{ pages: Profile[]; next: string | null }> {
+  const after = opts.after ?? null;
+  if (after !== null && !UUID_RE.test(after)) return { pages: [], next: null };
+  const wanted = opts.limit;
+  const limit = Math.min(PAGES_MAX, Math.max(1, typeof wanted === "number" && Number.isFinite(wanted) ? Math.trunc(wanted) : 10));
+  // Before the read-only transaction: the check may have to ask the database.
+  const ready = await groupsReady(db);
+  const groups = ready ? opts.groups : undefined;
+  return readOnly(db, async () => {
+    const found = await db.query(
+      `SELECT id, person_id, org_id FROM members
+        WHERE ($1::uuid IS NULL OR id > $1::uuid)${groups ? " AND contact_group = ANY($3::text[])" : ""}
+        ORDER BY id LIMIT $2::int`,
+      [after, limit + 1, ...(groups ? [groups] : [])],
+    );
+    const rows = found.rows.slice(0, limit);
+    const pages: Profile[] = [];
+    for (const m of rows) {
+      const profile = m.person_id ? await personProfile(db, m.person_id, today, ready) : await companyProfile(db, m.org_id, today, ready);
+      if (!profile) continue;
+      if (profile.member && ready) profile.moveUp = await moveUpFor(db, profile.member.memberId);
+      pages.push(profile);
+    }
+    return { pages, next: found.rows.length > limit ? (rows[rows.length - 1].id as string) : null };
+  });
+}

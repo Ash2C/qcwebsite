@@ -16,9 +16,11 @@ import type { CardFields, CardKind } from "@/lib/monsoon/extract";
 import type { CardMatch } from "@/lib/monsoon/match";
 import type { CaptureResult } from "@/lib/monsoon/capture";
 import type { OfferedTodo, RefineOutput } from "@/lib/monsoon/refine";
-import { loadEstates, loadSignInOptions, loadTodos, readCards, saveCard, signIn, type EstateInfo, type SaveBody, type Todo } from "./api";
+import { loadContactPages, loadEstates, loadSignInOptions, loadTodos, readCards, saveCard, signIn, type EstateInfo, type SaveBody, type Todo } from "./api";
 import { clearBoot, readBoot, storeBoot, type Boot } from "./bootCache";
 import { clearKept, readKeptTodos, storeKeptTodos } from "./listCache";
+import { pagesSupported } from "./pageStore";
+import { syncPages } from "./pageSync";
 import { shortDate } from "./todoDates";
 import { downsizeImage } from "./image";
 import AskPanel, { DESKTOP_STARTERS, DESKTOP_STARTERS_NO_TODOS, EMPTY_ASK, lookingLine, prepareMessage, type AskState, type AskViewing } from "./AskPanel";
@@ -319,6 +321,18 @@ export default function MonsoonApp() {
   const todoEstateRef = useRef<string | undefined>(undefined);
   todoEstateRef.current = estate?.key;
   const todoKey = estate?.available && estate.todos ? estate.key : null;
+  // The CRM's contact pages are read into this browser in the background, a little after the app
+  // shows so the first screens are not slowed, and at most once a day (see pageSync).
+  const pagesKey = estate?.available ? estate.key : null;
+  useEffect(() => {
+    if (pagesKey === null || phase !== "app" || !pagesSupported()) return;
+    let stop = false;
+    const timer = setTimeout(() => void syncPages(pagesKey, loadContactPages, () => stop), 4000);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [pagesKey, phase]);
   // The list kept in this browser from last time shows at once; the reads below replace it. It has
   // no loadedAt, so it never counts as fresh.
   useEffect(() => {

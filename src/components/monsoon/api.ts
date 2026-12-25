@@ -319,6 +319,13 @@ export async function loadProfile(
   return parse(await request(`/api/monsoon/contact?${params}`, { cache: "no-store" }, TIMEOUT_MS.quick));
 }
 
+/** A few of the pipeline's contact pages, for keeping on the phone (see pageSync); `next` is the `after` of the following call. */
+export async function loadContactPages(estate: string, after: string | null, limit: number): Promise<{ status: number; body: unknown }> {
+  const params = new URLSearchParams({ estate, today: localDay(), limit: String(limit) });
+  if (after) params.set("after", after);
+  return parse(await request(`/api/monsoon/contact-pages?${params}`, { cache: "no-store" }, TIMEOUT_MS.standard));
+}
+
 export type ResearchResponse =
   | { status: "findings"; signed: SignedProposal; summary: string }
   | { status: "none"; message: string };

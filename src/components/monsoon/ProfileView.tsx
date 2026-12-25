@@ -6,6 +6,7 @@ import { actionLabel } from "@/lib/monsoon/rules";
 import MonsoonLoader from "./MonsoonLoader";
 import { loadProfile, type EstateInfo, type Todo } from "./api";
 import { dropKeptProfile, readKeptProfile, storeKeptProfile } from "./listCache";
+import { dropPage, keepPages, readPage } from "./pageStore";
 import ProfileTodos from "./ProfileTodos";
 import { localDate } from "./AskPanel";
 import type { ContactTarget } from "./ContactsPanel";
@@ -278,11 +279,13 @@ export default function ProfileView({
         if (res.status === 404) {
           loadFailedRef.current?.();
           dropKeptProfile(estate.key, { memberId, personId, orgId });
+          void dropPage(estate.key, { memberId, personId, orgId });
           setProfile(null);
           return setPhase("missing");
         }
         if (res.status === 200 && "profile" in res.body) {
           storeKeptProfile(estate.key, { memberId, personId, orgId }, res.body.profile);
+          void keepPages(estate.key, [res.body.profile]);
           setProfile(res.body.profile);
           return setPhase("ready");
         }
@@ -299,6 +302,18 @@ export default function ProfileView({
       live = false;
     };
   }, [estate.key, memberId, personId, orgId, tick, reloadSignal]);
+
+  // A contact not opened lately may still be among the pages read in the background (pageStore):
+  // it shows a moment after opening, unless the fresh page got there first.
+  useEffect(() => {
+    let live = true;
+    void readPage(estate.key, { memberId, personId, orgId }).then((kept) => {
+      if (live && kept) setProfile((shown) => shown ?? kept);
+    });
+    return () => {
+      live = false;
+    };
+  }, [estate.key, memberId, personId, orgId]);
 
   const loadedRef = useRef(onLoaded);
   loadedRef.current = onLoaded;

@@ -3,8 +3,10 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { IDBFactory } from "fake-indexeddb";
 import ProfileView, { phoneSegments } from "./ProfileView";
 import * as api from "./api";
+import { keepPages } from "./pageStore";
 
 vi.mock("./api", () => ({ proposeChange: vi.fn(), actOnCrm: vi.fn(), dismissMoveUp: vi.fn(), searchContacts: vi.fn(), loadProfile: vi.fn(), loadTodos: vi.fn(), todoAction: vi.fn() }));
 const m = vi.mocked(api);
@@ -599,6 +601,19 @@ describe("ProfileView: opening on the page kept from last time", () => {
     await flush();
     expect(screen.getByText("That contact is no longer on file.")).toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual([]);
+  });
+
+  it("shows a page kept only in the background store while the server has not answered", async () => {
+    vi.stubGlobal("indexedDB", new IDBFactory());
+    await keepPages("traxo", [{ ...BASE, title: "Background Title" } as never]);
+    expect(localStorage.getItem(KEY)).toBeNull();
+    m.loadProfile.mockReturnValue(new Promise(() => {}) as never);
+    view();
+    // IndexedDB answers on a later tick than a promise, so wait for it.
+    expect(await screen.findByText(/Background Title/)).toBeInTheDocument();
+    expect(screen.getByText("Jane Tan")).toBeInTheDocument();
+    expect(screen.getByText(/Background Title/)).toBeInTheDocument();
+    expect(screen.queryByText("Loading…")).toBeNull();
   });
 
   it("with nothing kept, shows Loading as before", async () => {

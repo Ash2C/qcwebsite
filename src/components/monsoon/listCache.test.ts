@@ -173,7 +173,7 @@ describe("listCache: contact pages", () => {
     for (let i = 0; i < 160; i++) storeKeptProfile("traxo", { personId: `p${i}` }, page(`Contact ${i}`));
     expect(readKeptProfile("traxo", { personId: "p159" })).not.toBeNull();
     expect(readKeptProfile("traxo", { personId: "p0" })).toBeNull();
-    expect(JSON.parse(localStorage.getItem("monsoon.kept.profiles.v1")!)).toHaveLength(150);
+    expect(JSON.parse(localStorage.getItem("monsoon.kept.profiles.v1")!)).toHaveLength(60);
   });
 
   it("drops one contact's page, and clearKept drops them all", () => {

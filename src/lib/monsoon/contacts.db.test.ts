@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Client, ClientBase } from "pg";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CUT } from "./ask/queries";
-import { getProfile, recentContacts, searchContacts } from "./contacts";
+import { getProfile, listProfilePages, recentContacts, searchContacts } from "./contacts";
 import { listImported, listMembers, withWork } from "./sift";
 import { makeV2TestDb, testDb } from "./testing/db";
 
@@ -557,6 +557,49 @@ describe.skipIf(!testDb.available)("Contact lookups (real Postgres)", () => {
       expect(await getProfile(db, { personId: id.lauren }, TODAY)).toMatchObject({ group: "relationship", moveUp: null });
       expect(await getProfile(db, { personId: id.raj }, TODAY)).toMatchObject({ group: "relationship" });
       expect(await getProfile(db, { personId: id.jamia }, TODAY)).toMatchObject({ group: null, moveUp: null, member: null });
+    });
+  });
+
+  describe("listProfilePages", () => {
+    const memberIds = () => [id.mRaf, id.mMiaD, id.mRaj].sort();
+
+    it("returns for every member a page equal to getProfile", async () => {
+      const r = await listProfilePages(db, TODAY, { limit: 20 });
+      expect(r.next).toBeNull();
+      expect(r.pages).toHaveLength(3);
+      for (const memberId of memberIds()) {
+        const expected = await getProfile(db, { memberId }, TODAY);
+        const page = r.pages.find((p) => p.member?.memberId === memberId);
+        expect(page).toEqual(expected);
+      }
+      await outsideTransaction();
+    });
+
+    it("walks every member exactly once, in id order, through next", async () => {
+      for (const limit of [1, 2]) {
+        const seen: string[] = [];
+        let after: string | null = null;
+        for (let i = 0; i < 10; i++) {
+          const r: Awaited<ReturnType<typeof listProfilePages>> = await listProfilePages(db, TODAY, { after, limit });
+          seen.push(...r.pages.map((p) => p.member!.memberId));
+          if (r.next === null) break;
+          after = r.next;
+        }
+        expect(seen).toEqual(memberIds());
+      }
+    });
+
+    it("keeps only members of the groups asked for", async () => {
+      await db.query("UPDATE members SET contact_group = 'intel' WHERE id = $1", [id.mMiaD]);
+      const intel = await listProfilePages(db, TODAY, { groups: ["intel"] });
+      expect(intel.pages.map((p) => p.member?.memberId)).toEqual([id.mMiaD]);
+      const rest = await listProfilePages(db, TODAY, { groups: ["relationship"] });
+      expect(rest.pages.map((p) => p.member?.memberId).sort()).toEqual([id.mRaf, id.mRaj].sort());
+      expect((await listProfilePages(db, TODAY, { groups: ["audience"] })).pages).toEqual([]);
+    });
+
+    it("answers an empty end for a malformed after", async () => {
+      expect(await listProfilePages(db, TODAY, { after: "not-a-uuid" })).toEqual({ pages: [], next: null });
     });
   });
 });

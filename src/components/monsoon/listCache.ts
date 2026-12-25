@@ -4,6 +4,8 @@
 // is dropped whenever the passcode screen shows. Bump the key when the shape of a row changes.
 import type { Profile } from "@/lib/monsoon/contacts";
 import type { ContactsReply, Nudges, Todo } from "./api";
+import { clearPages } from "./pageStore";
+import { clearSyncMarks } from "./pageSync";
 
 const KEY = "monsoon.kept.v1";
 // Larger than any real list; a list past this is simply not kept.
@@ -63,12 +65,14 @@ export function storeKeptContacts(estate: string, reply: ContactsReply): void {
 }
 
 // --- contact pages -------------------------------------------------------------------------------
-// Every contact page that was opened is kept too, newest first, so going back to one (or browsing
-// between contacts seen before) shows it at once. The oldest go when there are too many.
+// The contact pages opened most recently are kept here too, newest first, because this store can
+// be read at once, before the first paint. Every other page is in pageStore, which holds them all
+// but answers a moment later.
 
 const PROFILES_KEY = "monsoon.kept.profiles.v1";
-const MAX_PROFILES = 150;
-const MAX_PROFILE_CHARS = 2_500_000;
+const MAX_PROFILES = 60;
+// With the lists above this stays inside the smallest storage a phone browser allows.
+const MAX_PROFILE_CHARS = 800_000;
 
 export type ProfileTarget = { memberId?: string; personId?: string; orgId?: string };
 type KeptProfile = { id: string; profile: Profile };
@@ -122,6 +126,8 @@ export function clearKept(): void {
   try {
     localStorage.removeItem(PROFILES_KEY);
     localStorage.removeItem(KEY);
+    clearSyncMarks();
+    void clearPages();
   } catch {
     // nothing stored, nothing to drop
   }
