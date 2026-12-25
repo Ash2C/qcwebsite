@@ -66,6 +66,33 @@ export default function AskWindow({
     return () => clearTimeout(timer);
   }, [collapsed]);
 
+  // A quick swipe down on the open window closes it (while Ask is busy it minimises instead, as Close
+  // is locked then). Not when it starts in the conversation scrolled away from its top (that is
+  // scrolling) or in a text box, and not on the minimised bar.
+  const downFrom = useRef<{ x: number; y: number; at: number } | null>(null);
+  const swipeDown = {
+    onTouchStart(e: React.TouchEvent) {
+      const t = e.touches[0];
+      const target = e.target as Element;
+      const inBox = !!target.closest?.("input, textarea, select, [contenteditable='true']");
+      const scrolled = !!contentRef.current?.contains(target) && contentRef.current.scrollTop > 0;
+      downFrom.current = !collapsed && e.touches.length === 1 && t && !inBox && !scrolled ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
+    },
+    onTouchEnd(e: React.TouchEvent) {
+      const s = downFrom.current;
+      downFrom.current = null;
+      const t = e.changedTouches[0];
+      if (!s || !t) return;
+      const dy = t.clientY - s.y;
+      if (dy < 70 || dy < 2 * Math.abs(t.clientX - s.x) || Date.now() - s.at > 700) return;
+      if (busy) onCollapsed(true);
+      else onClose();
+    },
+    onTouchCancel() {
+      downFrom.current = null;
+    },
+  };
+
   const hint = collapsed ? (hasConversation ? "Tap to return to your conversation" : "Tap to ask a question") : looking;
 
   return (
@@ -78,6 +105,7 @@ export default function AskWindow({
         ref={rootRef}
         role="dialog"
         aria-label="Ask"
+        {...swipeDown}
         className={`pointer-events-auto flex w-full max-w-md flex-col rounded-2xl bg-ms-paper text-neutral-900 shadow-2xl ring-1 ring-black/10 motion-safe:animate-[ask-sheet-up_180ms_ease-out] dark:bg-ms-night dark:text-white dark:ring-white/15 ${
           collapsed ? "" : "h-[min(62dvh,580px)] pb-[env(safe-area-inset-bottom)]"
         }`}

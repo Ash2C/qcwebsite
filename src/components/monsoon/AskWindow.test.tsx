@@ -112,6 +112,61 @@ describe("AskWindow", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  describe("a swipe down", () => {
+    const swipe = (el: Element, from: [number, number], to: [number, number]) => {
+      fireEvent.touchStart(el, { touches: [{ clientX: from[0], clientY: from[1] }] });
+      fireEvent.touchEnd(el, { changedTouches: [{ clientX: to[0], clientY: to[1] }] });
+    };
+
+    it("on the window closes it, from the header or the conversation", () => {
+      const { onClose } = setup();
+      swipe(screen.getByText("Ask"), [200, 300], [205, 420]);
+      expect(onClose).toHaveBeenCalledTimes(1);
+      swipe(screen.getByText("inside"), [200, 300], [195, 430]);
+      expect(onClose).toHaveBeenCalledTimes(2);
+    });
+
+    it("leaves a tap, a sideways swipe and a swipe up alone", () => {
+      const { onClose } = setup();
+      swipe(screen.getByText("inside"), [200, 300], [200, 320]);
+      swipe(screen.getByText("inside"), [100, 300], [300, 340]);
+      swipe(screen.getByText("inside"), [200, 400], [200, 250]);
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("leaves the conversation to scroll when it is not at its top, and a drag in a text box alone", () => {
+      const onClose = vi.fn();
+      render(
+        <AskWindow busy={false} collapsed={false} onCollapsed={() => {}} onClose={onClose} looking={null} hasConversation sound={null}>
+          <p>long answer</p>
+          <textarea aria-label="q" />
+        </AskWindow>,
+      );
+      const scroller = screen.getByText("long answer").parentElement as HTMLElement;
+      scroller.scrollTop = 120;
+      swipe(screen.getByText("long answer"), [200, 300], [200, 430]);
+      expect(onClose).not.toHaveBeenCalled();
+      // The header still closes it, wherever the conversation is scrolled to.
+      swipe(screen.getByText("Ask"), [200, 300], [200, 430]);
+      expect(onClose).toHaveBeenCalledTimes(1);
+      scroller.scrollTop = 0;
+      swipe(screen.getByLabelText("q"), [200, 300], [200, 430]);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("while busy minimises instead, and does nothing to a minimised window", () => {
+      const busy = setup({ busy: true });
+      swipe(screen.getByText("inside"), [200, 300], [200, 430]);
+      expect(busy.onClose).not.toHaveBeenCalled();
+      expect(busy.onCollapsed).toHaveBeenCalledWith(true);
+      busy.unmount();
+      const min = setup({ collapsed: true });
+      swipe(screen.getByText("Ask"), [200, 300], [200, 430]);
+      expect(min.onClose).not.toHaveBeenCalled();
+      expect(min.onCollapsed).not.toHaveBeenCalled();
+    });
+  });
+
   it("Escape closes when idle, not when busy, not during IME composition", () => {
     const busy = setup({ busy: true });
     fireEvent.keyDown(document, { key: "Escape" });
