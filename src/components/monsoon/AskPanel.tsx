@@ -575,7 +575,10 @@ export default function AskPanel({
         <div ref={endRef} />
       </div>
 
-      <div className="sticky bottom-0 -mx-4 mt-auto flex flex-col gap-2 bg-ms-paper/90 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur dark:bg-ms-night/90">
+      {/* On a touch screen the keyboard covers the bottom of the window, so while the question is being
+          typed its row sits at the top of the window instead, where it can be seen. Styles only: the
+          row does not move in the page, and the window is placed as before. */}
+      <div className="sticky bottom-0 -mx-4 mt-auto flex flex-col gap-2 bg-ms-paper/90 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur dark:bg-ms-night/90 [@media(pointer:coarse)]:focus-within:top-0 [@media(pointer:coarse)]:focus-within:bottom-auto [@media(pointer:coarse)]:focus-within:order-first [@media(pointer:coarse)]:focus-within:mt-0 [@media(pointer:coarse)]:focus-within:pb-3 [@media(pointer:coarse)]:focus-within:pt-1">
         {/* The "Looking at" line is the window's (its header), built with lookingLine. */}
         {dictation.listening ? (
           <p role="status" className="px-1 text-[15px] font-medium text-red-600 dark:text-red-400">
