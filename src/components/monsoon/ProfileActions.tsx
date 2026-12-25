@@ -332,6 +332,12 @@ export default function ProfileActions({
     const base = noteBaseRef.current.trim() === "" ? "" : `${noteBaseRef.current.trimEnd()} `;
     setNote(`${base}${spoken.trimStart()}`.slice(0, MAX_NOTE));
   });
+  // The microphone listens only while the note box is on screen: closing the box ends the session.
+  const cancelDictation = useRef(dictation.cancel);
+  cancelDictation.current = dictation.cancel;
+  useEffect(() => {
+    if (panel !== "note") cancelDictation.current();
+  }, [panel]);
   const noteBlank = note.trim() === "";
   const noteTooLong = note.length > MAX_NOTE;
   const buttons: { key: Exclude<Panel, null>; label: string }[] = [

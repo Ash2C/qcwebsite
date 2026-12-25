@@ -155,6 +155,43 @@ describe("Add note", () => {
     }
   });
 
+  it("stops listening when the note box is closed, so nothing more is taken down", async () => {
+    const user = userEvent.setup();
+    const abort = vi.fn();
+    let rec: { onresult: ((e: unknown) => void) | null } = { onresult: null };
+    class FakeRec {
+      continuous = false;
+      interimResults = false;
+      lang = "";
+      onresult: ((e: unknown) => void) | null = null;
+      onerror = null;
+      onend = null;
+      constructor() {
+        rec = this as never;
+      }
+      start() {}
+      stop() {}
+      abort = abort;
+    }
+    const w = window as unknown as Record<string, unknown>;
+    w.webkitSpeechRecognition = FakeRec;
+    try {
+      view();
+      await click(user, "Add note");
+      await click(user, "Speak the note");
+      expect(abort).not.toHaveBeenCalled();
+      // Another panel takes the note box's place.
+      await click(user, "Edit");
+      expect(abort).toHaveBeenCalledTimes(1);
+      act(() => rec.onresult?.({ results: [[{ transcript: "said after closing" }]] }));
+      await click(user, "Add note");
+      expect(screen.getByPlaceholderText("Type or dictate a note")).toHaveValue("");
+      expect(screen.getByRole("button", { name: "Speak the note" })).toBeInTheDocument();
+    } finally {
+      delete w.webkitSpeechRecognition;
+    }
+  });
+
   it("where the browser cannot listen, the microphone points to the keyboard's own", async () => {
     const user = userEvent.setup();
     const w = window as unknown as Record<string, unknown>;
