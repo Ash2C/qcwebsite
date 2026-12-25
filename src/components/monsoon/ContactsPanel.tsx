@@ -95,6 +95,52 @@ const GROUP_OPTIONS: [GroupChoice, string][] = [
   ["all", "All"],
 ];
 
+/** A chip in the row above the list: filled when its filter is on. */
+const chip = (on: boolean) =>
+  `flex h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-4 text-[15px] font-semibold ${
+    on
+      ? "bg-ms-blue text-white dark:bg-ms-marigold dark:text-ms-on-marigold"
+      : "bg-neutral-200/80 text-neutral-700 dark:bg-white/10 dark:text-neutral-200"
+  }`;
+
+/**
+ * A chip that opens the phone's own picker: the chip shows what is chosen, and the real selector
+ * lies over it, unseen, so a tap anywhere on the chip opens it.
+ */
+function SelectChip({
+  label,
+  on,
+  text,
+  value,
+  onPick,
+  children,
+}: {
+  label: string;
+  on: boolean;
+  text: string;
+  value: string;
+  onPick(value: string): void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={`relative ${chip(on)}`}>
+      <span className="max-w-[11rem] truncate">{text}</span>
+      <span aria-hidden="true" className="text-[11px]">
+        ▾
+      </span>
+      {/* 16px text: a smaller selector makes the iPhone zoom the page when it opens. */}
+      <select
+        aria-label={label}
+        value={value}
+        onChange={(e) => onPick(e.target.value)}
+        className="absolute inset-0 h-full w-full cursor-pointer appearance-none text-[16px] opacity-0"
+      >
+        {children}
+      </select>
+    </div>
+  );
+}
+
 type Phase = "loading" | "ready" | "failed";
 
 function lines(hit: ContactHit, estate: EstateInfo): [string | null, string] {
@@ -346,119 +392,96 @@ export default function ContactsPanel({
       </div>
       )}
 
-      <div className="flex flex-col gap-2">
+      {/* One row of chips, swiped sideways, so the list starts near the top of the screen. */}
+      <div className="flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <button
           type="button"
           aria-pressed={high}
+          aria-label="High priority"
           onClick={() => onChange((s) => ({ ...s, high: !high }))}
-          className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl px-4 text-[16px] font-semibold ${
-            high
-              ? "bg-ms-blue text-white dark:bg-ms-marigold dark:text-ms-on-marigold"
-              : "bg-neutral-200/80 text-neutral-700 dark:bg-white/10 dark:text-neutral-200"
-          }`}
+          className={chip(high)}
         >
-          <span>High priority</span>
-          <span aria-hidden="true" className="text-[14px] font-bold">
-            {high ? "On" : "Off"}
-          </span>
+          High
         </button>
-        <div role="group" aria-label="Sort by" className="grid grid-cols-4 gap-1 rounded-xl bg-neutral-200/80 p-1 dark:bg-white/10">
-          {SORT_LABELS.map((o) => (
-            <button
-              key={o.key}
-              type="button"
-              aria-pressed={sort === o.key}
-              // The chosen sort tapped again runs the other way; another sort starts its usual way.
-              onClick={() => onChange((s) => ({ ...s, sort: o.key, flip: o.key !== "recent" && (s.sort ?? "recent") === o.key ? !s.flip : false }))}
-              className={`min-h-[44px] rounded-lg px-1 text-[14px] font-semibold leading-tight ${
-                sort === o.key
-                  ? "bg-white text-neutral-900 shadow-sm dark:bg-ms-night-line dark:text-white"
-                  : "text-neutral-600 dark:text-neutral-300"
-              }`}
-            >
-              {o.label}
-              {sort === o.key && o.key !== "recent" ? (
-                <span aria-hidden="true" className="ml-1 text-ms-blue dark:text-ms-marigold">
-                  {(o.key === "last") === flip ? "↑" : "↓"}
-                </span>
-              ) : null}
-            </button>
-          ))}
-        </div>
-        {sort !== "recent" ? (
-          <p className="px-1 text-[14px] text-neutral-600 dark:text-neutral-400">{`${SORT_WAYS[sort][flip ? 1 : 0]}. Tap again to reverse.`}</p>
-        ) : null}
+        <SelectChip
+          label="Sort by"
+          on={sort !== "recent"}
+          text={sort === "recent" ? "Sort" : `${SORT_LABELS.find((o) => o.key === sort)?.label} ${(sort === "last") === flip ? "↑" : "↓"}`}
+          value={sort === "recent" ? "recent" : `${sort}:${flip ? 1 : 0}`}
+          onPick={(v) => {
+            const [key, way] = v.split(":");
+            onChange((s) => ({ ...s, sort: key as Sort, flip: way === "1" }));
+          }}
+        >
+          <option value="recent">Recent</option>
+          {SORT_LABELS.filter((o) => o.key !== "recent").flatMap((o) =>
+            SORT_WAYS[o.key as Exclude<Sort, "recent">].map((way, i) => (
+              <option key={`${o.key}:${i}`} value={`${o.key}:${i}`}>{`${o.label}: ${way.toLowerCase()}`}</option>
+            )),
+          )}
+        </SelectChip>
         {stages.length > 0 || stage !== null ? (
-          <div className={card}>
-            <label htmlFor="contacts-stage" className={fieldLabel}>
-              Stage
-            </label>
-            <select
-              id="contacts-stage"
-              value={stage ?? ""}
-              onChange={(e) => onChange((s) => ({ ...s, stage: e.target.value === "" ? null : e.target.value }))}
-              className={`${fieldInput} appearance-none`}
-            >
-              <option value="">All stages</option>
-              {/* The stage being shown is always a choice, even before the stages have loaded. */}
-              {stage !== null && !stages.some((s) => s.key === stage) ? <option value={stage}>{stageName}</option> : null}
-              {stages.map((s) => (
-                <option key={s.key} value={s.key}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          <SelectChip
+            label="Stage"
+            on={stage !== null}
+            text={stage === null ? "Stage" : (stageName ?? "Stage")}
+            value={stage ?? ""}
+            onPick={(v) => onChange((s) => ({ ...s, stage: v === "" ? null : v }))}
+          >
+            <option value="">All stages</option>
+            {/* The stage being shown is always a choice, even before the stages have loaded. */}
+            {stage !== null && !stages.some((s) => s.key === stage) ? <option value={stage}>{stageName}</option> : null}
+            {stages.map((s) => (
+              <option key={s.key} value={s.key}>
+                {s.label}
+              </option>
+            ))}
+          </SelectChip>
         ) : null}
         {grouped || group !== "default" ? (
-          <div className={card}>
-            <label htmlFor="contacts-group" className={fieldLabel}>
-              Group
-            </label>
-            <select
-              id="contacts-group"
-              value={group}
-              onChange={(e) => onChange((s) => ({ ...s, group: e.target.value as GroupChoice }))}
-              className={`${fieldInput} appearance-none`}
-            >
-              {GROUP_OPTIONS.map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </div>
+          <SelectChip
+            label="Group"
+            on={group !== "default"}
+            text={group === "default" ? "Group" : (GROUP_OPTIONS.find(([key]) => key === group)?.[1] ?? "Group")}
+            value={group}
+            onPick={(v) => onChange((s) => ({ ...s, group: v as GroupChoice }))}
+          >
+            {GROUP_OPTIONS.map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </SelectChip>
         ) : null}
         {imports.length > 0 || importing ? (
-          <div className={card}>
-            <label htmlFor="contacts-import" className={fieldLabel}>
-              Imports
-            </label>
-            <select
-              id="contacts-import"
-              value={importing ? importLabel : ""}
-              onChange={(e) => onChange((s) => ({ ...s, importLabel: e.target.value === "" ? null : e.target.value, query: "" }))}
-              className={`${fieldInput} appearance-none`}
-            >
-              <option value="">All contacts</option>
-              {/* The import being shown is always a choice, even before the list of imports has loaded. */}
-              {importing && !imports.some((i) => i.label === importLabel) ? <option value={importLabel}>{importLabel}</option> : null}
-              {imports.map((i) => (
-                <option key={i.label} value={i.label}>{`${i.label} (${i.count})`}</option>
-              ))}
-            </select>
-          </div>
+          <SelectChip
+            label="Imports"
+            on={importing}
+            text={importing ? (importLabel as string) : "Imports"}
+            value={importing ? (importLabel as string) : ""}
+            onPick={(v) => onChange((s) => ({ ...s, importLabel: v === "" ? null : v, query: "" }))}
+          >
+            <option value="">All contacts</option>
+            {/* The import being shown is always a choice, even before the list of imports has loaded. */}
+            {importing && !imports.some((i) => i.label === importLabel) ? <option value={importLabel as string}>{importLabel}</option> : null}
+            {imports.map((i) => (
+              <option key={i.label} value={i.label}>{`${i.label} (${i.count})`}</option>
+            ))}
+          </SelectChip>
+        ) : null}
+        {sifted || importing ? (
+          <button
+            type="button"
+            onClick={() => onChange((s) => ({ ...s, high: false, sort: "recent", flip: false, stage: null, group: "default", importLabel: null }))}
+            className={`${chip(false)} bg-transparent dark:bg-transparent`}
+          >
+            Clear
+          </button>
         ) : null}
       </div>
 
       {allShown ? (
         <p className="px-1 text-[14px] text-neutral-600 dark:text-neutral-400">Every group is switched off for Contacts, so all are shown.</p>
-      ) : null}
-
-      {!searching && !sifted && !importing ? (
-        <h2 className="px-1 text-sm font-semibold text-neutral-500 dark:text-neutral-400">
-          Recent
-        </h2>
       ) : null}
 
       {phase === "failed" ? (

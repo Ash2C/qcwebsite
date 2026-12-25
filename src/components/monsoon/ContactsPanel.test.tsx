@@ -64,6 +64,11 @@ async function advance(ms: number) {
 function type(text: string) {
   fireEvent.change(screen.getByRole("textbox", { name: "Search contacts" }), { target: { value: text } });
 }
+// Choose a sort in the "Sort by" select: "recent", or "next:0" / "next:1" (1 = reversed), etc.
+async function sortBy(value: string) {
+  fireEvent.change(screen.getByRole("combobox", { name: "Sort by" }), { target: { value } });
+  await advance(0);
+}
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -104,15 +109,11 @@ describe("ContactsPanel", () => {
     await advance(0);
     expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: true, sort: "recent" });
     expect(high).toHaveAttribute("aria-pressed", "true");
-    expect(screen.queryByRole("heading", { name: "Recent" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Next action" }));
-    await advance(0);
+    await sortBy("next:0");
     expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: true, sort: "next" });
-    expect(screen.getByRole("button", { name: "Next action" })).toHaveAttribute("aria-pressed", "true");
-    for (const name of ["Recent", "Last action", "Stage"]) {
-      expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "false");
-    }
+    expect(screen.getByRole("combobox", { name: "Sort by" })).toHaveValue("next:0");
+    expect(high).toHaveAttribute("aria-pressed", "true");
 
     fireEvent.click(high);
     await advance(0);
@@ -129,17 +130,15 @@ describe("ContactsPanel", () => {
     expect(screen.getByText("No high-priority contacts.")).toBeInTheDocument();
 
     m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [SELF], total: 240 } } as never);
-    fireEvent.click(screen.getByRole("button", { name: "Stage" }));
-    await advance(0);
+    await sortBy("stage:0");
     expect(screen.getByText("Showing 1 of 240. Search to find the rest.")).toBeInTheDocument();
   });
 
-  it("shows the recent list under Recent and a search box with the estate placeholder", async () => {
+  it("shows the recent list and a search box with the estate placeholder", async () => {
     m.searchContacts.mockResolvedValue(hits(SELF));
     render(<Harness />);
     await advance(0);
     expect(m.searchContacts).toHaveBeenCalledWith("traxo", "");
-    expect(screen.getByRole("heading", { name: "Recent" })).toBeInTheDocument();
     expect(screen.getByPlaceholderText("Search Traxo")).toBeInTheDocument();
     expect(screen.getByText("Jane Tan")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
@@ -153,7 +152,6 @@ describe("ContactsPanel", () => {
     type("j");
     await advance(0);
     expect(m.searchContacts).not.toHaveBeenCalled(); // still the recent list, nothing new to fetch
-    expect(screen.getByRole("heading", { name: "Recent" })).toBeInTheDocument();
     type("ja");
     await advance(200);
     type(" jan ");
@@ -162,7 +160,6 @@ describe("ContactsPanel", () => {
     await advance(60);
     expect(m.searchContacts).toHaveBeenCalledTimes(1);
     expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "jan");
-    expect(screen.queryByRole("heading", { name: "Recent" })).toBeNull();
   });
 
   it("clears the query with the clear button", async () => {
@@ -174,7 +171,7 @@ describe("ContactsPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
     await advance(0);
     expect(screen.getByRole("textbox", { name: "Search contacts" })).toHaveValue("");
-    expect(screen.getByRole("heading", { name: "Recent" })).toBeInTheDocument();
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "");
   });
 
   it("ignores a late response for an older query", async () => {
@@ -448,7 +445,6 @@ describe("ContactsPanel: imports", () => {
     await advance(0);
     expect(picker()).toBeNull();
     expect(screen.getByText("Jane Tan")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Recent" })).toBeInTheDocument();
     expect(m.searchContacts).toHaveBeenCalledWith("traxo", "");
     first.unmount();
 
@@ -482,7 +478,6 @@ describe("ContactsPanel: imports", () => {
     expect(rows[0]).toHaveTextContent("Raj Rao");
     expect(rows[1]).toHaveTextContent("Sam Lee");
     expect(screen.queryByText("Jane Tan")).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Recent" })).toBeNull();
     // The search box searches every contact, so it is away while one import is shown.
     expect(screen.queryByRole("textbox", { name: "Search contacts" })).toBeNull();
     expect(screen.queryByText(/Showing the first/)).toBeNull();
@@ -519,12 +514,11 @@ describe("ContactsPanel: imports", () => {
     fireEvent.click(screen.getByRole("button", { name: "High priority" }));
     await advance(0);
     expect(m.loadImportContacts).toHaveBeenLastCalledWith("traxo", LINKEDIN, { high: true, sort: "recent" });
-    fireEvent.click(screen.getByRole("button", { name: "Stage" }));
-    await advance(0);
+    await sortBy("stage:0");
     expect(m.loadImportContacts).toHaveBeenLastCalledWith("traxo", LINKEDIN, { high: true, sort: "stage" });
     m.loadImportContacts.mockResolvedValue(imported([]));
-    fireEvent.click(screen.getByRole("button", { name: "Recent" }));
-    await advance(0);
+    await sortBy("recent");
+    expect(m.loadImportContacts).toHaveBeenLastCalledWith("traxo", LINKEDIN, { high: true, sort: "recent" });
     expect(screen.getByText("No high-priority contacts in this import.")).toBeInTheDocument();
     expect(m.searchContacts).not.toHaveBeenCalled();
   });
@@ -625,46 +619,68 @@ describe("ContactsPanel: reversing a sort and the stage filter", () => {
   ];
   const withStages = (stages: unknown = STAGES) => ({ status: 200, body: { imports: [], stages } }) as never;
   const stagePicker = () => screen.queryByRole("combobox", { name: "Stage" });
-  const tap = async (name: string) => {
-    fireEvent.click(screen.getByRole("button", { name }));
-    await advance(0);
-  };
 
-  it("tapping the chosen sort again reverses it, and the list says which way it runs", async () => {
+  it("choosing a sort and its reversed way in the Sort by select asks the server for each, and the chip shows the way", async () => {
     m.searchContacts.mockResolvedValue(hits(SELF));
     render(<Harness />);
     await advance(0);
-    expect(screen.queryByText(/Tap again to reverse/)).toBeNull();
+    const select = screen.getByRole("combobox", { name: "Sort by" }) as HTMLSelectElement;
+    expect(select).toHaveValue("recent");
+    expect(Array.from(select.options).map((o) => [o.value, o.textContent])).toEqual([
+      ["recent", "Recent"],
+      ["next:0", "Next action: soonest first"],
+      ["next:1", "Next action: furthest out first"],
+      ["last:0", "Last action: most recent first"],
+      ["last:1", "Last action: longest ago first"],
+      ["stage:0", "Stage: first stage first"],
+      ["stage:1", "Stage: last stage first"],
+    ]);
 
-    await tap("Next action");
+    await sortBy("next:0");
     expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "next" });
-    expect(screen.getByText("Soonest first. Tap again to reverse.")).toBeInTheDocument();
-    await tap("Next action");
+    await sortBy("next:1");
     expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "next", flip: true });
-    expect(screen.getByText("Furthest out first. Tap again to reverse.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Next action" })).toHaveAttribute("aria-pressed", "true");
-    await tap("Next action");
+    expect(select).toHaveValue("next:1");
+    await sortBy("next:0");
     expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "next" });
 
     // Another sort starts in its own usual direction.
-    await tap("Next action");
-    await tap("Last action");
+    await sortBy("last:0");
     expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "last" });
-    expect(screen.getByText("Most recent first. Tap again to reverse.")).toBeInTheDocument();
-    await tap("Last action");
-    expect(screen.getByText("Longest ago first. Tap again to reverse.")).toBeInTheDocument();
-    await tap("Stage");
-    expect(screen.getByText("First stage first. Tap again to reverse.")).toBeInTheDocument();
-    await tap("Stage");
+    await sortBy("last:1");
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "last", flip: true });
+    await sortBy("stage:0");
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "stage" });
+    await sortBy("stage:1");
     expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "stage", flip: true });
-    expect(screen.getByText("Last stage first. Tap again to reverse.")).toBeInTheDocument();
 
     // Recent runs one way only.
-    await tap("Recent");
-    await tap("Recent");
+    await sortBy("recent");
     expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "");
-    expect(screen.queryByText(/Tap again to reverse/)).toBeNull();
-    expect(screen.getByRole("heading", { name: "Recent" })).toBeInTheDocument();
+    expect(select).toHaveValue("recent");
+  });
+
+  it("the Sort chip says Sort when recent, else the chosen sort with an arrow for its way", async () => {
+    m.searchContacts.mockResolvedValue(hits(SELF));
+    render(<Harness />);
+    await advance(0);
+    const chip = () => (screen.getByRole("combobox", { name: "Sort by" }).parentElement as HTMLElement).firstElementChild as HTMLElement;
+    expect(chip()).toHaveTextContent(/^Sort$/);
+    // Next and stage point up as first chosen and down when reversed; last is the other way round.
+    const cases: [string, string][] = [
+      ["next:0", "Next action ↑"],
+      ["next:1", "Next action ↓"],
+      ["last:0", "Last action ↓"],
+      ["last:1", "Last action ↑"],
+      ["stage:0", "Stage ↑"],
+      ["stage:1", "Stage ↓"],
+    ];
+    for (const [value, text] of cases) {
+      await sortBy(value);
+      expect(chip()).toHaveTextContent(text);
+    }
+    await sortBy("recent");
+    expect(chip()).toHaveTextContent(/^Sort$/);
   });
 
   it("offers the pipeline's stages; choosing one lists only it, with the sort and the search", async () => {
@@ -680,10 +696,8 @@ describe("ContactsPanel: reversing a sort and the stage filter", () => {
     await advance(0);
     expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "recent", stage: "in_talks" });
     expect(stagePicker()).toHaveValue("in_talks");
-    expect(screen.queryByRole("heading", { name: "Recent" })).toBeNull();
 
-    await tap("Last action");
-    await tap("Last action");
+    await sortBy("last:1");
     expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: false, sort: "last", flip: true, stage: "in_talks" });
 
     m.searchContacts.mockResolvedValue(hits());
@@ -692,7 +706,8 @@ describe("ContactsPanel: reversing a sort and the stage filter", () => {
     expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "ja", { high: false, sort: "last", flip: true, stage: "in_talks" });
     expect(screen.getByText('No contacts in In talks match "ja".')).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
-    await tap("High priority");
+    fireEvent.click(screen.getByRole("button", { name: "High priority" }));
+    await advance(0);
     expect(screen.getByText("No high-priority contacts in In talks.")).toBeInTheDocument();
 
     fireEvent.change(stagePicker() as HTMLSelectElement, { target: { value: "" } });
@@ -709,6 +724,87 @@ describe("ContactsPanel: reversing a sort and the stage filter", () => {
     await advance(0);
     expect(m.loadImportContacts).toHaveBeenLastCalledWith("traxo", "A", { high: false, sort: "recent", stage: "lead" });
     expect(screen.getByText("No contacts in Lead in this import.")).toBeInTheDocument();
+  });
+
+  it("the Stage chip shows the chosen stage's label, and Stage when nothing is chosen", async () => {
+    m.searchContacts.mockResolvedValue(hits(SELF));
+    m.loadImports.mockResolvedValue(withStages());
+    render(<Harness />);
+    await advance(0);
+    const chip = () => (stagePicker() as HTMLElement).parentElement as HTMLElement;
+    expect(chip()).toHaveTextContent(/^Stage▾/);
+    fireEvent.change(stagePicker() as HTMLSelectElement, { target: { value: "in_talks" } });
+    await advance(0);
+    expect(chip()).toHaveTextContent(/^In talks▾/);
+  });
+
+  it("Clear is absent with no filter, and appears for High, a sort, a stage or an import", async () => {
+    m.searchContacts.mockResolvedValue(hits(SELF));
+    m.loadImports.mockResolvedValue({ status: 200, body: { imports: [{ label: "A", count: 3, at: null }], stages: STAGES } } as never);
+    m.loadImportContacts.mockResolvedValue({ status: 200, body: { contacts: [], total: 0 } } as never);
+    const clear = () => screen.queryByRole("button", { name: "Clear" });
+    render(<Harness />);
+    await advance(0);
+    expect(clear()).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "High priority" }));
+    await advance(0);
+    expect(clear()).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "High priority" }));
+    await advance(0);
+    expect(clear()).toBeNull();
+
+    await sortBy("next:1");
+    expect(clear()).not.toBeNull();
+    await sortBy("recent");
+    expect(clear()).toBeNull();
+
+    fireEvent.change(stagePicker() as HTMLSelectElement, { target: { value: "lead" } });
+    await advance(0);
+    expect(clear()).not.toBeNull();
+    fireEvent.change(stagePicker() as HTMLSelectElement, { target: { value: "" } });
+    await advance(0);
+    expect(clear()).toBeNull();
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Imports" }), { target: { value: "A" } });
+    await advance(0);
+    expect(clear()).not.toBeNull();
+  });
+
+  it("Clear resets High, sort, way, stage and import, and keeps the search text", async () => {
+    m.searchContacts.mockResolvedValue(hits(SELF));
+    m.loadImports.mockResolvedValue(withStages());
+    render(<Harness />);
+    await advance(0);
+    type("ja");
+    await advance(250);
+    fireEvent.click(screen.getByRole("button", { name: "High priority" }));
+    await sortBy("last:1");
+    fireEvent.change(stagePicker() as HTMLSelectElement, { target: { value: "lead" } });
+    await advance(250);
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "ja", { high: true, sort: "last", flip: true, stage: "lead" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await advance(250);
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "ja");
+    expect(screen.getByRole("textbox", { name: "Search contacts" })).toHaveValue("ja");
+    expect(screen.getByRole("button", { name: "High priority" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("combobox", { name: "Sort by" })).toHaveValue("recent");
+    expect(stagePicker()).toHaveValue("");
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+  });
+
+  it("Clear leaves an import: the import's list goes back to everyone", async () => {
+    m.searchContacts.mockResolvedValue(hits(SELF));
+    m.loadImports.mockResolvedValue({ status: 200, body: { imports: [{ label: "A", count: 3, at: null }], stages: STAGES } } as never);
+    m.loadImportContacts.mockResolvedValue({ status: 200, body: { contacts: [], total: 0 } } as never);
+    render(<Harness initial={{ ...EMPTY_CONTACTS, importLabel: "A" }} />);
+    await advance(0);
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await advance(0);
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "");
+    expect(screen.getByRole("combobox", { name: "Imports" })).toHaveValue("");
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
   });
 
   it("offers no stage control when the stages are not known", async () => {
