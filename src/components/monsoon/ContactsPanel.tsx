@@ -16,7 +16,7 @@ import ProfileView, { roleLabel } from "./ProfileView";
 import { shortDay, stageLabel } from "./labels";
 
 export { shortDay };
-import { card, fieldInput, fieldLabel, secondaryButton } from "./styles";
+import { card, chip, fieldInput, fieldLabel, secondaryButton } from "./styles";
 
 export type ContactTarget = { memberId?: string; personId?: string; orgId?: string };
 /** `draft` is what was typed in the open profile (an edit form or a note); it belongs to that contact only. */
@@ -105,13 +105,6 @@ const GROUP_OPTIONS: [GroupChoice, string][] = [
   ["all", "All"],
 ];
 
-/** A chip in the row above the list: filled when its filter is on. */
-const chip = (on: boolean) =>
-  `flex h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-4 text-[15px] font-semibold ${
-    on
-      ? "bg-ms-blue text-white dark:bg-ms-marigold dark:text-ms-on-marigold"
-      : "bg-neutral-200/80 text-neutral-700 dark:bg-white/10 dark:text-neutral-200"
-  }`;
 
 /**
  * A chip that opens the phone's own picker: the chip shows what is chosen, and the real selector

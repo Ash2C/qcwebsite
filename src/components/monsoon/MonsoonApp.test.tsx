@@ -62,6 +62,12 @@ async function toList(user: { click(el: Element): Promise<void> }) {
   if (chip && search && !(search as HTMLButtonElement).disabled && !screen.queryByRole("textbox", { name: "Search contacts" })) await user.click(search);
 }
 
+/** On the phone the To do tab starts on the To do view; these tests are about the list. */
+async function todoList(user: { click(el: Element): Promise<void> }) {
+  const chip = screen.queryByRole("button", { name: "Monsoon view" });
+  if (chip?.getAttribute("aria-pressed") === "true") await user.click(chip);
+}
+
 const ESTATES = {
   estates: [
     {
@@ -1904,6 +1910,7 @@ describe("Profile actions and links", () => {
       render(<MonsoonApp />);
       await ready();
       await user.click(screen.getByRole("button", { name: "To do" }));
+      await todoList(user);
       expect(screen.getByRole("button", { name: "To do" })).toHaveAttribute("aria-pressed", "true");
       expect(await screen.findByText("Send deck")).toBeInTheDocument();
       expect(m.loadTodos).toHaveBeenCalledWith("traxo");
@@ -1920,6 +1927,7 @@ describe("Profile actions and links", () => {
       // The tab's own read never answers: the list on screen is the one read in the background.
       m.loadTodos.mockReturnValue(new Promise(() => {}) as never);
       await user.click(screen.getByRole("button", { name: "To do" }));
+      await todoList(user);
       expect(screen.getByText("Send deck")).toBeInTheDocument();
       expect(screen.getByText("Send deck").closest("section")).not.toHaveClass("opacity-60");
     });
@@ -1933,6 +1941,7 @@ describe("Profile actions and links", () => {
       render(<MonsoonApp />);
       await ready();
       await user.click(screen.getByRole("button", { name: "To do" }));
+      await todoList(user);
       expect(await screen.findByText(/Nothing to do yet/)).toBeInTheDocument();
       await act(async () => answer(listed(ROW)));
       expect(screen.queryByText("Send deck")).not.toBeInTheDocument();
@@ -1945,10 +1954,12 @@ describe("Profile actions and links", () => {
       render(<MonsoonApp />);
       await ready();
       await user.click(screen.getByRole("button", { name: "To do" }));
+      await todoList(user);
       await user.click(await screen.findByRole("button", { name: "Add" }));
       await screen.findByLabelText("What");
       await user.click(screen.getByRole("button", { name: "Capture" }));
       await user.click(screen.getByRole("button", { name: "To do" }));
+      await todoList(user);
       expect(await screen.findByLabelText("What")).toBeInTheDocument();
     });
 
@@ -1960,6 +1971,7 @@ describe("Profile actions and links", () => {
       render(<MonsoonApp />);
       await ready();
       await user.click(screen.getByRole("button", { name: "To do" }));
+      await todoList(user);
       await user.click(await screen.findByRole("button", { name: "Jane Tan" }));
       expect(await screen.findByRole("heading", { name: "Jane Tan" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Contacts" })).toHaveAttribute("aria-pressed", "true");
@@ -1977,6 +1989,7 @@ describe("Profile actions and links", () => {
       render(<MonsoonApp />);
       await ready();
       await user.click(screen.getByRole("button", { name: "To do" }));
+      await todoList(user);
       await user.click(await screen.findByRole("button", { name: /^Send deck/ }));
       await user.click(screen.getByRole("button", { name: "Prepare me" }));
     }
@@ -2061,6 +2074,7 @@ describe("Profile actions and links", () => {
       await user.click(screen.getByRole("button", { name: "Skip" }));
       m.loadTodos.mockClear();
       await user.click(screen.getByRole("button", { name: "To do" }));
+      await todoList(user);
       await waitFor(() => expect(m.loadTodos).toHaveBeenCalledWith("traxo"));
     });
 
@@ -2071,6 +2085,7 @@ describe("Profile actions and links", () => {
       render(<MonsoonApp />);
       await ready();
       await user.click(screen.getByRole("button", { name: "To do" }));
+      await todoList(user);
       expect(await screen.findByLabelText("Passcode")).toBeInTheDocument();
     });
   });
@@ -3266,6 +3281,7 @@ describe("To do kept from last time", () => {
     render(<MonsoonApp />);
     await ready();
     await user.click(screen.getByRole("button", { name: "To do" }));
+    await todoList(user);
     expect(await screen.findByText("Send deck")).toBeInTheDocument();
   });
 
@@ -3276,6 +3292,7 @@ describe("To do kept from last time", () => {
     render(<MonsoonApp />);
     await ready();
     await user.click(screen.getByRole("button", { name: "To do" }));
+    await todoList(user);
     await screen.findByText("Send deck");
     await waitFor(() => expect(JSON.parse(localStorage.getItem(KEPT_KEY) ?? "null")?.traxo?.todos).toBeTruthy());
     const stored = JSON.parse(localStorage.getItem(KEPT_KEY) ?? "null");

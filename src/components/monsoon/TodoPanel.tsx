@@ -5,12 +5,14 @@ import type { ContactTarget } from "./ContactsPanel";
 import MonsoonLoader from "./MonsoonLoader";
 import NudgeList from "./NudgeList";
 import TickSheet from "./TickSheet";
+import TodoCard from "./TodoCard";
 import TodoForm from "./TodoForm";
+import TodoMonsoon, { type TodoGroup } from "./TodoMonsoon";
 import TodoRowView from "./TodoRowView";
 import UndoBar, { useUndo } from "./UndoBar";
 import { useAskPage, usePageWrite } from "./askPage";
 import { loadTodos, type EstateInfo, type Nudge, type Nudges, type Todo, type TodoContact, type TodoTarget, type TodosReply } from "./api";
-import { card, secondaryButton } from "./styles";
+import { card, chip, secondaryButton } from "./styles";
 import { bucketOf, localToday, shortDate, type TodoBucket } from "./todoDates";
 import { useTodoActions } from "./useTodoActions";
 import { GONE, SAVE_FAILED, contactTarget, succeeded, writeFailure, writeTodo } from "./todoWrites";
@@ -31,6 +33,10 @@ export type TodosState = {
   form: FormState | null;
   /** When the list was last read (ms), by the tab or by MonsoonApp's background read. */
   loadedAt?: number;
+  /** The phone: the To do view (dots by due date) or the list; absent for the view. */
+  view?: "list" | "monsoon";
+  /** The to-do open as a card on the To do view. */
+  card?: string | null;
 };
 export const EMPTY_TODOS: TodosState = { estate: null, ready: null, open: [], done: [], form: null };
 
@@ -68,6 +74,21 @@ const HIGHLIGHT = "bg-ms-blue/10 shadow-[inset_4px_0_0_theme(colors.ms-blue)] da
 
 const byDue = (a: Todo, b: Todo) => (a.dueDate ?? "").localeCompare(b.dueDate ?? "");
 
+const isHigh = (t: Todo) => t.contact?.priority === "high";
+/** The order of the dots and of the cards: by day, a high-priority contact's first within a day. */
+const byDueThenHigh = (a: Todo, b: Todo) => byDue(a, b) || Number(isHigh(b)) - Number(isHigh(a)) || a.title.localeCompare(b.title);
+
+/** The open to-dos as the To do view shows them: every stretch of time, in order, empty or not. */
+export function grouped(open: Todo[], today: string): TodoGroup[] {
+  return GROUPS.map(({ bucket, heading }) => ({
+    bucket,
+    heading,
+    todos: open.filter((t) => bucketOf(t.dueDate, today) === bucket).sort(byDueThenHigh),
+  }));
+}
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** A contact's profile target for a row: the person, else the company, else its pipeline entry. */
 function targetOf(todo: Todo): ContactTarget | null {
   const c = todo.contact;
@@ -94,6 +115,7 @@ export default function TodoPanel({
   onPrepare,
   reloadSignal,
   focus,
+  monsoon = false,
 }: {
   estate: EstateInfo;
   state: TodosState;
@@ -109,6 +131,8 @@ export default function TodoPanel({
    * `nonce` scrolls the first of them (else the bucket) into view. The phone never passes it.
    */
   focus?: { bucket: TodoBucket | null; ids: string[]; nonce: number };
+  /** The phone: the tab offers the To do view (dots by due date, each to-do a card) and starts on it. */
+  monsoon?: boolean;
 }) {
   // The page stays live under Ask: its writes wait while Ask is busy, and the Undo bar sits above Ask.
   const { askBusy, above } = useAskPage();
@@ -123,6 +147,8 @@ export default function TodoPanel({
   // After a tick with no contact or a drop: one Undo at a time, for 6 seconds.
   const { undo, showUndo, clearUndo } = useUndo();
   const [doneOpen, setDoneOpen] = useState(false);
+  // The side a card (or the view, come back to) slides in from.
+  const [slide, setSlide] = useState<"left" | "right" | null>(null);
   // The latest props, so a reply that arrives later builds on what is on screen now.
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -139,6 +165,10 @@ export default function TodoPanel({
   // Rows and forms of another estate are never shown, even for the moment before its list arrives.
   const view = state.estate === estate.key ? state : EMPTY_TODOS;
   const supported = estate.todos && view.ready !== false;
+  // The To do view is on: to-dos are acted on one card after another, so a tick does not stop for the sheet.
+  const flow = monsoon && (view.view ?? "monsoon") === "monsoon";
+  const flowRef = useRef(flow);
+  flowRef.current = flow;
 
   /** Applies a change to the state of this estate (or a fresh one when the stored state is another's). */
   function change(key: string, fn: (s: TodosState) => Partial<TodosState>) {
@@ -215,7 +245,9 @@ export default function TodoPanel({
     },
     ticked: (saved, t, key) => {
       change(key, (s) => ({ done: s.done.map((x) => (x.id === t.id ? saved : x)) }));
-      if (t.contact) setSheet(saved);
+      // On a card the to-do was just on screen: the bar stays short.
+      if (flowRef.current) showUndo(saved, "Done", { note: !!t.contact, card: true });
+      else if (t.contact) setSheet(saved);
       else showUndo(saved, `Done: ${saved.title}`);
     },
     tickFailed: (t, key) =>
@@ -226,6 +258,28 @@ export default function TodoPanel({
     reopened: (back, t, key) =>
       change(key, (s) => ({ done: s.done.filter((x) => x.id !== t.id), open: [...s.open.filter((x) => x.id !== t.id), back] })),
   });
+
+  /** Later: the to-do moves to another day at once and comes back, with the reason, if the server does not agree. */
+  async function moveTo(t: Todo, dueDate: string | null, words: string | null) {
+    const key = estate.key;
+    setProblem(null);
+    setNotice(null);
+    clearUndo();
+    change(key, (s) => ({ open: s.open.map((x) => (x.id === t.id ? { ...x, dueDate } : x)) }));
+    const res = await track(() => writeTodo(key, { action: "edit", id: t.id, dueDate }));
+    if (res?.status === 401) return unauthorizedRef.current();
+    if (estateKeyRef.current !== key || stateRef.current.estate !== key) return;
+    if (res && succeeded(res) && res.body && "todo" in res.body) {
+      const saved = res.body.todo;
+      change(key, (s) => ({ open: s.open.map((x) => (x.id === t.id ? saved : x)) }));
+      // An Undo of a move is not itself offered an Undo.
+      if (words !== null) showUndo(saved, `Moved to ${words}`, { moved: { from: t.dueDate }, card: true });
+      return;
+    }
+    change(key, (s) => ({ open: s.open.map((x) => (x.id === t.id ? t : x)) }));
+    setProblem(res ? writeFailure(res.status, res.body) : SAVE_FAILED);
+    if (res?.status === 404) void load(key);
+  }
 
   /** Not now: the row goes at once and comes back, with the reason, if the call fails. */
   async function snooze(memberId: string) {
@@ -350,11 +404,154 @@ export default function TodoPanel({
   const today = localToday();
   const rows = view.open;
   const focusIds = new Set(focus?.ids ?? []);
+  // The To do view: the open to-dos by stretch of time, and the one open as a card.
+  const groups = flow ? grouped(rows, today) : [];
+  const cards = groups.flatMap((g) => g.todos);
+  const cardAt = flow && view.card ? cards.findIndex((t) => t.id === view.card) : -1;
+  const cardTodo = cardAt >= 0 ? cards[cardAt] : null;
+  const showCard = (id: string | null, from: "left" | "right" | null) => {
+    setSlide(from);
+    change(estate.key, () => ({ card: id }));
+  };
+  /** The card that takes this one's place once it is acted on: the next, else the one before, else the view. */
+  const after = (t: Todo) => {
+    const i = cards.findIndex((x) => x.id === t.id);
+    return cards[i + 1]?.id ?? cards[i - 1]?.id ?? null;
+  };
+  const doneThisWeek = view.done.filter((t) => t.status === "done" && t.closedAt && Date.now() - Date.parse(t.closedAt) < WEEK_MS).length;
+  const messages = (
+    <>
+      {notice ? (
+        <p role="status" className="px-1 text-[15px] font-medium text-neutral-800 dark:text-neutral-100">
+          {notice}
+        </p>
+      ) : null}
+
+      {problem ? (
+        <p role="alert" className="px-1 text-[15px] font-medium text-red-700 dark:text-red-300">
+          {problem}
+        </p>
+      ) : null}
+    </>
+  );
+  const bars = (
+    <>
+      {undo ? (
+        <UndoBar
+          text={undo.text}
+          above={above}
+          disabled={askBusy}
+          extra={
+            undo.note
+              ? {
+                  label: "Add what happened",
+                  onClick: () => {
+                    const t = undo.todo;
+                    clearUndo();
+                    setSheet(t);
+                  },
+                }
+              : undefined
+          }
+          onUndo={() => {
+            const { todo: t, moved, card: wasCard } = undo;
+            clearUndo();
+            // The card comes back with its to-do.
+            if (wasCard && flow) showCard(t.id, "left");
+            if (moved) void moveTo(t, moved.from, null);
+            else void reopen(t);
+          }}
+        />
+      ) : null}
+
+      {sheet ? (
+        <TickSheet
+          estate={estate}
+          todo={sheet}
+          onUnauthorized={onUnauthorized}
+          onClose={(result) => {
+            setSheet(null);
+            if (result.next) addOpen(estate.key, result.next);
+          }}
+        />
+      ) : null}
+    </>
+  );
+
+  if (cardTodo) {
+    const target = targetOf(cardTodo);
+    return (
+      <div className="flex flex-col gap-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        {messages}
+        <TodoCard
+          key={cardTodo.id}
+          todo={cardTodo}
+          index={cardAt}
+          total={cards.length}
+          from={slide}
+          disabled={askBusy}
+          onDone={() => {
+            if (askBusy) return;
+            const next = after(cardTodo);
+            void tick(cardTodo);
+            showCard(next, "right");
+          }}
+          onLater={(day, words) => {
+            if (askBusy) return;
+            const next = after(cardTodo);
+            void moveTo(cardTodo, day, words);
+            showCard(next, "right");
+          }}
+          onNext={() => {
+            const next = cards[cardAt + 1];
+            if (next) showCard(next.id, "right");
+          }}
+          onPrev={() => {
+            const prev = cards[cardAt - 1];
+            if (prev) showCard(prev.id, "left");
+          }}
+          onBack={() => showCard(null, "left")}
+          onEdit={() => {
+            setNotice(null);
+            setForm({ kind: "edit", id: cardTodo.id });
+          }}
+          onOpenContact={target ? () => onOpenContact(target) : undefined}
+          onPrepare={() => onPrepare(cardTodo)}
+        />
+        {bars}
+      </div>
+    );
+  }
+
   // Read moments ago (usually in the background before the tab was opened): no dimming while it refreshes.
   const fresh = view.loadedAt !== undefined && Date.now() - view.loadedAt < FRESH_MS;
   return (
     <div ref={listRef} className="flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-      <div className="flex justify-end">
+      <div className="flex items-center justify-end gap-3">
+        {monsoon ? (
+          <>
+            <button
+              type="button"
+              aria-pressed={flow}
+              onClick={() => {
+                setSlide(null);
+                change(estate.key, () => ({ view: flow ? "list" : "monsoon", card: null }));
+              }}
+              className={chip(flow)}
+            >
+              Monsoon view
+            </button>
+            <span className="flex-1">
+              {flow && doneThisWeek > 0 ? (
+                <span
+                  data-done-week
+                  title={`${doneThisWeek} done in the last 7 days`}
+                  className="text-[14px] font-semibold tabular-nums text-ms-blue dark:text-ms-marigold"
+                >{`✓${doneThisWeek}`}</span>
+              ) : null}
+            </span>
+          </>
+        ) : null}
         <button
           type="button"
           onClick={() => {
@@ -367,17 +564,7 @@ export default function TodoPanel({
         </button>
       </div>
 
-      {notice ? (
-        <p role="status" className="px-1 text-[15px] font-medium text-neutral-800 dark:text-neutral-100">
-          {notice}
-        </p>
-      ) : null}
-
-      {problem ? (
-        <p role="alert" className="px-1 text-[15px] font-medium text-red-700 dark:text-red-300">
-          {problem}
-        </p>
-      ) : null}
+      {messages}
 
       {phase === "failed" ? (
         <div className="flex flex-col gap-3">
@@ -397,6 +584,15 @@ export default function TodoPanel({
         </p>
       ) : phase === "ready" && rows.length === 0 ? (
         <p className="px-1 text-neutral-500 dark:text-neutral-400">{EMPTY}</p>
+      ) : flow ? (
+        <TodoMonsoon
+          estateKey={estate.key}
+          groups={groups}
+          slideIn={slide === "left"}
+          dimmed={phase === "loading" && !fresh}
+          onOpen={(id) => showCard(id, "right")}
+          onShowList={() => change(estate.key, () => ({ view: "list", card: null }))}
+        />
       ) : (
         GROUPS.map(({ bucket, heading }) => {
           const group = rows.filter((t) => bucketOf(t.dueDate, today) === bucket).sort(byDue);
@@ -430,7 +626,7 @@ export default function TodoPanel({
         })
       )}
 
-      {view.nudges ? (
+      {view.nudges && !flow ? (
         <NudgeList
           nudges={view.nudges}
           onAdd={(c) => {
@@ -447,7 +643,7 @@ export default function TodoPanel({
         />
       ) : null}
 
-      {view.done.length > 0 ? (
+      {view.done.length > 0 && !flow ? (
         <section className="flex flex-col gap-2">
           <button
             type="button"
@@ -484,30 +680,7 @@ export default function TodoPanel({
         </section>
       ) : null}
 
-      {undo ? (
-        <UndoBar
-          text={undo.text}
-          above={above}
-          disabled={askBusy}
-          onUndo={() => {
-            const t = undo.todo;
-            clearUndo();
-            void reopen(t);
-          }}
-        />
-      ) : null}
-
-      {sheet ? (
-        <TickSheet
-          estate={estate}
-          todo={sheet}
-          onUnauthorized={onUnauthorized}
-          onClose={(result) => {
-            setSheet(null);
-            if (result.next) addOpen(estate.key, result.next);
-          }}
-        />
-      ) : null}
+      {bars}
     </div>
   );
 }

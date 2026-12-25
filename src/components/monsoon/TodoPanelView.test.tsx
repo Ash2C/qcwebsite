@@ -1,0 +1,292 @@
+// @vitest-environment jsdom
+import React, { useState } from "react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import TodoPanel, { EMPTY_TODOS, grouped, type TodosState } from "./TodoPanel";
+import * as api from "./api";
+import type { Todo } from "./api";
+import { addDays, localToday } from "./todoDates";
+
+vi.mock("./api", () => ({ loadTodos: vi.fn(), todoAction: vi.fn(), searchContacts: vi.fn() }));
+const m = vi.mocked(api);
+
+const ESTATE = { key: "traxo", label: "Traxo", defaultRole: "lp_prospect", available: true, todos: true, roles: [{ key: "lp_prospect", label: "LP prospect" }] };
+const CONTACT = {
+  memberId: "m1", memberKind: "person" as const, name: "Alex Chen", company: "Acme", personId: "p1", orgId: "o1",
+  aboutPersonId: null, aboutName: null, stage: "meeting_held", stageLabel: "Meeting held", priority: null as "high" | "medium" | "low" | null, lastAction: null,
+};
+const TODAY = localToday();
+let n = 0;
+function todo(over: Partial<Todo> = {}): Todo {
+  n += 1;
+  return { id: `t${n}`, title: `Task ${n}`, dueDate: null, firstDueDate: null, movedCount: 0, status: "open", outcome: null, closedAt: null, owner: null, mine: true, due: "undated", contact: null, ...over };
+}
+const reply = (open: Todo[], done: Todo[] = []) => ({ status: 200, body: { ready: true, open, done } }) as never;
+const written = (t: Todo) => ({ status: 200, body: { status: "ok", todo: t } }) as never;
+
+const onOpenContact = vi.fn();
+const onPrepare = vi.fn();
+function Harness({ phone = true }: { phone?: boolean }) {
+  const [state, setState] = useState<TodosState>(EMPTY_TODOS);
+  return <TodoPanel estate={ESTATE} state={state} onState={setState} onUnauthorized={() => {}} onOpenContact={onOpenContact} onPrepare={onPrepare} monsoon={phone} />;
+}
+const row = (name: RegExp) => screen.getByRole("button", { name }).parentElement as HTMLElement;
+function swipe(el: Element, from: [number, number], to: [number, number]) {
+  fireEvent.touchStart(el, { touches: [{ clientX: from[0], clientY: from[1] }] });
+  fireEvent.touchEnd(el, { changedTouches: [{ clientX: to[0], clientY: to[1] }] });
+}
+
+// Overdue (late), today (high priority first), this week, and one with no date.
+function five() {
+  const late = todo({ title: "Chase the NDA", dueDate: addDays(TODAY, -3), movedCount: 2, contact: CONTACT });
+  const plain = todo({ title: "Book a room", dueDate: TODAY });
+  const high = todo({ title: "Send the term sheet", dueDate: TODAY, contact: { ...CONTACT, memberId: "m2", name: "Sarah Lin", company: "Harbour Capital", priority: "high" } });
+  const week = todo({ title: "Draft the update", dueDate: addDays(TODAY, 3) });
+  const loose = todo({ title: "Tidy the notes" });
+  return { late, plain, high, week, loose, all: [plain, loose, week, high, late] };
+}
+
+function memoryStorage() {
+  const kept = new Map<string, string>();
+  return {
+    getItem: (k: string) => kept.get(k) ?? null,
+    setItem: (k: string, v: string) => void kept.set(k, String(v)),
+    removeItem: (k: string) => void kept.delete(k),
+    clear: () => kept.clear(),
+  };
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.stubGlobal("localStorage", memoryStorage());
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("the To do view", () => {
+  it("orders the open to-dos by stretch of time, a high-priority contact's first within a day", () => {
+    const t = five();
+    const groups = grouped(t.all, TODAY);
+    expect(groups.map((g) => [g.heading, g.todos.map((x) => x.title)])).toEqual([
+      ["Overdue", ["Chase the NDA"]],
+      ["Today", ["Send the term sheet", "Book a room"]],
+      ["This week", ["Draft the update"]],
+      ["Later", []],
+      ["No date", ["Tidy the notes"]],
+    ]);
+  });
+
+  it("on the phone the tab starts on the view: a line and its dots for each stretch of time, and no list", async () => {
+    const t = five();
+    const done = [todo({ status: "done", closedAt: new Date().toISOString() }), todo({ status: "done", closedAt: "2020-01-01T00:00:00Z" }), todo({ status: "dropped", closedAt: new Date().toISOString() })];
+    m.loadTodos.mockResolvedValue(reply(t.all, done));
+    const { container } = render(<Harness />);
+    const view = await screen.findByRole("region", { name: "To do view" });
+    expect(screen.getByRole("button", { name: "Monsoon view" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(view).getByRole("button", { name: "Overdue, 1 to-do" })).toBeInTheDocument();
+    expect(within(view).getByRole("button", { name: "Today, 2 to-dos" })).toBeInTheDocument();
+    expect(within(view).getByRole("button", { name: "Later, 0 to-dos" })).toBeDisabled();
+    // Today's dots, the high-priority contact's first and marked.
+    const dots = within(row(/^Today,/)).getAllByRole("button").slice(1);
+    expect(dots.map((d) => d.getAttribute("aria-label"))).toEqual(["Send the term sheet", "Book a room"]);
+    expect(dots[0].querySelector("[data-high]")).not.toBeNull();
+    expect(dots[1].querySelector("[data-high]")).toBeNull();
+    // Done in the last 7 days (not the old one, not the dropped one).
+    expect(container.querySelector("[data-done-week]")).toHaveTextContent("✓1");
+    expect(screen.queryByRole("button", { name: /^Mark done:/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Done (last 30 days)" })).toBeNull();
+  });
+
+  it("the chip steps to the list and back; a computer is not offered the view", async () => {
+    const user = userEvent.setup();
+    const t = five();
+    m.loadTodos.mockResolvedValue(reply(t.all));
+    const first = render(<Harness />);
+    await screen.findByRole("region", { name: "To do view" });
+    await user.click(screen.getByRole("button", { name: "Monsoon view" }));
+    expect(screen.queryByRole("region", { name: "To do view" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Mark done: Book a room" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Monsoon view" }));
+    expect(screen.getByRole("region", { name: "To do view" })).toBeInTheDocument();
+    first.unmount();
+    render(<Harness phone={false} />);
+    expect(await screen.findByRole("button", { name: "Mark done: Book a room" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Monsoon view" })).toBeNull();
+  });
+
+  it("a tap on a dot names its to-do under it, and a tap on that opens the card", async () => {
+    const user = userEvent.setup();
+    const t = five();
+    m.loadTodos.mockResolvedValue(reply(t.all));
+    render(<Harness />);
+    await user.click(await screen.findByRole("button", { name: "Send the term sheet" }));
+    const name = screen.getByRole("button", { name: "Open: Send the term sheet" });
+    expect(name).toHaveTextContent("Send the term sheet · Sarah Lin");
+    await user.click(name);
+    expect(screen.getByRole("article", { name: "Send the term sheet" })).toBeInTheDocument();
+    expect(screen.getByText("2 of 5")).toBeInTheDocument();
+  });
+
+  it("a line closes to a bar and opens again, and the choice is kept", async () => {
+    const user = userEvent.setup();
+    const t = five();
+    m.loadTodos.mockResolvedValue(reply(t.all));
+    const first = render(<Harness />);
+    await user.click(await screen.findByRole("button", { name: "Today, 2 to-dos" }));
+    expect(screen.queryByRole("button", { name: "Book a room" })).toBeNull();
+    expect(row(/^Today,/).querySelector("[data-bar]")).not.toBeNull();
+    first.unmount();
+    render(<Harness />);
+    await screen.findByRole("region", { name: "To do view" });
+    expect(screen.queryByRole("button", { name: "Book a room" })).toBeNull();
+  });
+});
+
+describe("to-dos as cards", () => {
+  async function openFirst(open: Todo[], done: Todo[] = []) {
+    m.loadTodos.mockResolvedValue(reply(open, done));
+    render(<Harness />);
+    await screen.findByRole("region", { name: "To do view" });
+    // A swipe to the left on a line opens its first to-do.
+    swipe(screen.getByRole("button", { name: /^Overdue,/ }), [300, 200], [100, 205]);
+    return userEvent.setup();
+  }
+
+  it("a swipe left on a line opens its first to-do: what, who, when and how often it was moved", async () => {
+    const t = five();
+    await openFirst(t.all);
+    const card = screen.getByRole("article", { name: "Chase the NDA" });
+    expect(within(card).getByRole("heading", { name: "Chase the NDA" })).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Alex Chen · Acme" })).toBeInTheDocument();
+    expect(card).toHaveTextContent(/Overdue · .+ · moved twice/);
+    expect(screen.getByText("1 of 5")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "To do view" })).toBeNull();
+  });
+
+  it("swipes step on through every stretch of time and back; a swipe down goes back to the view", async () => {
+    const t = five();
+    await openFirst(t.all);
+    const step = (to: [number, number]) => swipe(screen.getByRole("article"), [200, 200], to);
+    step([40, 205]);
+    expect(screen.getByRole("article", { name: "Send the term sheet" })).toBeInTheDocument();
+    step([40, 205]);
+    expect(screen.getByRole("article", { name: "Book a room" })).toHaveTextContent("Due today");
+    step([360, 205]);
+    expect(screen.getByRole("article", { name: "Send the term sheet" })).toBeInTheDocument();
+    step([205, 330]);
+    expect(screen.getByRole("region", { name: "To do view" })).toBeInTheDocument();
+    expect(screen.queryByRole("article")).toBeNull();
+  });
+
+  it("Done ticks it, moves straight on to the next card, and offers Undo and what happened (no sheet)", async () => {
+    const t = five();
+    const user = await openFirst(t.all);
+    m.todoAction.mockResolvedValue(written({ ...t.late, status: "done" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(m.todoAction).toHaveBeenCalledWith("traxo", { action: "complete", id: t.late.id });
+    expect(screen.getByRole("article", { name: "Send the term sheet" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(/^Done/);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("1 of 4")).toBeInTheDocument();
+    // What happened is one tap away.
+    await user.click(screen.getByRole("button", { name: "Add what happened" }));
+    expect(screen.getByRole("dialog", { name: "Done: Chase the NDA" })).toBeInTheDocument();
+  });
+
+  it("a to-do with no contact is not offered what happened; Undo reopens it and brings its card back", async () => {
+    const t = five();
+    const user = await openFirst([t.plain, t.week]);
+    // No overdue line to swipe on: open from the dot.
+    await user.click(screen.getByRole("button", { name: "Book a room" }));
+    await user.click(screen.getByRole("button", { name: "Open: Book a room" }));
+    m.todoAction.mockResolvedValueOnce(written({ ...t.plain, status: "done" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await screen.findByRole("button", { name: "Undo" });
+    expect(screen.queryByRole("button", { name: "Add what happened" })).toBeNull();
+    expect(screen.getByRole("article", { name: "Draft the update" })).toBeInTheDocument();
+    m.todoAction.mockResolvedValueOnce(written(t.plain));
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(m.todoAction).toHaveBeenLastCalledWith("traxo", { action: "reopen", id: t.plain.id });
+    expect(await screen.findByRole("article", { name: "Book a room" })).toBeInTheDocument();
+  });
+
+  it("Later moves it to tomorrow or next week in one tap and goes on; Undo moves it back", async () => {
+    const t = five();
+    const user = await openFirst(t.all);
+    const tomorrow = addDays(TODAY, 1);
+    m.todoAction.mockResolvedValueOnce(written({ ...t.late, dueDate: tomorrow, movedCount: 3 }));
+    await user.click(screen.getByRole("button", { name: "Later" }));
+    await user.click(screen.getByRole("button", { name: "Tomorrow" }));
+    expect(m.todoAction).toHaveBeenCalledWith("traxo", { action: "edit", id: t.late.id, dueDate: tomorrow });
+    expect(screen.getByRole("article", { name: "Send the term sheet" })).toBeInTheDocument();
+    expect(await screen.findByText("Moved to tomorrow")).toBeInTheDocument();
+    // Still five open; it now sits after today's two.
+    expect(screen.getByText("1 of 5")).toBeInTheDocument();
+    m.todoAction.mockResolvedValueOnce(written(t.late));
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(m.todoAction).toHaveBeenLastCalledWith("traxo", { action: "edit", id: t.late.id, dueDate: t.late.dueDate });
+    expect(await screen.findByRole("article", { name: "Chase the NDA" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(/^Moved to/)).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: "Later" }));
+    m.todoAction.mockResolvedValueOnce(written({ ...t.late, dueDate: addDays(TODAY, 7) }));
+    await user.click(screen.getByRole("button", { name: "Next week" }));
+    expect(m.todoAction).toHaveBeenLastCalledWith("traxo", { action: "edit", id: t.late.id, dueDate: addDays(TODAY, 7) });
+  });
+
+  it("Later takes a picked date", async () => {
+    const t = five();
+    const user = await openFirst(t.all);
+    const day = addDays(TODAY, 20);
+    m.todoAction.mockResolvedValueOnce(written({ ...t.late, dueDate: day }));
+    await user.click(screen.getByRole("button", { name: "Later" }));
+    fireEvent.change(screen.getByLabelText("Pick a date"), { target: { value: day } });
+    expect(m.todoAction).toHaveBeenCalledWith("traxo", { action: "edit", id: t.late.id, dueDate: day });
+    expect(await screen.findByText(/^Moved to (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d/)).toBeInTheDocument();
+  });
+
+  it("a move the server refuses puts the day back and says why", async () => {
+    const t = five();
+    const user = await openFirst(t.all);
+    m.todoAction.mockResolvedValueOnce({ status: 409, body: { error: "It changed." } } as never);
+    await user.click(screen.getByRole("button", { name: "Later" }));
+    await user.click(screen.getByRole("button", { name: "Tomorrow" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("It changed.");
+    // Back in Overdue: stepping back from today's first card finds it.
+    swipe(screen.getByRole("article"), [200, 200], [360, 205]);
+    expect(screen.getByRole("article", { name: "Chase the NDA" })).toHaveTextContent(/Overdue/);
+  });
+
+  it("the last card acted on leaves the view; the contact, Prepare me and Edit are on the card", async () => {
+    const t = five();
+    const user = await openFirst([t.late]);
+    await user.click(screen.getByRole("button", { name: "Alex Chen · Acme" }));
+    expect(onOpenContact).toHaveBeenCalledWith({ personId: "p1" });
+    await user.click(screen.getByRole("button", { name: "Prepare me" }));
+    expect(onPrepare).toHaveBeenCalledWith(t.late);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByRole("heading", { name: "Edit to-do" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("article", { name: "Chase the NDA" })).toBeInTheDocument();
+    // Later's choices close again with Cancel.
+    await user.click(screen.getByRole("button", { name: "Later" }));
+    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    m.todoAction.mockResolvedValue(written({ ...t.late, status: "done" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeInTheDocument();
+    expect(screen.queryByRole("article")).toBeNull();
+  });
+
+  it("‹ To do goes back to the view", async () => {
+    const t = five();
+    const user = await openFirst(t.all);
+    await user.click(screen.getByRole("button", { name: "‹ To do" }));
+    expect(screen.getByRole("region", { name: "To do view" })).toBeInTheDocument();
+  });
+});

@@ -13,6 +13,14 @@ export const primaryLink =
 export const secondaryButton =
   "min-h-[44px] w-full rounded-xl bg-neutral-100 px-4 text-[16px] font-medium text-ms-blue active:bg-neutral-200 disabled:opacity-50 dark:bg-white/10 dark:text-ms-marigold dark:active:bg-white/20";
 
+/** A chip in a row above a list or a view: filled when its filter is on. */
+export const chip = (on: boolean) =>
+  `flex h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-4 text-[15px] font-semibold ${
+    on
+      ? "bg-ms-blue text-white dark:bg-ms-marigold dark:text-ms-on-marigold"
+      : "bg-neutral-200/80 text-neutral-700 dark:bg-white/10 dark:text-neutral-200"
+  }`;
+
 export type FieldKey = "name" | "title" | "org" | "email" | "phone" | "linkedin";
 
 export const FIELD_ROWS: { key: FieldKey; label: string; type?: string; mode?: "email" | "tel" | "url"; auto?: string }[] = [

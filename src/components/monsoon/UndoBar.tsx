@@ -5,13 +5,26 @@ import type { Todo } from "./api";
 
 const UNDO_MS = 6000;
 
-export type UndoEntry = { todo: Todo; text: string };
+export type UndoEntry = {
+  todo: Todo;
+  text: string;
+  /** The to-do was moved to another day, from this one: Undo moves it back (and does not reopen it). */
+  moved?: { from: string | null };
+  /** Ticked off on a card, for a contact: the bar also offers to add what happened. */
+  note?: boolean;
+  /** Acted on as a card: Undo brings the card back. */
+  card?: boolean;
+};
 
 /**
  * The 6-second Undo after a tick or a drop, shared by the To do tab and a contact's profile. Only one
  * Undo at a time: a new one replaces the old and restarts the 6 seconds. The timer is cleared on unmount.
  */
-export function useUndo(): { undo: UndoEntry | null; showUndo(todo: Todo, text: string): void; clearUndo(): void } {
+export function useUndo(): {
+  undo: UndoEntry | null;
+  showUndo(todo: Todo, text: string, more?: Omit<UndoEntry, "todo" | "text">): void;
+  clearUndo(): void;
+} {
   const [undo, setUndo] = useState<UndoEntry | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -21,9 +34,9 @@ export function useUndo(): { undo: UndoEntry | null; showUndo(todo: Todo, text: 
     setUndo(null);
   }, []);
 
-  const showUndo = useCallback((todo: Todo, text: string) => {
+  const showUndo = useCallback((todo: Todo, text: string, more?: Omit<UndoEntry, "todo" | "text">) => {
     if (timer.current) clearTimeout(timer.current);
-    setUndo({ todo, text });
+    setUndo({ ...more, todo, text });
     timer.current = setTimeout(() => {
       timer.current = null;
       setUndo(null);
@@ -63,11 +76,14 @@ export default function UndoBar({
   text,
   onUndo,
   above,
+  extra,
   disabled = false,
 }: {
   text: string;
   onUndo(): void;
   above: AskFootprint;
+  /** A second thing the bar offers, before Undo. */
+  extra?: { label: string; onClick(): void };
   /** Undo writes: it waits while Ask is busy. */
   disabled?: boolean;
 }) {
@@ -76,7 +92,16 @@ export default function UndoBar({
       role="status"
       className={`fixed inset-x-4 ${ABOVE[above]} -translate-y-[var(--ask-strip,0px)] z-10 mx-auto flex max-w-md items-center justify-between gap-3 rounded-2xl bg-neutral-900 py-1 pl-4 pr-2 text-white shadow-lg dark:bg-neutral-100 dark:text-neutral-900`}
     >
-      <span className="break-words text-[15px]">{text}</span>
+      <span className="min-w-0 flex-1 break-words text-[15px]">{text}</span>
+      {extra ? (
+        <button
+          type="button"
+          onClick={extra.onClick}
+          className="min-h-[44px] shrink-0 rounded-xl px-2 text-[15px] font-medium text-white underline underline-offset-2 dark:text-neutral-900"
+        >
+          {extra.label}
+        </button>
+      ) : null}
       <button
         type="button"
         onClick={onUndo}

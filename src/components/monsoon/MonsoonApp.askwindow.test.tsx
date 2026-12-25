@@ -7,6 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MonsoonApp from "./MonsoonApp";
 import * as api from "./api";
 
+/** On the phone the To do tab starts on the To do view; these tests are about the list. */
+async function todoList(user: { click(el: Element): Promise<void> }) {
+  const chip = screen.queryByRole("button", { name: "Monsoon view" });
+  if (chip?.getAttribute("aria-pressed") === "true") await user.click(chip);
+}
+
+
 vi.mock("./api", () => ({
   loadBoard: vi.fn(),
   signIn: vi.fn(),
@@ -212,6 +219,7 @@ describe("Ask as a floating window over a live page", () => {
     // While expanded the window takes the pill row's place.
     expect(screen.queryByRole("button", { name: "Ask Monsoon" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "To do" }));
+    await todoList(user);
     expect(screen.getByRole("button", { name: "To do" })).toHaveAttribute("aria-pressed", "true");
     expect(questionBox()).toBeInTheDocument();
   });
@@ -238,6 +246,7 @@ describe("Ask as a floating window over a live page", () => {
     m.loadTodos.mockResolvedValue(listed(ROW));
     await start();
     await user.click(screen.getByRole("button", { name: "To do" }));
+    await todoList(user);
     await screen.findByText("Send deck");
     await openAsk(user);
     await user.click(screen.getByRole("button", { name: "Anna Lee" }));
@@ -265,6 +274,7 @@ describe("Ask as a floating window over a live page", () => {
     m.askCrm.mockResolvedValue(answer("Where things stand."));
     await start();
     await user.click(screen.getByRole("button", { name: "To do" }));
+    await todoList(user);
     await user.click(await screen.findByRole("button", { name: /^Send deck/ }));
     await user.click(screen.getByRole("button", { name: "Prepare me" }));
     expect(await within(askWindow()).findByText("Where things stand.")).toBeInTheDocument();
@@ -362,6 +372,7 @@ describe("Ask as a floating window over a live page", () => {
     m.askCrm.mockImplementation(() => new Promise((r) => (reply = r as never)));
     await start();
     await user.click(screen.getByRole("button", { name: "To do" }));
+    await todoList(user);
     const tick = await screen.findByRole("button", { name: "Mark done: Send deck" });
     expect(tick).toBeEnabled();
     await openAsk(user);
@@ -410,6 +421,7 @@ describe("Ask as a floating window over a live page", () => {
     m.todoAction.mockResolvedValue({ status: 200, body: { status: "ok", todo: { ...PLAIN_ROW, status: "done" } } } as never);
     await start();
     await user.click(screen.getByRole("button", { name: "To do" }));
+    await todoList(user);
     await user.click(await screen.findByRole("button", { name: "Mark done: Renew domain" }));
     const bar = () => screen.getByText("Done: Renew domain").closest('[role="status"]') as HTMLElement;
     await screen.findByText("Done: Renew domain");
@@ -428,6 +440,7 @@ describe("Ask as a floating window over a live page", () => {
     m.askCrm.mockResolvedValue(answer("Where things stand."));
     await start();
     await user.click(screen.getByRole("button", { name: "To do" }));
+    await todoList(user);
     await openAsk(user);
     await user.click(screen.getByRole("button", { name: "Minimise Ask and keep reading" }));
     await user.click(await screen.findByRole("button", { name: /^Send deck/ }));
@@ -443,6 +456,7 @@ describe("Ask as a floating window over a live page", () => {
     m.todoAction.mockResolvedValue({ status: 200, body: { status: "ok", todo: { ...ROW, status: "done" } } } as never);
     await start();
     await user.click(screen.getByRole("button", { name: "To do" }));
+    await todoList(user);
     const tick = await screen.findByRole("button", { name: "Mark done: Send deck" });
     await openAsk(user);
     await user.click(tick);
@@ -502,6 +516,7 @@ describe("one write at a time: a page write in flight blocks Ask", () => {
     m.todoAction.mockImplementation(() => new Promise((r) => (settle = r as never)));
     await start();
     await user.click(screen.getByRole("button", { name: "To do" }));
+    await todoList(user);
     const tick = await screen.findByRole("button", { name: "Mark done: Renew domain" });
     const confirm = await cardOnScreen(user);
     await user.click(tick);
@@ -521,6 +536,7 @@ describe("one write at a time: a page write in flight blocks Ask", () => {
     m.todoAction.mockImplementation(() => new Promise((r) => (settle = r as never)));
     await start();
     await user.click(screen.getByRole("button", { name: "To do" }));
+    await todoList(user);
     const tick = await screen.findByRole("button", { name: "Mark done: Renew domain" });
     const confirm = await cardOnScreen(user);
     await user.click(tick);
@@ -535,6 +551,7 @@ describe("one write at a time: a page write in flight blocks Ask", () => {
     m.todoAction.mockImplementation(() => new Promise(() => {}));
     await start();
     await user.click(screen.getByRole("button", { name: "To do" }));
+    await todoList(user);
     const tick = await screen.findByRole("button", { name: "Mark done: Renew domain" });
     const confirm = await cardOnScreen(user);
     await user.click(tick);
@@ -551,6 +568,7 @@ describe("one write at a time: a page write in flight blocks Ask", () => {
     m.todoAction.mockImplementation(() => new Promise((r) => (settle = r as never)));
     await start();
     await user.click(screen.getByRole("button", { name: "To do" }));
+    await todoList(user);
     await user.click(await screen.findByRole("button", { name: "Add" }));
     await user.type(await screen.findByLabelText("What"), "Call back");
     const confirm = await cardOnScreen(user);
@@ -669,6 +687,7 @@ describe("Prepare me stands in only until the profile on screen changes", () => 
     const user = userEvent.setup();
     await prepareOnCompany(user);
     await user.click(screen.getByRole("button", { name: "To do" }));
+    await todoList(user);
     await user.click(screen.getByRole("button", { name: "Contacts" }));
     await toList(user);
     await screen.findByRole("heading", { name: "Northwind" });

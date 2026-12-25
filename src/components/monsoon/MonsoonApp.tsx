@@ -1377,6 +1377,8 @@ export default function MonsoonApp() {
               onClick={() => {
                 // Contacts tapped while a contact is open: back to the list, with its search and filters.
                 if (m === "contacts" && mode === "contacts") setContacts((c) => withOpen(c, null));
+                // To do tapped while a to-do is open as a card: back to the view.
+                if (m === "todo" && mode === "todo") setTodos((t) => (t.card ? { ...t, card: null } : t));
                 setMode(m);
               }}
               className={`min-h-[44px] rounded-lg px-2 text-[16px] font-semibold disabled:opacity-40 ${
@@ -1402,6 +1404,7 @@ export default function MonsoonApp() {
             onPrepare={prepare}
             reloadSignal={profileReload}
             focus={wide && todoFocus ? todoFocus : undefined}
+            monsoon={!wide}
           />
         ) : mode === "contacts" && estate ? (
           <ContactsPanel
