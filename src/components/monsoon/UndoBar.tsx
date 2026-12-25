@@ -77,6 +77,7 @@ export default function UndoBar({
   onUndo,
   above,
   extra,
+  inline = false,
   disabled = false,
 }: {
   text: string;
@@ -84,13 +85,15 @@ export default function UndoBar({
   above: AskFootprint;
   /** A second thing the bar offers, before Undo. */
   extra?: { label: string; onClick(): void };
+  /** Placed where it is written (on a full-screen card) and not fixed above Ask. */
+  inline?: boolean;
   /** Undo writes: it waits while Ask is busy. */
   disabled?: boolean;
 }) {
   return (
     <div
       role="status"
-      className={`fixed inset-x-4 ${ABOVE[above]} -translate-y-[var(--ask-strip,0px)] z-10 mx-auto flex max-w-md items-center justify-between gap-3 rounded-2xl bg-neutral-900 py-1 pl-4 pr-2 text-white shadow-lg dark:bg-neutral-100 dark:text-neutral-900`}
+      className={`${inline ? "" : `fixed inset-x-4 ${ABOVE[above]} -translate-y-[var(--ask-strip,0px)] z-10 mx-auto max-w-md`} flex items-center justify-between gap-3 rounded-2xl bg-neutral-900 py-1 pl-4 pr-2 text-white shadow-lg dark:bg-neutral-100 dark:text-neutral-900`}
     >
       <span className="min-w-0 flex-1 break-words text-[15px]">{text}</span>
       {extra ? (

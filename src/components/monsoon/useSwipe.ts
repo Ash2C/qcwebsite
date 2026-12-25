@@ -22,17 +22,17 @@ function busy(target: EventTarget | null): boolean {
 /**
  * Touch handlers that call `onLeft` or `onRight` for a quick one-finger sideways swipe, and `onDown`
  * for a quick swipe down that starts with the page at its very top (anywhere else a downward drag
- * is scrolling back up the page). A swipe
+ * is scrolling back up the page; `atTop` says so for a layer that scrolls on its own). A swipe
  * that starts in a text box, while the keyboard is up, or on a row that scrolls sideways is left
  * alone, and so is anything more up-and-down than sideways (that is scrolling the page).
  */
-export function useSwipe(on: { onLeft?: () => void; onRight?: () => void; onDown?: () => void }) {
+export function useSwipe(on: { onLeft?: () => void; onRight?: () => void; onDown?: () => void; atTop?: () => boolean }) {
   // `atTop` is whether the page was at its very top when the finger came down.
   const start = useRef<{ x: number; y: number; at: number; atTop: boolean } | null>(null);
   return {
     onTouchStart(e: TouchEvent) {
       const t = e.touches[0];
-      start.current = e.touches.length === 1 && t && !busy(e.target) ? { x: t.clientX, y: t.clientY, at: Date.now(), atTop: window.scrollY <= 0 } : null;
+      start.current = e.touches.length === 1 && t && !busy(e.target) ? { x: t.clientX, y: t.clientY, at: Date.now(), atTop: on.atTop ? on.atTop() : window.scrollY <= 0 } : null;
     },
     onTouchEnd(e: TouchEvent) {
       const s = start.current;

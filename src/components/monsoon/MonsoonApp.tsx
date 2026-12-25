@@ -1514,6 +1514,7 @@ export default function MonsoonApp() {
             reloadSignal={profileReload}
             focus={wide && todoFocus ? todoFocus : undefined}
             monsoon={!wide}
+            onAsk={() => openAsk({ focus: true })}
           />
         ) : mode === "contacts" && estate ? (
           <ContactsPanel

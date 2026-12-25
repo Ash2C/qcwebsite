@@ -120,6 +120,7 @@ export default function TodoPanel({
   reloadSignal,
   focus,
   monsoon = false,
+  onAsk,
 }: {
   estate: EstateInfo;
   state: TodosState;
@@ -137,6 +138,8 @@ export default function TodoPanel({
   focus?: { bucket: TodoBucket | null; ids: string[]; nonce: number };
   /** The phone: the tab offers the To do view (dots by due date, each to-do a card) and starts on it. */
   monsoon?: boolean;
+  /** Opens Ask; a to-do open as a full-screen card covers the bottom bar, so the card offers it. */
+  onAsk?(): void;
 }) {
   // The page stays live under Ask: its writes wait while Ask is busy, and the Undo bar sits above Ask.
   const { askBusy, above } = useAskPage();
@@ -437,61 +440,68 @@ export default function TodoPanel({
       ) : null}
     </>
   );
+  const undoBar = (inline: boolean) =>
+    undo ? (
+      <UndoBar
+        text={undo.text}
+        above={above}
+        inline={inline}
+        disabled={askBusy}
+        extra={
+          undo.note
+            ? {
+                label: "Add what happened",
+                onClick: () => {
+                  const t = undo.todo;
+                  clearUndo();
+                  setSheet(t);
+                },
+              }
+            : undefined
+        }
+        onUndo={() => {
+          const { todo: t, moved, card: wasCard } = undo;
+          clearUndo();
+          // The card comes back with its to-do.
+          if (wasCard && flow) showCard(t.id, "left");
+          if (moved) void moveTo(t, moved.from, null);
+          else void reopen(t);
+        }}
+      />
+    ) : null;
+  const tickSheet = sheet ? (
+    <TickSheet
+      estate={estate}
+      todo={sheet}
+      onUnauthorized={onUnauthorized}
+      onClose={(result) => {
+        setSheet(null);
+        if (result.next) addOpen(estate.key, result.next);
+      }}
+    />
+  ) : null;
   const bars = (
     <>
-      {undo ? (
-        <UndoBar
-          text={undo.text}
-          above={above}
-          disabled={askBusy}
-          extra={
-            undo.note
-              ? {
-                  label: "Add what happened",
-                  onClick: () => {
-                    const t = undo.todo;
-                    clearUndo();
-                    setSheet(t);
-                  },
-                }
-              : undefined
-          }
-          onUndo={() => {
-            const { todo: t, moved, card: wasCard } = undo;
-            clearUndo();
-            // The card comes back with its to-do.
-            if (wasCard && flow) showCard(t.id, "left");
-            if (moved) void moveTo(t, moved.from, null);
-            else void reopen(t);
-          }}
-        />
-      ) : null}
-
-      {sheet ? (
-        <TickSheet
-          estate={estate}
-          todo={sheet}
-          onUnauthorized={onUnauthorized}
-          onClose={(result) => {
-            setSheet(null);
-            if (result.next) addOpen(estate.key, result.next);
-          }}
-        />
-      ) : null}
+      {undoBar(false)}
+      {tickSheet}
     </>
   );
 
   if (cardTodo) {
     const target = targetOf(cardTodo);
+    const group = groups.find((g) => g.todos.some((t) => t.id === cardTodo.id));
+    const run = { index: Math.max(0, group?.todos.findIndex((t) => t.id === cardTodo.id) ?? 0), count: group?.todos.length ?? 1 };
     return (
-      <div className="flex flex-col gap-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
-        {messages}
         <TodoCard
           key={cardTodo.id}
           todo={cardTodo}
           index={cardAt}
           total={cards.length}
+          run={run}
           from={slide}
+          notices={messages}
+          undo={undoBar(true)}
+          onAsk={onAsk}
           disabled={askBusy}
           onDone={() => {
             if (askBusy) return;
@@ -521,9 +531,9 @@ export default function TodoPanel({
           }}
           onOpenContact={target ? () => onOpenContact(target) : undefined}
           onPrepare={() => onPrepare(cardTodo)}
-        />
-        {bars}
-      </div>
+        >
+          {tickSheet}
+        </TodoCard>
     );
   }
 

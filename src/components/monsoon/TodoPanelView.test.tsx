@@ -298,7 +298,7 @@ describe("to-dos as cards", () => {
     const area = container.querySelector("[data-swipe-area]") as HTMLElement;
     swipe(area, [300, 600], [100, 605]);
     expect(screen.getByRole("article", { name: "Chase the NDA" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "‹ To do" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to To do" }));
     fireEvent.click(screen.getByRole("button", { name: "Draft the update" }));
     swipe(container.querySelector("[data-swipe-area]") as HTMLElement, [300, 600], [100, 605]);
     expect(screen.getByRole("article", { name: "Draft the update" })).toBeInTheDocument();
@@ -312,10 +312,38 @@ describe("to-dos as cards", () => {
     expect(screen.queryByRole("article")).toBeNull();
   });
 
-  it("‹ To do goes back to the view", async () => {
+  it("the card is a layer over the whole screen: its run along the top, Undo above its buttons, and Ask on it", async () => {
+    const t = five();
+    const onAsk = vi.fn();
+    m.loadTodos.mockResolvedValue(reply(t.all));
+    function WithAsk() {
+      const [state, setState] = useState<TodosState>(EMPTY_TODOS);
+      return <TodoPanel estate={ESTATE} state={state} onState={setState} onUnauthorized={() => {}} onOpenContact={onOpenContact} onPrepare={onPrepare} monsoon onAsk={onAsk} />;
+    }
+    const { container } = render(<WithAsk />);
+    await screen.findByRole("region", { name: "To do view" });
+    swipe(screen.getByRole("button", { name: /^Today,/ }), [300, 200], [100, 205]);
+    const user = userEvent.setup();
+    // Overdue holds one to-do: one segment. Stepping on to Today's two: two segments.
+    const layer = container.querySelector("[data-full-bleed]") as HTMLElement;
+    expect(layer.className).toContain("fixed inset-0");
+    expect(container.querySelectorAll("[data-run] > span")).toHaveLength(1);
+    swipe(screen.getByRole("article"), [200, 200], [40, 205]);
+    expect(container.querySelectorAll("[data-run] > span")).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
+    expect(onAsk).toHaveBeenCalledTimes(1);
+    // Undo sits on the card, not fixed over the page.
+    m.todoAction.mockResolvedValue(written({ ...t.high, status: "done" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    const bar = (await screen.findByRole("button", { name: "Undo" })).parentElement as HTMLElement;
+    expect(bar.className).not.toContain("fixed");
+    expect(container.querySelector("[data-full-bleed]")).toContainElement(bar);
+  });
+
+  it("the cross goes back to the view", async () => {
     const t = five();
     const user = await openFirst(t.all);
-    await user.click(screen.getByRole("button", { name: "‹ To do" }));
+    await user.click(screen.getByRole("button", { name: "Back to To do" }));
     expect(screen.getByRole("region", { name: "To do view" })).toBeInTheDocument();
   });
 });
