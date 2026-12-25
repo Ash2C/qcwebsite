@@ -6,7 +6,8 @@ import type { ShownContact } from "@/lib/monsoon/ask/show";
 import type { ImportInfo, SiftHit, Sort, StageInfo } from "@/lib/monsoon/sift";
 import AskList from "./AskList";
 import MonsoonLoader from "./MonsoonLoader";
-import { loadImportContacts, loadImports, searchContacts, type EstateInfo, type GroupChoice, type Sift, type Todo } from "./api";
+import { readKeptContacts, storeKeptContacts } from "./listCache";
+import { loadImportContacts, loadImports, searchContacts, type ContactsReply, type EstateInfo, type GroupChoice, type Sift, type Todo } from "./api";
 import type { AskViewing } from "./AskPanel";
 import ProfileActions, { type ProfileDraft } from "./ProfileActions";
 import ProfileView, { roleLabel } from "./ProfileView";
@@ -44,6 +45,16 @@ const targetKey = (t: ContactTarget) => `${t.memberId ?? ""}|${t.personId ?? ""}
 export function withOpen(s: ContactsState, open: ContactTarget | null): ContactsState {
   const keep = open !== null && s.open !== null && targetKey(open) === targetKey(s.open);
   return { ...s, open, draft: keep ? s.draft : null, autoResearch: false };
+}
+
+/** True when the list asked for is the plain one: no filter, no order of its own, no import. */
+function isPlain(s: ContactsState): boolean {
+  return !s.high && (s.sort ?? "recent") === "recent" && !s.stage && (s.group ?? "default") === "default" && !s.importLabel;
+}
+
+/** True when an answer says this CRM has groups (a filter, the note, or a row carrying its group). */
+function showsGroups(reply: ContactsReply): boolean {
+  return Array.isArray(reply.groupFilter) || reply.allShown === true || reply.contacts.some((c) => c.member?.group);
 }
 
 /** The state with that person's profile open and research to start on it. */
@@ -133,8 +144,13 @@ export default function ContactsPanel({
   /** Add to-do on a row of the Ask list; absent for a CRM without to-dos. */
   onAddTodo?: (contact: ShownContact) => void;
 }) {
-  const [hits, setHits] = useState<SiftHit[]>([]);
-  const [total, setTotal] = useState<number | null>(null);
+  // The plain list (no search, no filter, no import) kept in this browser from last time shows at
+  // once, dimmed, until the fresh one arrives.
+  const [kept] = useState(() =>
+    isPlain(state) && state.query.trim().length < 2 ? readKeptContacts(estate.key) : null,
+  );
+  const [hits, setHits] = useState<SiftHit[]>(kept?.contacts ?? []);
+  const [total, setTotal] = useState<number | null>(typeof kept?.total === "number" ? kept.total : null);
   const high = state.high === true;
   const sort: Sort = state.sort ?? "recent";
   const flip = state.flip === true && sort !== "recent";
@@ -142,8 +158,8 @@ export default function ContactsPanel({
   const group: GroupChoice = state.group ?? "default";
   const sifted = high || sort !== "recent" || stage !== null || group !== "default";
   // Groups exist on this CRM once an answer says so (a filter, the note, or a row carrying its group); never on a v2 CRM.
-  const [grouped, setGrouped] = useState(false);
-  const [allShown, setAllShown] = useState(false);
+  const [grouped, setGrouped] = useState(() => kept !== null && showsGroups(kept));
+  const [allShown, setAllShown] = useState(kept?.allShown === true);
   const [phase, setPhase] = useState<Phase>("loading");
   const [tick, setTick] = useState(0);
   // The pipeline's bulk imports, for the Imports control; empty until known, and then there is no control.
@@ -161,9 +177,13 @@ export default function ContactsPanel({
   useEffect(() => {
     if (shownEstate.current === estate.key) return;
     shownEstate.current = estate.key;
-    setHits([]);
-    setGrouped(false);
-    setAllShown(false);
+    // The other CRM's kept plain list, when the plain list is what will be asked for (the filters
+    // below are cleared on the change; priority, order and the search text stay).
+    const next = !high && sort === "recent" && state.query.trim().length < 2 ? readKeptContacts(estate.key) : null;
+    setHits(next?.contacts ?? []);
+    setTotal(typeof next?.total === "number" ? next.total : null);
+    setGrouped(next !== null && showsGroups(next));
+    setAllShown(next?.allShown === true);
     setPhase("loading");
     onChange((s) => ({ ...withOpen(s, null), importLabel: null, askList: null, stage: null, group: "default" }));
   });
@@ -215,7 +235,8 @@ export default function ContactsPanel({
           if (res.status === 200 && "contacts" in res.body) {
             setHits(res.body.contacts);
             setAllShown(res.body.allShown === true);
-            if (Array.isArray(res.body.groupFilter) || res.body.allShown === true || res.body.contacts.some((c) => c.member?.group)) setGrouped(true);
+            if (showsGroups(res.body)) setGrouped(true);
+            if (importLabel === null && !sifted && term === "") storeKeptContacts(estate.key, res.body);
             setTotal(typeof res.body.total === "number" ? res.body.total : null);
             return setPhase("ready");
           }

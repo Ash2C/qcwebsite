@@ -3149,3 +3149,54 @@ describe("Opening on what was kept from last time", () => {
     expect(await screen.findByText("Could not load. Check signal.")).toBeInTheDocument();
   });
 });
+
+describe("To do kept from last time", () => {
+  const KEPT_KEY = "monsoon.kept.v1";
+  const TODAY = (() => {
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  })();
+  const ROW = {
+    id: "t1", title: "Send deck", dueDate: TODAY, firstDueDate: TODAY, movedCount: 0, status: "open", outcome: null,
+    closedAt: null, owner: null, mine: true, due: "today",
+    contact: {
+      memberId: "m1", memberKind: "person", name: "Jane Tan", company: "Acme Capital", personId: "p1", orgId: "o1",
+      aboutPersonId: null, aboutName: null, stage: "lead", stageLabel: "Lead", priority: null, lastAction: null,
+    },
+  };
+  const DONE = { ...ROW, id: "t2", title: "Call Jane", status: "done", closedAt: `${TODAY}T09:00:00Z` };
+
+  it("shows the kept to-do before the todos request has answered", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    localStorage.setItem(KEPT_KEY, JSON.stringify({ traxo: { todos: { open: [ROW], done: [] } } }));
+    m.loadTodos.mockReturnValue(new Promise(() => {}) as never);
+    render(<MonsoonApp />);
+    await ready();
+    await user.click(screen.getByRole("button", { name: "To do" }));
+    expect(await screen.findByText("Send deck")).toBeInTheDocument();
+  });
+
+  it("keeps the list of a real todos reply for next time", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [ROW], done: [DONE] } } as never);
+    render(<MonsoonApp />);
+    await ready();
+    await user.click(screen.getByRole("button", { name: "To do" }));
+    await screen.findByText("Send deck");
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(KEPT_KEY) ?? "null")?.traxo?.todos).toBeTruthy());
+    const stored = JSON.parse(localStorage.getItem(KEPT_KEY) ?? "null");
+    expect(stored.traxo.todos.open).toEqual([ROW]);
+    expect(stored.traxo.todos.done).toEqual([DONE]);
+  });
+
+  it("drops what was kept when the passcode screen shows", async () => {
+    localStorage.setItem(KEPT_KEY, JSON.stringify({ traxo: { todos: { open: [ROW], done: [] } } }));
+    m.loadEstates.mockResolvedValue({ status: 401, body: { error: "unauthorized" } });
+    render(<MonsoonApp />);
+    expect(await screen.findByLabelText("Passcode")).toBeInTheDocument();
+    await waitFor(() => expect(localStorage.getItem(KEPT_KEY)).toBeNull());
+  });
+});

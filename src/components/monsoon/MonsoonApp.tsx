@@ -18,6 +18,7 @@ import type { CaptureResult } from "@/lib/monsoon/capture";
 import type { OfferedTodo, RefineOutput } from "@/lib/monsoon/refine";
 import { loadEstates, loadSignInOptions, loadTodos, readCards, saveCard, signIn, type EstateInfo, type SaveBody, type Todo } from "./api";
 import { clearBoot, readBoot, storeBoot, type Boot } from "./bootCache";
+import { clearKept, readKeptTodos, storeKeptTodos } from "./listCache";
 import { shortDate } from "./todoDates";
 import { downsizeImage } from "./image";
 import AskPanel, { DESKTOP_STARTERS, DESKTOP_STARTERS_NO_TODOS, EMPTY_ASK, lookingLine, prepareMessage, type AskState, type AskViewing } from "./AskPanel";
@@ -318,6 +319,19 @@ export default function MonsoonApp() {
   const todoEstateRef = useRef<string | undefined>(undefined);
   todoEstateRef.current = estate?.key;
   const todoKey = estate?.available && estate.todos ? estate.key : null;
+  // The list kept in this browser from last time shows at once; the reads below replace it. It has
+  // no loadedAt, so it never counts as fresh.
+  useEffect(() => {
+    if (todoKey === null || phase !== "app") return;
+    const kept = readKeptTodos(todoKey);
+    if (!kept) return;
+    setTodos((s) => (s.estate === todoKey && s.ready !== null ? s : { ...(s.estate === todoKey ? s : EMPTY_TODOS), estate: todoKey, ready: true, ...kept }));
+  }, [todoKey, phase]);
+  // Every list that was really read, and each change made to it since, is kept for next time.
+  useEffect(() => {
+    if (phase !== "app" || todos.estate === null || todos.ready !== true || todos.loadedAt === undefined) return;
+    storeKeptTodos(todos.estate, { open: todos.open, done: todos.done, nudges: todos.nudges });
+  }, [phase, todos.estate, todos.ready, todos.open, todos.done, todos.nudges, todos.loadedAt]);
   useEffect(() => {
     if (todoKey === null || phase !== "app") return;
     let inFlight = false;
@@ -541,7 +555,10 @@ export default function MonsoonApp() {
 
   // The passcode screen means the session is over: nothing kept from it is shown again.
   useEffect(() => {
-    if (phase === "locked") clearBoot();
+    if (phase === "locked") {
+      clearBoot();
+      clearKept();
+    }
   }, [phase]);
 
   // The passcode screen asks the server whether Sign in with Google is on. Until it clearly says

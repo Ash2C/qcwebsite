@@ -788,3 +788,89 @@ describe("ContactsPanel groups", () => {
     expect(document.querySelector("[data-group-chip]")).toBeNull();
   });
 });
+
+describe("Opening on the list kept from last time", () => {
+  const KEPT_KEY = "monsoon.kept.v1";
+  const keep = (estate: string, contacts: unknown[]) => localStorage.setItem(KEPT_KEY, JSON.stringify({ [estate]: { contacts: { contacts } } }));
+  const kept = () => JSON.parse(localStorage.getItem(KEPT_KEY) ?? "null");
+
+  beforeEach(() => {
+    // Node's own experimental localStorage can shadow jsdom's; use a fixed fake.
+    const data = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, String(v)),
+      removeItem: (k: string) => void data.delete(k),
+      clear: () => data.clear(),
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("shows the kept contacts before the server has answered", async () => {
+    keep("traxo", [SELF]);
+    m.searchContacts.mockReturnValue(new Promise(() => {}) as never);
+    render(<Harness />);
+    await advance(0);
+    expect(screen.getByText("Jane Tan")).toBeInTheDocument();
+  });
+
+  it("keeps the plain list that the server answers with, under its CRM", async () => {
+    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [SELF, COMPANY], total: 2 } } as never);
+    render(<Harness />);
+    await advance(0);
+    const stored = kept();
+    expect(stored.traxo.contacts.contacts.map((c: { name: string }) => c.name)).toEqual(["Jane Tan", "Acme Capital"]);
+    expect(stored.traxo.contacts.total).toBe(2);
+    expect(stored.zeroone).toBeUndefined();
+  });
+
+  it("does not keep a searched list", async () => {
+    m.searchContacts.mockResolvedValue(hits(SELF));
+    render(<Harness />);
+    await advance(0);
+    localStorage.removeItem(KEPT_KEY);
+    m.searchContacts.mockResolvedValue(hits(LOOSE));
+    type("sam");
+    await advance(300);
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "sam");
+    expect(screen.getByText("Sam Lee")).toBeInTheDocument();
+    expect(localStorage.getItem(KEPT_KEY)).toBeNull();
+  });
+
+  it("does not keep a High priority list", async () => {
+    m.searchContacts.mockResolvedValue(hits(SELF));
+    render(<Harness />);
+    await advance(0);
+    localStorage.removeItem(KEPT_KEY);
+    m.searchContacts.mockResolvedValue(hits(LOOSE));
+    fireEvent.click(screen.getByRole("button", { name: "High priority" }));
+    await advance(0);
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", { high: true, sort: "recent" });
+    expect(screen.getByText("Sam Lee")).toBeInTheDocument();
+    expect(localStorage.getItem(KEPT_KEY)).toBeNull();
+  });
+
+  it("with nothing kept, shows the loading state as before", async () => {
+    m.searchContacts.mockReturnValue(new Promise(() => {}) as never);
+    render(<Harness />);
+    await advance(0);
+    expect(screen.queryByText("Jane Tan")).toBeNull();
+    expect(screen.queryByText("No contacts yet.")).toBeNull();
+    expect(localStorage.getItem(KEPT_KEY)).toBeNull();
+  });
+
+  it("switching CRM shows the other CRM's kept list, not the first one's", async () => {
+    keep("traxo", [SELF]);
+    localStorage.setItem(KEPT_KEY, JSON.stringify({ traxo: { contacts: { contacts: [SELF] } }, zeroone: { contacts: { contacts: [LOOSE] } } }));
+    m.searchContacts.mockReturnValue(new Promise(() => {}) as never);
+    const { rerender } = render(<Harness estate={ESTATE} />);
+    await advance(0);
+    expect(screen.getByText("Jane Tan")).toBeInTheDocument();
+    rerender(<Harness estate={OTHER} />);
+    await advance(0);
+    expect(screen.getByText("Sam Lee")).toBeInTheDocument();
+    expect(screen.queryByText("Jane Tan")).toBeNull();
+  });
+});
