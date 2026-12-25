@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAccount, type Account } from "@/lib/monsoon/accounts/account";
-import { claudeFailureResponse } from "@/lib/monsoon/claude-failure";
+import { claudeFailureResponse, refusalNote } from "@/lib/monsoon/claude-failure";
 import type { Client } from "pg";
 import { runAsk, type AboutUser, type AskMessage, type ModelClient, type Screen, type Viewing } from "@/lib/monsoon/ask/loop";
 import { loadAskContext, type AskContext, type UserPage, type Who } from "@/lib/monsoon/accounts/profile";
@@ -356,7 +356,7 @@ export async function POST(request: Request) {
   } catch (err) {
     // Name and status only: messages can carry questions, contact data or connection details.
     const status = (err as { status?: unknown })?.status;
-    console.error("monsoon: ask failed", err instanceof Error ? err.name : "error", ...(typeof status === "number" ? [status] : []));
+    console.error("monsoon: ask failed", err instanceof Error ? err.name : "error", ...(typeof status === "number" ? [status] : []), refusalNote(err));
     await account.noteClaude(err);
     return claudeFailureResponse(account.aiError(err)) ?? NextResponse.json({ error: "Could not get an answer" }, { status: 502 });
   }

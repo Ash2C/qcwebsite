@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAccount } from "@/lib/monsoon/accounts/account";
-import { claudeFailureResponse } from "@/lib/monsoon/claude-failure";
+import { claudeFailureResponse, refusalNote } from "@/lib/monsoon/claude-failure";
 import { PROPOSAL_TTL_MS, signProposal, verifyProposal, type Proposal, type SignedProposal } from "@/lib/monsoon/ask/proposal";
 import { readJson } from "@/lib/monsoon/body";
 import { hasAnchor, runResearch, type ResearchRun } from "@/lib/monsoon/research";
@@ -31,28 +31,6 @@ const bad = (error: string) => NextResponse.json({ error }, { status: 400 });
 function none(outcome: string, message: string) {
   console.log(`monsoon: research ${outcome}`);
   return NextResponse.json({ status: "none", message });
-}
-
-// What a refused request (a 4xx from Claude) was refused about, as one fixed word. The message itself
-// is never logged: it can carry the query or contact data.
-const REFUSAL_TOPICS: [string, RegExp][] = [
-  ["credit", /credit balance|billing/i],
-  ["citations", /citation/i],
-  ["output_format", /output_config|output format|json_schema|schema/i],
-  ["domains", /blocked_domains|allowed_domains|domain/i],
-  ["web_search", /web_search|web search/i],
-  ["tools", /tool/i],
-  ["model", /model/i],
-  ["length", /max_tokens|too long|context/i],
-  ["rate", /rate limit|overloaded/i],
-];
-function refusalTopic(err: unknown): string {
-  const e = err as { status?: unknown; message?: unknown; error?: { error?: { type?: unknown } } };
-  if (typeof e?.status !== "number" || e.status < 400 || e.status >= 500) return "";
-  const type = typeof e.error?.error?.type === "string" ? e.error.error.type : "unknown_type";
-  const text = typeof e.message === "string" ? e.message : "";
-  const topic = REFUSAL_TOPICS.find(([, re]) => re.test(text))?.[0] ?? "other";
-  return `${type}/${topic}`;
 }
 
 export async function POST(request: Request) {
@@ -107,7 +85,7 @@ export async function POST(request: Request) {
   } catch (err) {
     // Class name and status only: the message can carry the query or contact data.
     const status = (err as { status?: unknown })?.status;
-    console.error("monsoon: research failed", (err as object)?.constructor?.name ?? "error", typeof status === "number" ? status : "", refusalTopic(err));
+    console.error("monsoon: research failed", (err as object)?.constructor?.name ?? "error", typeof status === "number" ? status : "", refusalNote(err));
     await account.noteClaude(err);
     return (
       claudeFailureResponse(account.aiError(err)) ??

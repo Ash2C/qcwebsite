@@ -30,3 +30,11 @@ describe("claudeFailureText", () => {
     expect(claudeFailureText({ error: 5 }, "X")).toBeNull();
   });
 });
+
+describe("claudeFailureText: a reached spending limit", () => {
+  it("says the limit was reached and where to raise it", () => {
+    expect(claudeFailureText({ error: "claude_spend_limit" }, "Research could not run")).toBe(
+      "Research could not run: this account's Claude spending limit was reached. Raise the limit in the Claude Console.",
+    );
+  });
+});

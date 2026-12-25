@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NotConnected } from "./accounts/not-connected";
-import { claudeFailure, claudeFailureResponse } from "./claude-failure";
+import { claudeFailure, claudeFailureResponse, refusalNote } from "./claude-failure";
 
 const api = (status: number, message = "secret detail") => Object.assign(new Error(message), { status });
 
@@ -55,5 +55,39 @@ describe("claudeFailureResponse", () => {
 
   it("answers null when Claude is not the named problem", () => {
     expect(claudeFailureResponse(new Error("x"))).toBeNull();
+  });
+});
+
+describe("refusalNote", () => {
+  const refused = (status: number, message: string, details?: { error_code: string }) =>
+    Object.assign(new Error(message), { status, error: { error: { type: "invalid_request_error", message, details } } });
+
+  it("names a reached spending limit, and Claude's own error code when there is one", () => {
+    expect(refusalNote(refused(400, "You have reached your specified API usage limits."))).toBe("invalid_request_error/spend_limit");
+    expect(refusalNote(refused(400, "Something new", { error_code: "enforced_spend_limit_reached" }))).toBe(
+      "invalid_request_error/other/enforced_spend_limit_reached",
+    );
+  });
+
+  it("never carries the message, and is empty unless Claude answered with a 4xx", () => {
+    expect(refusalNote(refused(400, "Jane Tan of Acme asked about pricing"))).toBe("invalid_request_error/other");
+    expect(refusalNote(refused(400, "x", { error_code: "Jane Tan" }))).toBe("invalid_request_error/other");
+    expect(refusalNote(refused(500, "usage limits"))).toBe("");
+    expect(refusalNote(new Error("usage limits"))).toBe("");
+  });
+});
+
+describe("claudeFailure: a reached spending limit", () => {
+  const refused = (status: number, message: string, code?: string) =>
+    Object.assign(new Error(message), { status, error: { error: { type: "x", message, details: code ? { error_code: code } : undefined } } });
+
+  it("is named apart from a bad request and from busy", async () => {
+    expect(claudeFailure(refused(400, "You have reached your specified API usage limits."))).toBe("claude_spend_limit");
+    expect(claudeFailure(refused(429, "Limit reached", "enforced_spend_limit_reached"))).toBe("claude_spend_limit");
+    expect(claudeFailure(refused(429, "Too many requests"))).toBe("claude_busy");
+    expect(claudeFailure(refused(400, "messages: bad shape"))).toBeNull();
+    const res = claudeFailureResponse(refused(400, "You have reached your specified API usage limits."));
+    expect(res?.status).toBe(409);
+    expect(await res?.json()).toEqual({ error: "claude_spend_limit" });
   });
 });

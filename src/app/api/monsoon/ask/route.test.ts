@@ -313,7 +313,8 @@ describe("POST /api/monsoon/ask", () => {
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ error: "Could not get an answer" });
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy.mock.calls[0]).toEqual(["monsoon: ask failed", "APIError", 422]);
+    // Name, status and a fixed-word note of what was refused; never the message.
+    expect(spy.mock.calls[0]).toEqual(["monsoon: ask failed", "APIError", 422, "unknown_type/other"]);
     expect(JSON.stringify(spy.mock.calls)).not.toContain("secret");
     expect(account.record).not.toHaveBeenCalled();
   });
