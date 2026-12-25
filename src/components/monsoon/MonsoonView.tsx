@@ -19,7 +19,7 @@ const lastSeen = new Map<string, Map<string, string>>();
 // The board as last read, per pipeline, group and role, kept while the app is open: coming back to
 // the view shows it at once and the fresh read replaces it when it arrives.
 const lastBoard = new Map<string, BoardStage[]>();
-/** For tests: forget what was seen. */
+/** Forgets every picture kept: the session is over, or another person has signed in. */
 export function forgetBoards(): void {
   lastSeen.clear();
   lastBoard.clear();
@@ -121,7 +121,13 @@ export default function MonsoonView({
     loadBoard(estate.key, group, role || undefined, readSeen(estate.key)).then(
       (res) => {
         if (!live) return;
-        if (res.status === 401) return unauthorizedRef.current();
+        // Signed out, not allowed or gone: nothing kept for it is shown again.
+        if (res.status === 401 || res.status === 403 || res.status === 404) {
+          lastBoard.delete(lookKey);
+          lastSeen.delete(lookKey);
+          setStages(null);
+          return res.status === 401 ? unauthorizedRef.current() : setFailed(true);
+        }
         if (res.status === 200 && res.body && "board" in res.body) {
           const board = res.body.board;
           const before = lastSeen.get(lookKey);
@@ -149,7 +155,7 @@ export default function MonsoonView({
           setStages(board);
           return;
         }
-        // With an earlier picture on screen a failed refresh is silent: the picture stays.
+        // The server or the network failed: with an earlier picture on screen that is silent, and the picture stays.
         if (!lastBoard.has(lookKey)) setFailed(true);
       },
       () => {

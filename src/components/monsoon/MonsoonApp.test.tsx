@@ -1768,6 +1768,30 @@ describe("Contacts mode", () => {
     expect(box).toHaveValue("");
   });
 
+  it("the Monsoon view kept in memory is dropped at the passcode screen", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [] } } as never);
+    m.loadBoard.mockResolvedValue({
+      status: 200,
+      body: { board: [{ key: "lead", label: "Lead", count: 1, added: 0, movedIn: 0, dots: [{ memberId: "m1", personId: "p1", name: "Jane Tan", company: null, high: true, fresh: false }] }] },
+    } as never);
+    render(<MonsoonApp />);
+    await ready();
+    await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await screen.findByRole("button", { name: "Jane Tan" });
+    // The session ends on the next read; signed in again, the view starts from nothing.
+    m.loadBoard.mockResolvedValue({ status: 401, body: { error: "unauthorized" } } as never);
+    await user.click(screen.getByRole("button", { name: "Monsoon view" }));
+    await user.click(screen.getByRole("button", { name: "Monsoon view" }));
+    await user.type(await screen.findByLabelText("Passcode"), "a-long-passcode-here");
+    m.signIn.mockResolvedValue({ status: 200, body: { ok: true } });
+    m.loadBoard.mockReturnValue(new Promise(() => {}) as never);
+    await user.click(screen.getByRole("button", { name: "Unlock" }));
+    await waitFor(() => expect(screen.queryByLabelText("Passcode")).toBeNull());
+    expect(screen.queryByRole("button", { name: "Jane Tan" })).toBeNull();
+  });
+
   it("survives the passcode screen on the same estate", async () => {
     const user = userEvent.setup();
     await openContacts(user);

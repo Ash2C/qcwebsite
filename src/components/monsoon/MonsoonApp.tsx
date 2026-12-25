@@ -30,6 +30,7 @@ import type { AskFootprint } from "./UndoBar";
 import { useAsk } from "./useAsk";
 import { useAskVoiceWiring } from "./useAskVoiceWiring";
 import VoicePill, { SearchRound } from "./VoicePill";
+import { forgetBoards } from "./MonsoonView";
 import ContactsPanel, { START_CONTACTS, withOpen, withOpenResearch, type ContactsState, type ContactTarget } from "./ContactsPanel";
 import TodoPanel, { EMPTY_TODOS, FRESH_MS, afterRead, type TodosState } from "./TodoPanel";
 import BatchReview, { makeBatch, type Batch } from "./BatchReview";
@@ -528,6 +529,8 @@ export default function MonsoonApp() {
       setTodos(EMPTY_TODOS);
       setMode("capture");
       setKeyOpen(false);
+      // Nor the Monsoon view kept in memory.
+      forgetBoards();
     }
     personIdRef.current = personId;
     setClaude(body.claude?.status ?? null);
@@ -572,6 +575,7 @@ export default function MonsoonApp() {
     if (phase === "locked") {
       clearBoot();
       clearKept();
+      forgetBoards();
     }
   }, [phase]);
 

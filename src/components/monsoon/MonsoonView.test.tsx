@@ -211,6 +211,28 @@ describe("MonsoonView", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("a picture is not kept past a sign-out, a refusal or the pipeline being gone", async () => {
+    for (const status of [401, 403, 404]) {
+      forgetBoards();
+      m.loadBoard.mockResolvedValue(ok());
+      const first = view();
+      await screen.findByRole("button", { name: "Abe High" });
+      first.unmount();
+      m.loadBoard.mockResolvedValue({ status, body: { error: "x" } } as never);
+      const second = view();
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Abe High" })).toBeNull());
+      if (status === 401) expect(second.onUnauthorized).toHaveBeenCalled();
+      else expect(await screen.findByRole("alert")).toBeInTheDocument();
+      second.unmount();
+      // The next look starts from nothing.
+      m.loadBoard.mockReturnValue(new Promise(() => {}) as never);
+      const third = view();
+      expect(screen.queryByRole("button", { name: "Abe High" })).toBeNull();
+      expect(screen.getByText("Loading…")).toBeInTheDocument();
+      third.unmount();
+    }
+  });
+
   it("says so when the board cannot be read, and Retry reads it again", async () => {
     const user = userEvent.setup();
     m.loadBoard.mockResolvedValueOnce({ status: 502, body: { error: "x" } } as never).mockResolvedValue(ok());
