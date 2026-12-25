@@ -64,7 +64,8 @@ export default function MonsoonView({
   role?: string;
   /** True when the view is come back to from a contact: it slides in from the left. */
   slideIn?: boolean;
-  onOpen(target: ContactTarget): void;
+  /** Opens a contact; `stage` is everyone in that contact's stage in the order of the dots, for stepping on from it. */
+  onOpen(target: ContactTarget, stage: ContactTarget[]): void;
   /** Shows the list of everyone in that stage (a stage holds more contacts than it has dots). */
   onShowStage(stage: string): void;
   onUnauthorized(): void;
@@ -131,9 +132,20 @@ export default function MonsoonView({
     };
   }, [estate.key, group, role, tick, reloadSignal]);
 
-  // A swipe to the left opens the contact whose dot is picked, as the Open button does.
-  const pickedDot = picked === null ? null : (stages?.flatMap((s) => s.dots).find((d) => d.memberId === picked) ?? null);
-  const swipe = useSwipe({ onLeft: pickedDot ? () => onOpen(targetOfDot(pickedDot)) : undefined });
+  // A swipe to the left opens the contact whose dot is picked; with none picked, the first contact of
+  // the stage the swipe was made on (the dots run high priority first).
+  const swipedOn = useRef<string | null>(null);
+  const openDot = (d: BoardDot) => {
+    const stage = stages?.find((s) => s.dots.some((x) => x.memberId === d.memberId));
+    onOpen(targetOfDot(d), (stage?.dots ?? [d]).map(targetOfDot));
+  };
+  const swipe = useSwipe({
+    onLeft: () => {
+      const pickedDot = picked === null ? null : stages?.flatMap((s) => s.dots).find((d) => d.memberId === picked);
+      const first = pickedDot ?? stages?.find((s) => s.key === swipedOn.current)?.dots[0];
+      if (first) openDot(first);
+    },
+  });
 
   if (failed) {
     return (
@@ -170,13 +182,17 @@ export default function MonsoonView({
       ref={boardRef}
       aria-label="Monsoon view"
       {...swipe}
+      onTouchStart={(e) => {
+        swipedOn.current = (e.target as Element).closest?.("[data-stage]")?.getAttribute("data-stage") ?? null;
+        swipe.onTouchStart(e);
+      }}
       className={`${card} divide-y divide-black/5 dark:divide-white/10 ${slideIn ? "motion-safe:animate-ms-in-left" : ""}`}
     >
       {stages.map((s, i) => {
         const open = isOpen(s);
         const more = s.count - s.dots.length;
         return (
-          <div key={s.key}>
+          <div key={s.key} data-stage={s.key}>
             <button
               type="button"
               aria-expanded={open}
@@ -233,7 +249,7 @@ export default function MonsoonView({
                         type="button"
                         style={nudge === null ? undefined : { left: nudge }}
                         aria-label={`Open ${d.name}`}
-                        onClick={() => onOpen(targetOfDot(d))}
+                        onClick={() => openDot(d)}
                         className={`absolute top-full z-10 max-w-[16rem] truncate rounded-full bg-white px-3 py-1 text-[14px] font-semibold text-neutral-900 shadow-md ring-1 ring-black/10 dark:bg-ms-night-line dark:text-white dark:ring-white/20 ${
                           nudge === null ? "left-1/2 -translate-x-1/2" : ""
                         }`}

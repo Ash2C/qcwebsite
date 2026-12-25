@@ -1149,6 +1149,43 @@ describe("ContactsPanel: the Monsoon view", () => {
     expect(screen.getByRole("region", { name: "Monsoon view" }).className).toContain("animate-ms-in-left");
   });
 
+  it("opened from the Monsoon view, swipes to the left go on through that stage's contacts in the order of the dots", async () => {
+    render(<Harness />);
+    await advance(0);
+    fireEvent.click(screen.getByRole("button", { name: "Monsoon view" }));
+    await advance(0);
+    const swipe = (el: Element, from: number, to: number) => {
+      fireEvent.touchStart(el, { touches: [{ clientX: from, clientY: 300 }] });
+      fireEvent.touchEnd(el, { changedTouches: [{ clientX: to, clientY: 305 }] });
+    };
+    swipe(screen.getByRole("button", { name: "Lead, 160 contacts" }), 300, 100);
+    await advance(0);
+    expect(m.loadProfile).toHaveBeenLastCalledWith("traxo", { personId: "p0" }, expect.any(String));
+    swipe(screen.getByRole("button", { name: "‹ Contacts" }), 300, 100);
+    await advance(0);
+    expect(m.loadProfile).toHaveBeenLastCalledWith("traxo", { personId: "p1" }, expect.any(String));
+    swipe(screen.getByRole("button", { name: "‹ Contacts" }), 300, 100);
+    await advance(0);
+    expect(m.loadProfile).toHaveBeenLastCalledWith("traxo", { personId: "p2" }, expect.any(String));
+    // And a swipe to the right still goes back to the view.
+    swipe(screen.getByRole("button", { name: "‹ Contacts" }), 100, 300);
+    await advance(0);
+    expect(screen.getByRole("region", { name: "Monsoon view" })).toBeInTheDocument();
+  });
+
+  it("a swipe to the left on a contact opened from the list does nothing", async () => {
+    render(<Harness />);
+    await advance(0);
+    fireEvent.click(screen.getAllByRole("listitem")[0].querySelector("button") as HTMLElement);
+    await advance(0);
+    const calls = m.loadProfile.mock.calls.length;
+    const back = screen.getByRole("button", { name: "‹ Contacts" });
+    fireEvent.touchStart(back, { touches: [{ clientX: 300, clientY: 300 }] });
+    fireEvent.touchEnd(back, { changedTouches: [{ clientX: 100, clientY: 305 }] });
+    await advance(0);
+    expect(m.loadProfile.mock.calls.length).toBe(calls);
+  });
+
   it("a swipe to the right goes back to the list too, with no slide", async () => {
     render(<Harness />);
     await advance(0);

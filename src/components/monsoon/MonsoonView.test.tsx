@@ -70,10 +70,10 @@ describe("MonsoonView", () => {
     await user.click(await screen.findByRole("button", { name: "Abe High" }));
     expect(screen.getByText("Abe High · Harbour Capital")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Open Abe High" }));
-    expect(onOpen).toHaveBeenCalledWith({ personId: "p-a" });
+    expect(onOpen).toHaveBeenCalledWith({ personId: "p-a" }, [{ personId: "p-a" }, { personId: "p-c" }]);
     await user.click(screen.getByRole("button", { name: "Zulu Holdings" }));
     await user.click(screen.getByRole("button", { name: "Open Zulu Holdings" }));
-    expect(onOpen).toHaveBeenLastCalledWith({ memberId: "m-z" });
+    expect(onOpen).toHaveBeenLastCalledWith({ memberId: "m-z" }, [{ memberId: "m-z" }]);
   });
 
   it("a stage opens and closes on a tap, and the choice is kept for next time", async () => {
@@ -123,7 +123,7 @@ describe("MonsoonView", () => {
     expect(screen.getByRole("button", { name: "Abe High" })).not.toHaveAttribute("data-dropped");
   });
 
-  it("a swipe to the left opens the picked contact; with no dot picked it does nothing", async () => {
+  it("a swipe to the left opens the picked contact; off any stage with no dot picked it does nothing", async () => {
     const user = userEvent.setup();
     m.loadBoard.mockResolvedValue(ok());
     const { onOpen } = view();
@@ -136,7 +136,23 @@ describe("MonsoonView", () => {
     expect(onOpen).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Cara Low" }));
     swipeLeft();
-    expect(onOpen).toHaveBeenCalledWith({ personId: "p-c" });
+    expect(onOpen).toHaveBeenCalledWith({ personId: "p-c" }, [{ personId: "p-a" }, { personId: "p-c" }]);
+  });
+
+  it("with no dot picked, a swipe to the left on a stage opens that stage's first contact, open or closed", async () => {
+    m.loadBoard.mockResolvedValue(ok());
+    const { onOpen } = view();
+    const swipeOn = (el: Element) => {
+      fireEvent.touchStart(el, { touches: [{ clientX: 300, clientY: 200 }] });
+      fireEvent.touchEnd(el, { changedTouches: [{ clientX: 100, clientY: 205 }] });
+    };
+    swipeOn(await screen.findByRole("button", { name: "Cara Low" }));
+    expect(onOpen).toHaveBeenLastCalledWith({ personId: "p-a" }, [{ personId: "p-a" }, { personId: "p-c" }]);
+    swipeOn(stage("Uncontacted"));
+    expect(onOpen).toHaveBeenLastCalledWith({ personId: "p-u0" }, expect.arrayContaining([{ personId: "p-u149" }]));
+    onOpen.mockClear();
+    swipeOn(stage("Contacted"));
+    expect(onOpen).not.toHaveBeenCalled();
   });
 
   it("asks for one role's contacts when a prospect type is chosen, and slides in when come back to", async () => {

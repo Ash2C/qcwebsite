@@ -329,27 +329,39 @@ export default function ContactsPanel({
   // How the screen was arrived at, for the slide: a contact opened from the Monsoon view comes in from
   // the right, and going back to the view brings it in from the left.
   const arrived = useRef<"opened" | "back" | null>(null);
+  // The contacts of the stage a contact was opened from on the Monsoon view, in the order of its dots.
+  const stageStops = useRef<ContactTarget[]>([]);
   const goBack = () => {
     arrived.current = state.view === "monsoon" && arrived.current === "opened" ? "back" : null;
     onChange((s) => withOpen(s, null));
   };
   // A swipe to the right on a contact goes back, as the Contacts button does.
-  const backSwipe = useSwipe({ onRight: goBack });
+  const nextSwipe = useRef<(() => void) | undefined>(undefined);
+  const backSwipe = useSwipe({ onRight: goBack, onLeft: () => nextSwipe.current?.() });
 
   const rows = estateChanged ? [] : hits;
   if (state.open && !estateChanged) {
     const open = state.open;
     // Where this contact sits among the rows that can be opened, for stepping to the one before or
     // after it. A row that cannot be opened is stepped over.
-    const stops = askList === null ? rows.map(targetOf).filter((t): t is ContactTarget => t !== null) : [];
+    const fromView = arrived.current === "opened";
+    const stops = fromView ? stageStops.current : askList === null ? rows.map(targetOf).filter((t): t is ContactTarget => t !== null) : [];
     const at = stops.findIndex((t) => targetKey(t) === targetKey(open));
     const stepTo = (i: number) => {
       const t = stops[i];
       return t ? () => onChange((s) => withOpen(s, t)) : undefined;
     };
     return (
-      <div {...backSwipe} className={arrived.current === "opened" ? "-mx-1 overflow-x-clip px-1" : undefined}>
-      <div className={arrived.current === "opened" ? "motion-safe:animate-ms-in-right" : undefined}>
+      <div
+        {...backSwipe}
+        onTouchEnd={(e) => {
+          // Opened from the Monsoon view, a swipe to the left goes on to the next contact of that stage.
+          nextSwipe.current = fromView ? stepTo(at + 1) : undefined;
+          backSwipe.onTouchEnd(e);
+        }}
+        className={fromView ? "-mx-1 overflow-x-clip px-1" : undefined}
+      >
+      <div key={fromView ? targetKey(open) : "profile"} className={fromView ? "motion-safe:animate-ms-in-right" : undefined}>
       <ProfileView
         key={targetKey(open)}
         step={at >= 0 ? { prev: stepTo(at - 1), next: stepTo(at + 1) } : undefined}
@@ -571,8 +583,9 @@ export default function ContactsPanel({
           group={group}
           role={viewRole}
           slideIn={arrived.current === "back"}
-          onOpen={(target) => {
+          onOpen={(target, stage) => {
             arrived.current = "opened";
+            stageStops.current = stage;
             onChange((s) => withOpen(s, target));
           }}
           onShowStage={(key) => onChange((s) => ({ ...s, view: "list", stage: key }))}
