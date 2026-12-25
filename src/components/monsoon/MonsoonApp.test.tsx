@@ -62,6 +62,27 @@ async function toList(user: { click(el: Element): Promise<void> }) {
   if (chip && search && !(search as HTMLButtonElement).disabled && !screen.queryByRole("textbox", { name: "Search contacts" })) await user.click(search);
 }
 
+/** The bottom bar is under the expanded Ask window: minimising the window shows it. */
+async function showBar(user: { click(el: Element): Promise<void> }) {
+  if (screen.queryByRole("navigation", { name: "Main" })) return;
+  await user.click(screen.getByRole("button", { name: "Minimise Ask and keep reading" }));
+}
+
+/** The capture screen is behind Add in the bottom bar: Add, then New contact. */
+async function toCapture(user: { click(el: Element): Promise<void> }) {
+  await showBar(user);
+  await user.click(within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", { name: "Add" }));
+  const item = screen.queryByRole("menuitem", { name: "New contact" });
+  if (item) await user.click(item);
+}
+
+/** A new to-do starts from Add in the bottom bar too. */
+async function newTodo(user: { click(el: Element): Promise<void> }) {
+  await showBar(user);
+  await user.click(within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", { name: "Add" }));
+  await user.click(screen.getByRole("menuitem", { name: "New to-do" }));
+}
+
 /** On the phone the To do tab starts on the To do view; these tests are about the list. */
 async function todoList(user: { click(el: Element): Promise<void> }) {
   const chip = screen.queryByRole("button", { name: "Monsoon view" });
@@ -979,7 +1000,7 @@ describe("MonsoonApp", () => {
     await user.click(screen.getByRole("button", { name: "Open profile" }));
     await waitFor(() => expect(m.loadProfile).toHaveBeenCalled());
     expect(screen.getByRole("button", { name: "Contacts" })).toHaveAttribute("aria-pressed", "true");
-    await user.click(screen.getByRole("button", { name: "Capture" }));
+    await toCapture(user);
     expect(await screen.findByText("2 cards found")).toBeInTheDocument();
   });
 
@@ -1374,7 +1395,7 @@ describe("MonsoonApp", () => {
         await screen.findByText("Send the deck · 27 Nov");
         await user.click(screen.getByRole("button", { name: "Contacts" }));
         await toList(user);
-        await user.click(screen.getByRole("button", { name: "Capture" }));
+        await toCapture(user);
         expect(await screen.findByText("Send the deck · 27 Nov")).toBeInTheDocument();
       });
 
@@ -1542,7 +1563,7 @@ describe("MonsoonApp", () => {
       await user.click(screen.getByRole("button", { name: "Close" }));
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(screen.getByLabelText("Name")).toHaveValue("Jane Tan");
-      expect(screen.getByRole("button", { name: "Capture" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "Add" })).toHaveAttribute("aria-pressed", "true");
     });
 
     it("closing puts the keyboard focus back on the Ask button", async () => {
@@ -1614,11 +1635,12 @@ describe("MonsoonApp", () => {
       await question(user, "Who?");
       await waitFor(() => expect(screen.getByRole("button", { name: "Zero One" })).toBeDisabled());
       expect(screen.getByRole("button", { name: "Traxo" })).toBeDisabled();
-      expect(screen.getByRole("button", { name: "Capture" })).toBeDisabled();
+      await showBar(user);
+      expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
       resolve(ANSWER);
       await screen.findByText("Jane is hot.");
       await waitFor(() => expect(screen.getByRole("button", { name: "Zero One" })).toBeEnabled());
-      expect(screen.getByRole("button", { name: "Capture" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Add" })).toBeEnabled();
     });
 
     it("clears the conversation when unlocking lands on a different estate, by any path", async () => {
@@ -1636,8 +1658,7 @@ describe("MonsoonApp", () => {
         body: { estates: [{ ...ESTATES.estates[0], available: false }, ESTATES.estates[1]] },
       });
       await user.click(screen.getByRole("button", { name: "Unlock" }));
-      await screen.findByRole("button", { name: "Capture" });
-      expect(screen.getByPlaceholderText("Ask about Zero One...")).toBeInTheDocument();
+      expect(await screen.findByPlaceholderText("Ask about Zero One...")).toBeInTheDocument();
       expect(screen.queryByText("Jane is hot.")).toBeNull();
     });
 
@@ -1709,17 +1730,13 @@ describe("Contacts mode", () => {
     await screen.findByRole("textbox", { name: "Search contacts" });
   }
 
-  it("has a two-way switch, and Ask opens over either mode without disturbing it", async () => {
+  it("has To do and Contacts in the bottom bar, and Ask opens over either without disturbing it", async () => {
     const user = userEvent.setup();
     signedIn();
     m.searchContacts.mockResolvedValue(found(JANE));
     render(<MonsoonApp />);
     await ready();
-    expect(within(screen.getByRole("group", { name: "Mode" })).getAllByRole("button").map((b) => b.textContent)).toEqual([
-      "Capture",
-      "To do",
-      "Contacts",
-    ]);
+    expect(within(screen.getByRole("group", { name: "Mode" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["To do", "Contacts"]);
     await typeName(user);
     await user.click(screen.getByRole("button", { name: "Contacts" }));
     await toList(user);
@@ -1733,7 +1750,7 @@ describe("Contacts mode", () => {
     await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
     expect(screen.getByRole("textbox", { name: "Your question" })).toHaveValue("Who?");
     await user.click(screen.getByRole("button", { name: "Close" }));
-    await user.click(screen.getByRole("button", { name: "Capture" }));
+    await toCapture(user);
     expect(screen.getByLabelText("Name")).toHaveValue("Jane Tan");
   });
 
@@ -1758,7 +1775,7 @@ describe("Contacts mode", () => {
     await openContacts(user);
     await user.click(await screen.findByRole("button", { name: /Jane Tan/ }));
     await screen.findByText("That contact is no longer on file.");
-    await user.click(screen.getByRole("button", { name: "Capture" }));
+    await toCapture(user);
     await user.click(screen.getByRole("button", { name: "Contacts" }));
     await toList(user);
     expect(await screen.findByText("That contact is no longer on file.")).toBeInTheDocument();
@@ -1832,6 +1849,7 @@ describe("Contacts mode", () => {
     await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
     await user.type(await screen.findByRole("textbox", { name: "Your question" }), "Who?");
     await user.click(screen.getByRole("button", { name: "Send question" }));
+    await showBar(user);
     await waitFor(() => expect(screen.getByRole("button", { name: "Contacts" })).toBeDisabled());
   });
 });
@@ -1905,6 +1923,54 @@ describe("Profile actions and links", () => {
     };
     const listed = (...open: unknown[]) => ({ status: 200, body: { ready: true, open, done: [] } }) as never;
 
+    it("Add in the bottom bar offers a new contact or a new to-do; the to-do opens its form on To do", async () => {
+      const user = userEvent.setup();
+      signedIn();
+      m.loadTodos.mockResolvedValue(listed(ROW));
+      render(<MonsoonApp />);
+      await ready();
+      const bar = within(screen.getByRole("navigation", { name: "Main" }));
+      // The app starts on the capture screen, which is Add's.
+      expect(bar.getByRole("button", { name: "Add" })).toHaveAttribute("aria-pressed", "true");
+      expect(bar.getAllByRole("button").map((b) => b.textContent)).toEqual(["To do", "Contacts", "Ask", "Add", "Search"]);
+      await user.click(bar.getByRole("button", { name: "Add" }));
+      expect(screen.getByRole("menu", { name: "Add" })).toBeInTheDocument();
+      await user.click(screen.getByRole("menuitem", { name: "New to-do" }));
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(await screen.findByLabelText("What")).toBeInTheDocument();
+      expect(bar.getByRole("button", { name: "To do" })).toHaveAttribute("aria-pressed", "true");
+      // And back to a new contact.
+      await user.click(bar.getByRole("button", { name: "Add" }));
+      await user.click(screen.getByRole("menuitem", { name: "New contact" }));
+      expect(screen.getByText("Snap or choose a photo")).toBeInTheDocument();
+      // A tap away from the menu closes it.
+      await user.click(bar.getByRole("button", { name: "Add" }));
+      await user.click(screen.getByRole("button", { name: "Close" }));
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+
+    it("the top row switches To do between the view and the list, and counts what was done this week", async () => {
+      const user = userEvent.setup();
+      signedIn();
+      m.loadTodos.mockResolvedValue({
+        status: 200,
+        body: { ready: true, open: [ROW], done: [{ ...ROW, id: "d1", status: "done", closedAt: new Date().toISOString() }] },
+      } as never);
+      const { container } = render(<MonsoonApp />);
+      await ready();
+      // Nothing to switch on the capture screen.
+      expect(screen.queryByRole("button", { name: "Monsoon view" })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "To do" }));
+      expect(await screen.findByRole("region", { name: "To do view" })).toBeInTheDocument();
+      const toggle = screen.getByRole("button", { name: "Monsoon view" });
+      expect(toggle).toHaveAttribute("aria-pressed", "true");
+      await waitFor(() => expect(container.querySelector("[data-done-week]")).toHaveTextContent("✓1"));
+      await user.click(toggle);
+      expect(screen.queryByRole("region", { name: "To do view" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Monsoon view" })).toHaveAttribute("aria-pressed", "false");
+      expect(container.querySelector("[data-done-week]")).toBeNull();
+    });
+
     it("reads the list when the tab opens and shows it", async () => {
       const user = userEvent.setup();
       signedIn();
@@ -1957,9 +2023,9 @@ describe("Profile actions and links", () => {
       await ready();
       await user.click(screen.getByRole("button", { name: "To do" }));
       await todoList(user);
-      await user.click(await screen.findByRole("button", { name: "Add" }));
+      await newTodo(user);
       await screen.findByLabelText("What");
-      await user.click(screen.getByRole("button", { name: "Capture" }));
+      await toCapture(user);
       await user.click(screen.getByRole("button", { name: "To do" }));
       await todoList(user);
       expect(await screen.findByLabelText("What")).toBeInTheDocument();
@@ -2148,7 +2214,7 @@ describe("Profile actions and links", () => {
     await tapRunResearch(user);
     await screen.findByText("That contact is no longer on file.");
     m.loadProfile.mockResolvedValue({ status: 200, body: { profile: PROFILE } } as never);
-    await user.click(screen.getByRole("button", { name: "Capture" }));
+    await toCapture(user);
     await user.click(screen.getByRole("button", { name: "Contacts" }));
     await toList(user);
     await screen.findByRole("heading", { name: "Jane Tan" });
@@ -2210,7 +2276,7 @@ describe("Profile actions and links", () => {
     expect(m.researchContact).toHaveBeenCalledWith({ estate: "traxo", personId: "p1" });
     expect(await screen.findByText("Nothing I'd trust. No changes suggested.")).toBeInTheDocument();
     // Leaving and returning does not start it again.
-    await user.click(screen.getByRole("button", { name: "Capture" }));
+    await toCapture(user);
     await user.click(screen.getByRole("button", { name: "Contacts" }));
     await toList(user);
     await screen.findByRole("heading", { name: "Jane Tan" });
@@ -2331,7 +2397,7 @@ describe("Profile actions and links", () => {
       await screen.findByText("Hi.");
       expect("viewing" in m.askCrm.mock.calls[0][0]).toBe(false);
       await user.click(screen.getByRole("button", { name: "Close" }));
-      await user.click(screen.getByRole("button", { name: "Capture" }));
+      await toCapture(user);
       await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
       expect(screen.queryByText(/Looking at/)).toBeNull();
     });
@@ -2393,12 +2459,12 @@ describe("Profile actions and links", () => {
     await user.click(screen.getByRole("button", { name: "Edit" }));
     await user.type(screen.getByLabelText("Title"), "x");
     await user.click(screen.getByRole("button", { name: "Review changes" }));
-    for (const name of ["Capture", "Contacts", "Ask Monsoon", "Traxo", "Zero One"]) {
+    for (const name of ["To do", "Contacts", "Ask Monsoon", "Traxo", "Zero One"]) {
       await waitFor(() => expect(screen.getByRole("button", { name })).toBeDisabled());
     }
     resolve({ status: 200, body: { ok: false, reason: "Nope." } } as never);
     await screen.findByText("Nope.");
-    for (const name of ["Capture", "Contacts", "Ask Monsoon", "Zero One"]) {
+    for (const name of ["To do", "Contacts", "Ask Monsoon", "Zero One"]) {
       await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
     }
   });
@@ -2535,7 +2601,7 @@ describe("Match line on the single form", () => {
       expect(m.loadProfile).toHaveBeenCalledWith("traxo", { memberId: undefined, personId: "p1", orgId: undefined }, expect.any(String)),
     );
     expect(screen.getByRole("button", { name: "Contacts" })).toHaveAttribute("aria-pressed", "true");
-    await user.click(screen.getByRole("button", { name: "Capture" }));
+    await toCapture(user);
     expect(screen.getByLabelText("Name")).toHaveValue("Jane Tan");
     expect(screen.getByLabelText("Phone")).toHaveValue("55");
     expect(screen.getByText(/Already on file/)).toBeInTheDocument();
@@ -2901,6 +2967,17 @@ describe("The user's own page", () => {
   beforeEach(() => {
     as(DANA);
     m.loadUserPage.mockResolvedValue({ status: 200, body: { page: PAGE } });
+  });
+
+  it("a tab in the bottom bar leaves the page", async () => {
+    const user = userEvent.setup();
+    render(<MonsoonApp />);
+    await ready();
+    await openPage(user);
+    expect(within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", { name: "Add" })).toHaveAttribute("aria-pressed", "false");
+    await user.click(screen.getByRole("button", { name: "Contacts" }));
+    expect(pageHeading()).toBeNull();
+    expect(screen.getByRole("button", { name: "Contacts" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("a Claude key that needs attention brings its chip out onto the main screen", async () => {

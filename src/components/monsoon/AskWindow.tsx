@@ -15,6 +15,7 @@ export default function AskWindow({
   looking,
   hasConversation,
   sound,
+  onSpeak,
   children,
 }: {
   busy: boolean;
@@ -27,6 +28,8 @@ export default function AskWindow({
   hasConversation: boolean;
   /** Sound toggle; null hides the button (computers). */
   sound: { on: boolean; onToggle: () => void } | null;
+  /** Starts a spoken question (the window steps aside for it); absent on a computer. */
+  onSpeak?: () => void;
   children: ReactNode;
 }) {
   const closeRef = useRef(onClose);
@@ -121,6 +124,14 @@ export default function AskWindow({
             <span className="text-[19px] font-semibold leading-tight">Ask</span>
             {hint ? <span className="truncate text-[13px] text-neutral-600 dark:text-neutral-400">{hint}</span> : null}
           </button>
+          {onSpeak && !collapsed ? (
+            <button type="button" aria-label="Ask by voice" disabled={busy} onClick={onSpeak} className={ICON_BTN}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="9" y="3" width="6" height="11" rx="3" />
+                <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+              </svg>
+            </button>
+          ) : null}
           {sound ? (
             <button
               type="button"

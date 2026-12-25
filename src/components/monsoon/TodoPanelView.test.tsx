@@ -4,7 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import TodoPanel, { EMPTY_TODOS, grouped, type TodosState } from "./TodoPanel";
+import TodoPanel, { EMPTY_TODOS, doneThisWeek, grouped, type TodosState } from "./TodoPanel";
 import * as api from "./api";
 import type { Todo } from "./api";
 import { addDays, localToday } from "./todoDates";
@@ -30,7 +30,15 @@ const onOpenContact = vi.fn();
 const onPrepare = vi.fn();
 function Harness({ phone = true }: { phone?: boolean }) {
   const [state, setState] = useState<TodosState>(EMPTY_TODOS);
-  return <TodoPanel estate={ESTATE} state={state} onState={setState} onUnauthorized={() => {}} onOpenContact={onOpenContact} onPrepare={onPrepare} monsoon={phone} />;
+  // The app's top row holds the switch between the view and the list; here a plain button stands in for it.
+  return (
+    <>
+      <button type="button" onClick={() => setState((s) => ({ ...s, view: (s.view ?? "monsoon") === "monsoon" ? "list" : "monsoon", card: null }))}>
+        Switch view
+      </button>
+      <TodoPanel estate={ESTATE} state={state} onState={setState} onUnauthorized={() => {}} onOpenContact={onOpenContact} onPrepare={onPrepare} monsoon={phone} />
+    </>
+  );
 }
 const row = (name: RegExp) => screen.getByRole("button", { name }).parentElement as HTMLElement;
 function swipe(el: Element, from: [number, number], to: [number, number]) {
@@ -84,9 +92,10 @@ describe("the To do view", () => {
     const t = five();
     const done = [todo({ status: "done", closedAt: new Date().toISOString() }), todo({ status: "done", closedAt: "2020-01-01T00:00:00Z" }), todo({ status: "dropped", closedAt: new Date().toISOString() })];
     m.loadTodos.mockResolvedValue(reply(t.all, done));
-    const { container } = render(<Harness />);
+    render(<Harness />);
     const view = await screen.findByRole("region", { name: "To do view" });
-    expect(screen.getByRole("button", { name: "Monsoon view" })).toHaveAttribute("aria-pressed", "true");
+    // The panel has no row of its own above the view: the app adds and switches from its bars.
+    expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
     expect(within(view).getByRole("button", { name: "Overdue, 1 to-do" })).toBeInTheDocument();
     expect(within(view).getByRole("button", { name: "Today, 2 to-dos" })).toBeInTheDocument();
     expect(within(view).getByRole("button", { name: "Later, 0 to-dos" })).toBeDisabled();
@@ -96,26 +105,27 @@ describe("the To do view", () => {
     expect(dots[0].querySelector("[data-high]")).not.toBeNull();
     expect(dots[1].querySelector("[data-high]")).toBeNull();
     // Done in the last 7 days (not the old one, not the dropped one).
-    expect(container.querySelector("[data-done-week]")).toHaveTextContent("✓1");
+    expect(doneThisWeek(done)).toBe(1);
     expect(screen.queryByRole("button", { name: /^Mark done:/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Done (last 30 days)" })).toBeNull();
   });
 
-  it("the chip steps to the list and back; a computer is not offered the view", async () => {
+  it("the switch steps to the list and back; a computer keeps the list and its Add button", async () => {
     const user = userEvent.setup();
     const t = five();
     m.loadTodos.mockResolvedValue(reply(t.all));
     const first = render(<Harness />);
     await screen.findByRole("region", { name: "To do view" });
-    await user.click(screen.getByRole("button", { name: "Monsoon view" }));
+    await user.click(screen.getByRole("button", { name: "Switch view" }));
     expect(screen.queryByRole("region", { name: "To do view" })).toBeNull();
     expect(screen.getByRole("button", { name: "Mark done: Book a room" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Monsoon view" }));
+    await user.click(screen.getByRole("button", { name: "Switch view" }));
     expect(screen.getByRole("region", { name: "To do view" })).toBeInTheDocument();
     first.unmount();
     render(<Harness phone={false} />);
     expect(await screen.findByRole("button", { name: "Mark done: Book a room" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Monsoon view" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "To do view" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Add" })).toBeInTheDocument();
   });
 
   it("a tap on a dot names its to-do under it, and a tap on that opens the card", async () => {

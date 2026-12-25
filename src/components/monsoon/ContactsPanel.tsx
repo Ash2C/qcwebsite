@@ -176,6 +176,7 @@ export default function ContactsPanel({
   onPrepare,
   onAddTodo,
   searchOnDemand,
+  viewSwitchOutside,
 }: {
   estate: EstateInfo;
   state: ContactsState;
@@ -193,6 +194,8 @@ export default function ContactsPanel({
   onPrepare?: (todo: Todo) => void;
   /** Phone layout: the search box stays off screen until the Search button beside Ask opens it. */
   searchOnDemand?: boolean;
+  /** The switch between the Monsoon view and the list is drawn by the app (the phone's top row), not here. */
+  viewSwitchOutside?: boolean;
   /** Add to-do on a row of the Ask list; absent for a CRM without to-dos. */
   onAddTodo?: (contact: ShownContact) => void;
 }) {
@@ -475,8 +478,11 @@ export default function ContactsPanel({
       </div>
       )}
 
-      {/* One row of chips, swiped sideways, so the list starts near the top of the screen. */}
+      {/* One row of chips, swiped sideways, so the list starts near the top of the screen. With the view
+          switch in the app's top row, the Monsoon view has a row only for the Type choice. */}
+      {viewSwitchOutside && boardOn && estate.roles.length <= 1 ? null : (
       <div className="flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {viewSwitchOutside ? null : (
         <button
           type="button"
           aria-pressed={state.view === "monsoon"}
@@ -488,6 +494,7 @@ export default function ContactsPanel({
         >
           Monsoon view
         </button>
+        )}
         {boardOn && estate.roles.length > 1 ? (
           <SelectChip
             label="Type"
@@ -593,6 +600,7 @@ export default function ContactsPanel({
           </button>
         ) : null}
       </div>
+      )}
 
       {allShown ? (
         <p className="px-1 text-[14px] text-neutral-600 dark:text-neutral-400">Every group is switched off for Contacts, so all are shown.</p>

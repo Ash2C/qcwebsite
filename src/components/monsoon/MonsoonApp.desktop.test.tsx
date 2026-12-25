@@ -496,7 +496,8 @@ describe("the left pane follows the conversation", () => {
     expect("screen" in body).toBe(false);
     expect(screen.queryByTestId("action-note")).not.toBeInTheDocument();
     expect(screen.queryByText("From Ask:")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Capture" })).toHaveAttribute("aria-pressed", "true");
+    // Still on the capture screen.
+    expect(screen.getByText("Snap or choose a photo")).toBeInTheDocument();
   });
 
   describe("review fixes", () => {

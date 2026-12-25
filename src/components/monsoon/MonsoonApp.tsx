@@ -29,10 +29,10 @@ import { AskPageContext } from "./askPage";
 import type { AskFootprint } from "./UndoBar";
 import { useAsk } from "./useAsk";
 import { useAskVoiceWiring } from "./useAskVoiceWiring";
-import VoicePill, { SearchRound } from "./VoicePill";
+import VoicePill, { BottomBar, NavButton } from "./VoicePill";
 import { forgetBoards } from "./MonsoonView";
 import ContactsPanel, { START_CONTACTS, withOpen, withOpenResearch, type ContactsState, type ContactTarget } from "./ContactsPanel";
-import TodoPanel, { EMPTY_TODOS, FRESH_MS, afterRead, type TodosState } from "./TodoPanel";
+import TodoPanel, { EMPTY_TODOS, FRESH_MS, afterRead, doneThisWeek, type TodosState } from "./TodoPanel";
 import BatchReview, { makeBatch, type Batch } from "./BatchReview";
 import { describeResult, type SavePrompt } from "./outcomes";
 import ContactFormFields, { type FormKey } from "./ContactFormFields";
@@ -208,6 +208,8 @@ export default function MonsoonApp() {
   // it survives closing the window and the passcode screen. Its request logic (useAsk) lives here too, so
   // a question can be sent while the window is not on screen; askBusy is worked out here from both.
   const [mode, setMode] = useState<"capture" | "todo" | "contacts">("capture");
+  // The phone's Add button, in the bottom bar: its two choices are showing.
+  const [addOpen, setAddOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
   // Open and minimised: only the window's bar shows, above the pill row; the conversation is kept.
   const [askCollapsed, setAskCollapsed] = useState(false);
@@ -1103,6 +1105,75 @@ export default function MonsoonApp() {
     setContacts((c) => ({ ...withOpen(c, null), askList: null, searchOpen: true }));
     setMode("contacts");
   };
+  // The phone's bottom bar: To do and Contacts, Ask in the middle, then Add and Search. A tab also
+  // leaves the key page, the user's page and Groups, which have no other way to the tabs.
+  const pagesOpen = keyOpen || userOpen || groupsOpen;
+  const leavePages = () => {
+    setKeyOpen(false);
+    setUserOpen(false);
+    setGroupsOpen(false);
+    setAddOpen(false);
+  };
+  // The key page, the user's page and Groups finish their own write before a tab leaves them.
+  const pageLock = pagesOpen && pageWrites.size > 0;
+  const tabLocked = pageLock || reading || saving || tidying || batchRunning || profileBusy || askBusy;
+  const goTo = (m: "todo" | "contacts") => {
+    const here = !pagesOpen && mode === m;
+    leavePages();
+    // Contacts tapped while a contact is open: back to the list, with its search and filters.
+    if (m === "contacts" && here) setContacts((c) => withOpen(c, null));
+    // To do tapped while a to-do is open as a card: back to the view.
+    if (m === "todo" && here) setTodos((t) => (t.card ? { ...t, card: null } : t));
+    setMode(m);
+  };
+  const newContact = () => {
+    leavePages();
+    setMode("capture");
+  };
+  const newTodo = () => {
+    leavePages();
+    if (!estate) return;
+    const key = estate.key;
+    setTodos((t) => ({ ...(t.estate === key ? t : EMPTY_TODOS), estate: key, form: { kind: "add" } }));
+    setMode("todo");
+  };
+  const addLocked = pageLock || askBusy || profileBusy;
+  const navLeft = (
+    <div role="group" aria-label="Mode" className="flex min-w-0 gap-1">
+      <NavButton icon="todo" text="To do" on={!pagesOpen && mode === "todo"} disabled={tabLocked} onClick={() => goTo("todo")} />
+      <NavButton icon="contacts" text="Contacts" on={!pagesOpen && mode === "contacts"} disabled={tabLocked} onClick={() => goTo("contacts")} />
+    </div>
+  );
+  const navRight = (
+    <>
+      <NavButton
+        icon="add"
+        text="Add"
+        on={!pagesOpen && mode === "capture"}
+        disabled={addLocked}
+        // With to-dos, Add asks which: a contact or a to-do. Without, there is only the contact.
+        {...(estate?.todos ? { expanded: addOpen } : {})}
+        onClick={() => (estate?.todos ? setAddOpen((o) => !o) : newContact())}
+      />
+      {estate?.available ? <NavButton icon="search" text="Search" label="Search contacts" disabled={searchLocked} onClick={openSearch} /> : null}
+    </>
+  );
+  const addMenu =
+    addOpen && !wide && estate && footprint !== "window" ? (
+      <>
+        <button type="button" aria-label="Close" tabIndex={-1} onClick={() => setAddOpen(false)} className="fixed inset-0 z-10 cursor-default" />
+        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-20 flex justify-center px-4">
+          <div role="menu" aria-label="Add" className={`${card} pointer-events-auto flex w-full max-w-[18rem] flex-col gap-1 p-2 shadow-lg`}>
+            <button type="button" role="menuitem" disabled={addLocked} onClick={newContact} className="min-h-[52px] rounded-xl px-4 text-left text-[17px] font-semibold text-neutral-900 active:bg-neutral-100 disabled:opacity-50 dark:text-white dark:active:bg-white/10">
+              New contact
+            </button>
+            <button type="button" role="menuitem" disabled={tabLocked} onClick={newTodo} className="min-h-[52px] rounded-xl px-4 text-left text-[17px] font-semibold text-neutral-900 active:bg-neutral-100 disabled:opacity-50 dark:text-white dark:active:bg-white/10">
+              New to-do
+            </button>
+          </div>
+        </div>
+      </>
+    ) : null;
   const askButton = wide || !estate || footprint === "window" ? null : voice.phone === true ? (
     <VoicePill
       voice={voice.voice}
@@ -1114,26 +1185,27 @@ export default function MonsoonApp() {
       chips={voice.chips}
       raised={footprint === "bar"}
       onStripHeight={setStripHeight}
-      onSearch={estate.available ? openSearch : undefined}
-      searchDisabled={searchLocked}
+      left={navLeft}
+      right={navRight}
     />
   ) : (
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-10 flex items-center justify-center gap-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+    <BottomBar>
+      {navLeft}
       <button
         type="button"
         ref={askButtonRef}
         aria-label="Ask Monsoon"
         disabled={askBlocked}
         onClick={() => openAsk(voice.phone === false ? { focus: true } : undefined)}
-        className="pointer-events-auto flex min-h-[60px] w-[62%] max-w-[280px] items-center justify-center gap-2.5 rounded-full bg-ms-blue px-6 text-[19px] font-semibold text-white shadow-lg shadow-black/25 active:bg-ms-blue-deep disabled:bg-neutral-400 disabled:text-white dark:bg-ms-marigold dark:text-ms-on-marigold dark:active:bg-ms-marigold-deep dark:disabled:bg-neutral-700 dark:disabled:text-neutral-400"
+        className="mx-1 flex min-h-[52px] min-w-[96px] max-w-[280px] flex-1 items-center justify-center gap-2 rounded-full bg-ms-blue px-4 text-[18px] font-semibold text-white shadow-md shadow-black/25 active:bg-ms-blue-deep disabled:bg-neutral-400 disabled:text-white dark:bg-ms-marigold dark:text-ms-on-marigold dark:active:bg-ms-marigold-deep dark:disabled:bg-neutral-700 dark:disabled:text-neutral-400"
       >
         <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
           <path d="M4 5.5h16v10.5H10.5L6 20v-4H4z" />
         </svg>
         Ask
       </button>
-      {estate.available ? <SearchRound disabled={searchLocked} onClick={openSearch} /> : null}
-    </div>
+      {navRight}
+    </BottomBar>
   );
   const roomForAsk = estate ? ROOM_FOR_ASK[footprint] : "pb-4";
   // One Ask panel, in the floating window on the phone layout and in the pane on the desktop one.
@@ -1177,6 +1249,16 @@ export default function MonsoonApp() {
         looking={lookingLine(prepared ?? viewing)}
         hasConversation={ask.turns.length > 0}
         sound={voice.phone === true ? voice.sound : null}
+        onSpeak={
+          voice.phone === true
+            ? () => {
+                // The window steps aside: minimised with a conversation to keep in view, else closed.
+                if (ask.turns.length > 0) setAskCollapsed(true);
+                else closeAsk();
+                voice.voice.onPill();
+              }
+            : undefined
+        }
       >
         {askPanel}
       </AskWindow>
@@ -1233,6 +1315,24 @@ export default function MonsoonApp() {
   // The phone: with a page of their own to open, the light / dark switch and the Claude chip are on it.
   const tucked = !!personName && !!estate?.available;
   const claudeProblem = claude === "missing" || claude === "key_rejected" || claude === "no_credit";
+  // The phone's switch between the Monsoon view and the list, in the top row: on Contacts while no
+  // contact is open, and on To do while no to-do is open as a card or in the form.
+  const viewSwitch =
+    wide || !estate?.available
+      ? null
+      : mode === "contacts" && contacts.open === null
+        ? {
+            on: contacts.view === "monsoon",
+            done: 0,
+            toggle: () => setContacts((c) => ({ ...c, view: c.view === "monsoon" ? "list" : "monsoon", query: "", importLabel: null })),
+          }
+        : mode === "todo" && estate.todos && todos.estate === estate.key && todos.ready !== false && !todos.form && !todos.card
+          ? {
+              on: (todos.view ?? "monsoon") === "monsoon",
+              done: (todos.view ?? "monsoon") === "monsoon" ? doneThisWeek(todos.done) : 0,
+              toggle: () => setTodos((t) => ({ ...t, view: (t.view ?? "monsoon") === "monsoon" ? "list" : "monsoon", card: null })),
+            }
+          : null;
   const mainClass = wide
     ? "mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 px-4 pb-6 pt-6"
     : `mx-auto flex min-h-dvh max-w-md flex-col gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] ${roomForAsk}`;
@@ -1248,6 +1348,7 @@ export default function MonsoonApp() {
         <Shell style={{ "--ask-strip": `${stripHeight}px` } as React.CSSProperties}>
           {askWindow}
           {askButton}
+          {addMenu}
           {main}
         </Shell>
       </AskPageContext.Provider>
@@ -1344,6 +1445,38 @@ export default function MonsoonApp() {
             {estates.length === 1 && estate ? <p className="px-1 text-[15px] font-semibold text-neutral-700 dark:text-neutral-200">{estate.label}</p> : null}
           </div>
           <div className="flex shrink-0 items-center gap-1">
+            {viewSwitch ? (
+              <>
+                {viewSwitch.done > 0 ? (
+                  <span data-done-week title={`${viewSwitch.done} done in the last 7 days`} className="px-1 text-[14px] font-semibold tabular-nums text-ms-blue dark:text-ms-marigold">
+                    {`✓${viewSwitch.done}`}
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  aria-label="Monsoon view"
+                  aria-pressed={viewSwitch.on}
+                  onClick={viewSwitch.toggle}
+                  className={`flex h-11 w-11 items-center justify-center rounded-full ${viewSwitch.on ? "text-ms-blue dark:text-ms-marigold" : "text-neutral-500 dark:text-neutral-400"}`}
+                >
+                  {/* The view in use is drawn: dots for the Monsoon view, lines for the list. */}
+                  <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    {viewSwitch.on ? (
+                      <g fill="currentColor" stroke="none">
+                        <circle cx="6" cy="6.5" r="2.2" />
+                        <circle cx="12" cy="6.5" r="2.2" />
+                        <circle cx="18" cy="6.5" r="2.2" />
+                        <circle cx="9" cy="13" r="2.2" />
+                        <circle cx="15" cy="13" r="2.2" />
+                        <circle cx="12" cy="19.5" r="2.2" />
+                      </g>
+                    ) : (
+                      <path d="M4 7h16M4 12h16M4 17h16" />
+                    )}
+                  </svg>
+                </button>
+              </>
+            ) : null}
             {tucked && !claudeProblem ? null : (
               <>
                 {tucked ? null : <ThemeSwitch size="h-11 w-11" />}
@@ -1366,39 +1499,6 @@ export default function MonsoonApp() {
               <p className="px-1 text-[13px] text-neutral-500 dark:text-neutral-400">{personName}</p>
             ) : null}
           </div>
-        </div>
-
-        <div
-          role="group"
-          aria-label="Mode"
-          className="grid grid-cols-3 gap-1 rounded-xl bg-neutral-200/80 p-1 dark:bg-white/10"
-        >
-          {(["capture", "todo", "contacts"] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              aria-pressed={mode === m}
-              disabled={
-                m === "capture"
-                  ? askBusy || profileBusy
-                  : reading || saving || tidying || batchRunning || profileBusy || askBusy
-              }
-              onClick={() => {
-                // Contacts tapped while a contact is open: back to the list, with its search and filters.
-                if (m === "contacts" && mode === "contacts") setContacts((c) => withOpen(c, null));
-                // To do tapped while a to-do is open as a card: back to the view.
-                if (m === "todo" && mode === "todo") setTodos((t) => (t.card ? { ...t, card: null } : t));
-                setMode(m);
-              }}
-              className={`min-h-[44px] rounded-lg px-2 text-[16px] font-semibold disabled:opacity-40 ${
-                mode === m
-                  ? "bg-white text-neutral-900 shadow-sm dark:bg-ms-night-line dark:text-white"
-                  : "text-neutral-600 dark:text-neutral-300"
-              }`}
-            >
-              {m === "capture" ? "Capture" : m === "todo" ? "To do" : "Contacts"}
-            </button>
-          ))}
         </div>
           </>
         )}
@@ -1427,6 +1527,7 @@ export default function MonsoonApp() {
             onPrepare={prepare}
             reloadSignal={profileReload}
             searchOnDemand={!wide}
+            viewSwitchOutside={!wide}
             onAddTodo={wide && estate.todos ? addTodoFor : undefined}
           />
         ) : batch && estate ? (

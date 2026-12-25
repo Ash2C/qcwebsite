@@ -7,6 +7,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MonsoonApp from "./MonsoonApp";
 import * as api from "./api";
 
+/** The bottom bar is under the expanded Ask window: minimising the window shows it. */
+async function showBar(user: { click(el: Element): Promise<void> }) {
+  if (screen.queryByRole("navigation", { name: "Main" })) return;
+  await user.click(screen.getByRole("button", { name: "Minimise Ask and keep reading" }));
+}
+
+/** The capture screen is behind Add in the bottom bar: Add, then New contact. */
+async function toCapture(user: { click(el: Element): Promise<void> }) {
+  await showBar(user);
+  await user.click(within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", { name: "Add" }));
+  const item = screen.queryByRole("menuitem", { name: "New contact" });
+  if (item) await user.click(item);
+}
+
+/** A new to-do starts from Add in the bottom bar too. */
+async function newTodo(user: { click(el: Element): Promise<void> }) {
+  await showBar(user);
+  await user.click(within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", { name: "Add" }));
+  await user.click(screen.getByRole("menuitem", { name: "New to-do" }));
+}
+
 /** On the phone the To do tab starts on the To do view; these tests are about the list. */
 async function todoList(user: { click(el: Element): Promise<void> }) {
   const chip = screen.queryByRole("button", { name: "Monsoon view" });
@@ -216,12 +237,16 @@ describe("Ask as a floating window over a live page", () => {
     expect(document.querySelector("[inert]")).toBeNull();
     expect(document.body.style.overflow).not.toBe("hidden");
     expect(screen.queryByTestId("ask-backdrop")).toBeNull();
-    // While expanded the window takes the pill row's place.
+    // While expanded the window takes the bottom bar's place; the page above it still works.
     expect(screen.queryByRole("button", { name: "Ask Monsoon" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "To do" }));
-    await todoList(user);
-    expect(screen.getByRole("button", { name: "To do" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Dark mode" }));
+    expect(screen.getByRole("button", { name: "Dark mode" })).toHaveAttribute("aria-pressed", "true");
     expect(questionBox()).toBeInTheDocument();
+    // Minimised, the bar is back and a tab works.
+    await showBar(user);
+    await user.click(screen.getByRole("button", { name: "To do" }));
+    expect(screen.getByRole("button", { name: "To do" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("a contact chip opens the profile behind and minimises the window, keeping the conversation", async () => {
@@ -557,7 +582,7 @@ describe("one write at a time: a page write in flight blocks Ask", () => {
     await user.click(tick);
     await waitFor(() => expect(confirm).toBeDisabled());
     // The To do tab goes (its write never answers): Ask is free again.
-    await user.click(screen.getByRole("button", { name: "Capture" }));
+    await toCapture(user);
     await waitFor(() => expect(confirm).toBeEnabled());
   });
 
@@ -569,7 +594,7 @@ describe("one write at a time: a page write in flight blocks Ask", () => {
     await start();
     await user.click(screen.getByRole("button", { name: "To do" }));
     await todoList(user);
-    await user.click(await screen.findByRole("button", { name: "Add" }));
+    await newTodo(user);
     await user.type(await screen.findByLabelText("What"), "Call back");
     const confirm = await cardOnScreen(user);
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -686,10 +711,12 @@ describe("Prepare me stands in only until the profile on screen changes", () => 
   it("A, then the To do tab, then back to A: Looking at names A", async () => {
     const user = userEvent.setup();
     await prepareOnCompany(user);
+    await showBar(user);
     await user.click(screen.getByRole("button", { name: "To do" }));
     await todoList(user);
     await user.click(screen.getByRole("button", { name: "Contacts" }));
     await toList(user);
+    await user.click(screen.getByRole("button", { name: "Expand Ask" }));
     await screen.findByRole("heading", { name: "Northwind" });
     await waitFor(() => expect(within(askWindow()).getByText("Looking at Northwind")).toBeInTheDocument());
   });

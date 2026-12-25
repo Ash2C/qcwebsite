@@ -12,7 +12,7 @@ import TodoRowView from "./TodoRowView";
 import UndoBar, { useUndo } from "./UndoBar";
 import { useAskPage, usePageWrite } from "./askPage";
 import { loadTodos, type EstateInfo, type Nudge, type Nudges, type Todo, type TodoContact, type TodoTarget, type TodosReply } from "./api";
-import { card, chip, secondaryButton } from "./styles";
+import { card, secondaryButton } from "./styles";
 import { bucketOf, localToday, shortDate, type TodoBucket } from "./todoDates";
 import { useTodoActions } from "./useTodoActions";
 import { GONE, SAVE_FAILED, contactTarget, succeeded, writeFailure, writeTodo } from "./todoWrites";
@@ -88,6 +88,10 @@ export function grouped(open: Todo[], today: string): TodoGroup[] {
 }
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+/** How many to-dos were ticked off in the last 7 days (dropped ones do not count). */
+export function doneThisWeek(done: Todo[], now: number = Date.now()): number {
+  return done.filter((t) => t.status === "done" && t.closedAt && now - Date.parse(t.closedAt) < WEEK_MS).length;
+}
 
 /** A contact's profile target for a row: the person, else the company, else its pipeline entry. */
 function targetOf(todo: Todo): ContactTarget | null {
@@ -418,7 +422,6 @@ export default function TodoPanel({
     const i = cards.findIndex((x) => x.id === t.id);
     return cards[i + 1]?.id ?? cards[i - 1]?.id ?? null;
   };
-  const doneThisWeek = view.done.filter((t) => t.status === "done" && t.closedAt && Date.now() - Date.parse(t.closedAt) < WEEK_MS).length;
   const messages = (
     <>
       {notice ? (
@@ -528,31 +531,9 @@ export default function TodoPanel({
   const fresh = view.loadedAt !== undefined && Date.now() - view.loadedAt < FRESH_MS;
   return (
     <div ref={listRef} className="flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-      <div className="flex items-center justify-end gap-3">
-        {monsoon ? (
-          <>
-            <button
-              type="button"
-              aria-pressed={flow}
-              onClick={() => {
-                setSlide(null);
-                change(estate.key, () => ({ view: flow ? "list" : "monsoon", card: null }));
-              }}
-              className={chip(flow)}
-            >
-              Monsoon view
-            </button>
-            <span className="flex-1">
-              {flow && doneThisWeek > 0 ? (
-                <span
-                  data-done-week
-                  title={`${doneThisWeek} done in the last 7 days`}
-                  className="text-[14px] font-semibold tabular-nums text-ms-blue dark:text-ms-marigold"
-                >{`✓${doneThisWeek}`}</span>
-              ) : null}
-            </span>
-          </>
-        ) : null}
+      {/* The phone adds from its bottom bar and switches view from its top row. */}
+      {monsoon ? null : (
+      <div className="flex justify-end">
         <button
           type="button"
           onClick={() => {
@@ -564,6 +545,7 @@ export default function TodoPanel({
           Add
         </button>
       </div>
+      )}
 
       {messages}
 

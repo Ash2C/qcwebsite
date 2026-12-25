@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, type Ref } from "react";
+import React, { useEffect, useLayoutEffect, useRef, type Ref } from "react";
 import { RateButtons } from "./AskPanel";
 import MonsoonLoader from "./MonsoonLoader";
 import type { useVoiceAsk } from "./useVoiceAsk";
@@ -16,18 +16,76 @@ const STRIP_BOTTOM = {
   raised: "bottom-[calc(9.5rem+env(safe-area-inset-bottom))]",
 };
 
-const ROUND =
-  "pointer-events-auto flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white text-ms-blue shadow-lg shadow-black/20 ring-1 ring-black/10 active:bg-neutral-100 disabled:opacity-50 dark:bg-ms-night-soft dark:text-ms-marigold dark:ring-white/15";
 const ICON = { "aria-hidden": true, width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.9, strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
-/** The round Search button that sits beside Ask in the bottom row: it opens the Contacts search. */
-export function SearchRound({ disabled, onClick }: { disabled?: boolean; onClick(): void }) {
+// The bottom bar: one row across the foot of the screen, on its own strip so what scrolls behind it stays readable.
+const BAR =
+  "fixed inset-x-0 bottom-0 z-10 flex items-center justify-center gap-1 border-t border-black/5 bg-ms-paper/95 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur dark:border-white/10 dark:bg-ms-night/95";
+
+/** The bar itself, for the phone layout on a device without the voice pill. */
+export function BottomBar({ children }: { children: React.ReactNode }) {
   return (
-    <button type="button" aria-label="Search contacts" disabled={disabled} onClick={onClick} className={ROUND}>
-      <svg {...ICON}>
-        <circle cx="11" cy="11" r="6.5" />
-        <path d="M16 16l4.5 4.5" />
-      </svg>
+    <nav aria-label="Main" className={BAR}>
+      {children}
+    </nav>
+  );
+}
+
+const NAV_ICONS = {
+  todo: <path d="M4 7h16M4 12h16M4 17h10" />,
+  contacts: (
+    <g fill="currentColor" stroke="none">
+      <circle cx="6" cy="6.5" r="2.2" />
+      <circle cx="12" cy="6.5" r="2.2" />
+      <circle cx="18" cy="6.5" r="2.2" />
+      <circle cx="9" cy="13" r="2.2" />
+      <circle cx="15" cy="13" r="2.2" />
+      <circle cx="12" cy="19.5" r="2.2" />
+    </g>
+  ),
+  add: <path d="M12 5v14M5 12h14" />,
+  search: (
+    <>
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="M16 16l4.5 4.5" />
+    </>
+  ),
+};
+
+/** One button of the bottom bar: an icon over its name. `on` marks the screen in use. */
+export function NavButton({
+  icon,
+  text,
+  label,
+  on,
+  disabled,
+  onClick,
+  expanded,
+}: {
+  icon: keyof typeof NAV_ICONS;
+  text: string;
+  /** The accessible name when it says more than the text under the icon. */
+  label?: string;
+  on?: boolean;
+  disabled?: boolean;
+  onClick(): void;
+  /** For a button that opens a menu. */
+  expanded?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      {...(on === undefined ? {} : { "aria-pressed": on })}
+      {...(expanded === undefined ? {} : { "aria-expanded": expanded, "aria-haspopup": "menu" as const })}
+      disabled={disabled}
+      onClick={onClick}
+      className={`flex h-[52px] w-[58px] min-w-[46px] shrink flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium active:bg-neutral-200/70 disabled:opacity-40 dark:active:bg-white/10 ${
+        on ? "text-ms-blue dark:text-ms-marigold" : "text-neutral-600 dark:text-neutral-300"
+      }`}
+    >
+      <svg {...ICON}>{NAV_ICONS[icon]}</svg>
+      {text}
     </button>
   );
 }
@@ -45,8 +103,8 @@ export default function VoicePill({
   rating,
   chips,
   raised = false,
-  onSearch,
-  searchDisabled,
+  left,
+  right,
   onStripHeight,
 }: {
   voice: ReturnType<typeof useVoiceAsk>;
@@ -61,16 +119,17 @@ export default function VoicePill({
   chips: { key: string; name: string; onOpen(): void }[];
   /** The window is minimised: its bar is above the pill row, so the strip goes above the bar. */
   raised?: boolean;
-  /** Opens the Contacts search; the Search button shows beside Ask while nothing is being asked. */
-  onSearch?: () => void;
-  searchDisabled?: boolean;
+  /** What sits either side of Ask while nothing is being asked: the tabs, then Add and Search. */
+  left?: React.ReactNode;
+  right?: React.ReactNode;
   /** The strip's height in px while it shows, 0 once it goes, so the Undo bar can sit above it. */
   onStripHeight?(px: number): void;
 }) {
   const { phase, heard, caption, notice, secondsLeft, canReplay } = voice;
   const shownChips = canReplay ? chips.slice(0, MAX_CHIPS) : [];
   const noticeText = notice === "not_heard" ? NOT_HEARD : notice === "mic_blocked" ? MIC_BLOCKED : null;
-  const showStrip = phase === "listening" || phase === "thinking" || caption !== "" || noticeText !== null || shownChips.length > 0;
+  // The last spoken answer can be rated and replayed from the strip, so the bar keeps its tabs.
+  const showStrip = phase === "listening" || phase === "thinking" || caption !== "" || noticeText !== null || shownChips.length > 0 || canReplay;
 
   const stripRef = useRef<HTMLDivElement>(null);
   const reportRef = useRef(onStripHeight);
@@ -141,19 +200,30 @@ export default function VoicePill({
                 ))}
               </div>
             ) : null}
+            {canReplay ? (
+              <div className="flex items-center justify-end gap-2">
+                <div className="rounded-xl bg-white/90 dark:bg-ms-night-soft/90">
+                  <RateButtons rating={rating} onRate={onRate} size="sm" />
+                </div>
+                <button
+                  type="button"
+                  aria-label="Replay the answer"
+                  disabled={disabled}
+                  onClick={voice.replay}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/15 text-white active:bg-white/25 disabled:opacity-50"
+                >
+                  <svg {...ICON}>
+                    <path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4" />
+                  </svg>
+                </button>
+              </div>
+            ) : null}
           </div>
         </div>
       ) : null}
 
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-10 flex items-center justify-center gap-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-        {phase === "idle" ? (
-          <button type="button" aria-label="Ask by voice" disabled={disabled} onClick={voice.onPill} className={ROUND}>
-            <svg {...ICON}>
-              <rect x="9" y="3" width="6" height="11" rx="3" />
-              <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
-            </svg>
-          </button>
-        ) : null}
+      <nav aria-label="Main" className={BAR}>
+        {phase === "idle" ? left : null}
         <button
           type="button"
           ref={buttonRef}
@@ -164,7 +234,7 @@ export default function VoicePill({
           // is under way the pill is its stop button.
           onClick={phase === "idle" ? onKeyboard : voice.onPill}
           style={{ WebkitTouchCallout: "none", touchAction: "manipulation" }}
-          className={`pointer-events-auto flex min-h-[60px] w-[62%] min-w-[96px] max-w-[280px] select-none items-center justify-center gap-2.5 rounded-full px-6 text-[19px] font-semibold shadow-lg shadow-black/25 ${colours}`}
+          className={`mx-1 flex min-h-[52px] min-w-[96px] max-w-[280px] flex-1 select-none items-center justify-center gap-2 rounded-full px-4 text-[18px] font-semibold shadow-md shadow-black/25 ${colours}`}
         >
           {phase === "listening" ? (
             <>
@@ -195,20 +265,8 @@ export default function VoicePill({
             </>
           )}
         </button>
-        {phase === "idle" && onSearch ? <SearchRound disabled={searchDisabled} onClick={onSearch} /> : null}
-        {canReplay ? (
-          <>
-            <div className="pointer-events-auto rounded-xl bg-white/90 shadow-lg shadow-black/20 dark:bg-ms-night-soft/90">
-              <RateButtons rating={rating} onRate={onRate} size="sm" />
-            </div>
-            <button type="button" aria-label="Replay the answer" disabled={disabled} onClick={voice.replay} className={ROUND}>
-              <svg {...ICON}>
-                <path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4" />
-              </svg>
-            </button>
-          </>
-        ) : null}
-      </div>
+        {phase === "idle" ? right : null}
+      </nav>
     </>
   );
 }

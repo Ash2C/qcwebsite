@@ -51,32 +51,28 @@ const strip = () => screen.queryByRole("status");
 afterEach(cleanup);
 
 describe("VoicePill", () => {
-  it("idle: the pill reads Ask and opens the typed question; the microphone beside it starts listening; Search opens the search", async () => {
+  it("idle: the pill reads Ask and opens the typed question, with what it is given either side of it", async () => {
     const user = userEvent.setup();
-    const onSearch = vi.fn();
-    const { voice, onKeyboard, buttonRef } = setup({}, { onSearch });
+    const { voice, onKeyboard, buttonRef } = setup({}, { left: <button type="button">Tabs</button>, right: <button type="button">More</button> });
     const pill = screen.getByRole("button", { name: "Ask Monsoon" });
     expect(pill).toHaveTextContent("Ask");
     expect(buttonRef.current).toBe(pill);
     await user.click(pill);
     expect(onKeyboard).toHaveBeenCalledTimes(1);
     expect(voice.onPill).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Ask by voice" }));
-    expect(voice.onPill).toHaveBeenCalledTimes(1);
-    expect(onKeyboard).toHaveBeenCalledTimes(1);
-    await user.click(screen.getByRole("button", { name: "Search contacts" }));
-    expect(onSearch).toHaveBeenCalledTimes(1);
+    const bar = screen.getByRole("navigation", { name: "Main" });
+    expect(within(bar).getAllByRole("button").map((b) => b.textContent)).toEqual(["Tabs", "Ask", "More"]);
     expect(strip()).toBeNull();
   });
 
-  it("once a spoken question is under way the pill is its stop button, and the microphone and Search step aside", async () => {
+  it("once a spoken question is under way the pill is its stop button, and what is either side of it steps aside", async () => {
     const user = userEvent.setup();
-    const { voice, onKeyboard } = setup({ phase: "listening" }, { onSearch: vi.fn() });
+    const { voice, onKeyboard } = setup({ phase: "listening" }, { left: <button type="button">Tabs</button>, right: <button type="button">More</button> });
     await user.click(screen.getByRole("button", { name: "Stop listening and ask" }));
     expect(voice.onPill).toHaveBeenCalledTimes(1);
     expect(onKeyboard).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Ask by voice" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Search contacts" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Tabs" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
   });
 
   it("listening: red, Tap when done, and the strip counts down with the words heard", () => {
@@ -115,7 +111,7 @@ describe("VoicePill", () => {
 
   it("disabled: idle is disabled, but listening and speaking can still be stopped", () => {
     const idle = setup({}, { disabled: true });
-    expect(screen.getByRole("button", { name: "Ask by voice" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Ask Monsoon" })).toBeDisabled();
     idle.unmount();
     const listening = setup({ phase: "listening" }, { disabled: true });
     expect(screen.getByRole("button", { name: "Stop listening and ask" })).toBeEnabled();
