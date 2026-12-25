@@ -198,13 +198,13 @@ async function start() {
   await screen.findByRole("button", { name: "Save" });
 }
 
-const pill = () => screen.queryByRole("button", { name: "Ask: tap and speak your question" });
+const pill = () => screen.queryByRole("button", { name: "Ask by voice" });
 const askWindow = () => screen.queryByRole("dialog", { name: "Ask" });
 const questionBox = () => screen.queryByRole("textbox", { name: "Your question" });
 
 /** Tap the pill, say the words, tap again to send. */
 async function speak(user: User, words: string) {
-  await user.click(await screen.findByRole("button", { name: "Ask: tap and speak your question" }));
+  await user.click(await screen.findByRole("button", { name: "Ask by voice" }));
   act(() => rec().onresult?.({ results: [[{ transcript: words }]] }));
   await user.click(screen.getByRole("button", { name: "Stop listening and ask" }));
 }
@@ -219,13 +219,13 @@ describe("voice Ask on a phone", () => {
     const user = userEvent.setup();
     m.askCrm.mockResolvedValue(spoken("Anna is warm."));
     await start();
-    expect(screen.queryByRole("button", { name: "Ask Monsoon" })).toBeNull();
+    expect(pill()).toBeInTheDocument();
     await speak(user, "Who is warm?");
     await waitFor(() => expect(m.askCrm).toHaveBeenCalledTimes(1));
     expect(m.askCrm.mock.calls[0][0]).toMatchObject({ spoken: true, sound: true, messages: [{ role: "user", content: "Who is warm?" }] });
     await answered();
     expect(askWindow()).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Type a question instead" }));
+    await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
     const conversation = within(askWindow()!).getByLabelText("Conversation");
     expect(within(conversation).getByText("Who is warm?")).toBeInTheDocument();
     expect(within(conversation).getByText("Anna is warm.")).toBeInTheDocument();
@@ -282,7 +282,7 @@ describe("voice Ask on a phone", () => {
   it("the keyboard button opens the window with the box focused and records typed_instead", async () => {
     const user = userEvent.setup();
     await start();
-    await user.click(screen.getByRole("button", { name: "Type a question instead" }));
+    await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
     expect(await screen.findByRole("textbox", { name: "Your question" })).toHaveFocus();
     expect(m.sendAskFeedback).toHaveBeenCalledWith({ estate: "traxo", kind: "typed_instead", mode: "voice" });
   });
@@ -290,21 +290,21 @@ describe("voice Ask on a phone", () => {
   it("the pill shows while the window is minimised and not while it is expanded; closing hands focus to it", async () => {
     const user = userEvent.setup();
     await start();
-    await user.click(screen.getByRole("button", { name: "Type a question instead" }));
+    await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
     expect(pill()).toBeNull();
     await user.click(screen.getByRole("button", { name: "Minimise Ask and keep reading" }));
     expect(pill()).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Expand Ask" }));
     expect(pill()).toBeNull();
     await user.click(screen.getByRole("button", { name: "Close" }));
-    expect(pill()).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Ask Monsoon" })).toHaveFocus();
   });
 
   it("sound off in the window header sends sound: false and is remembered", async () => {
     const user = userEvent.setup();
     m.askCrm.mockResolvedValue(spoken("Anna is warm."));
     await start();
-    await user.click(screen.getByRole("button", { name: "Type a question instead" }));
+    await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
     await user.click(screen.getByRole("button", { name: "Turn spoken answers off" }));
     expect(localStorage.getItem("monsoon.ask.sound")).toBe("off");
     await user.click(screen.getByRole("button", { name: "Minimise Ask and keep reading" }));
@@ -322,7 +322,7 @@ describe("voice Ask on a phone", () => {
     await user.click(screen.getByRole("button", { name: "Good answer" }));
     expect(m.sendAskFeedback).toHaveBeenCalledWith({ estate: "traxo", kind: "up", mode: "voice" });
     expect(screen.getByRole("button", { name: "Good answer" })).toHaveAttribute("aria-pressed", "true");
-    await user.click(screen.getByRole("button", { name: "Type a question instead" }));
+    await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
     expect(within(askWindow()!).getByRole("button", { name: "Good answer" })).toHaveAttribute("aria-pressed", "true");
   });
 
@@ -330,7 +330,7 @@ describe("voice Ask on a phone", () => {
     const user = userEvent.setup();
     vi.stubGlobal("SpeechRecognition", undefined);
     await start();
-    await user.click(screen.getByRole("button", { name: "Ask: tap and speak your question" }));
+    await user.click(screen.getByRole("button", { name: "Ask by voice" }));
     expect(await screen.findByRole("textbox", { name: "Your question" })).toHaveFocus();
     expect(screen.getByText("Tap the microphone on the keyboard and talk, then press Ask.")).toBeInTheDocument();
     expect(m.sendAskFeedback).toHaveBeenCalledWith(expect.objectContaining({ estate: "traxo", kind: "unsupported", mode: "voice" }));
@@ -339,7 +339,7 @@ describe("voice Ask on a phone", () => {
   it("microphone blocked opens the window focused for typing", async () => {
     const user = userEvent.setup();
     await start();
-    await user.click(screen.getByRole("button", { name: "Ask: tap and speak your question" }));
+    await user.click(screen.getByRole("button", { name: "Ask by voice" }));
     act(() => rec().onerror?.({ error: "not-allowed" }));
     expect(await screen.findByRole("textbox", { name: "Your question" })).toHaveFocus();
     expect(m.sendAskFeedback).toHaveBeenCalledWith(expect.objectContaining({ kind: "mic_blocked", mode: "voice" }));
@@ -387,7 +387,7 @@ describe("voice Ask review fixes", () => {
     m.saveCard.mockImplementation(() => new Promise(() => {}));
     await start();
     await user.type(screen.getByLabelText("Name"), "Anna Lee");
-    await user.click(await screen.findByRole("button", { name: "Ask: tap and speak your question" }));
+    await user.click(await screen.findByRole("button", { name: "Ask by voice" }));
     act(() => rec().onresult?.({ results: [[{ transcript: "Who is warm?" }]] }));
     // The save starts while the phone is still listening.
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -400,11 +400,11 @@ describe("voice Ask review fixes", () => {
     const user = userEvent.setup();
     m.saveCard.mockImplementation(() => new Promise(() => {}));
     await start();
-    await user.click(screen.getByRole("button", { name: "Type a question instead" }));
+    await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
     await user.type(screen.getByRole("textbox", { name: "Your question" }), "Typed first");
     await user.click(screen.getByRole("button", { name: "Minimise Ask and keep reading" }));
     await user.type(screen.getByLabelText("Name"), "Anna Lee");
-    await user.click(screen.getByRole("button", { name: "Ask: tap and speak your question" }));
+    await user.click(screen.getByRole("button", { name: "Ask by voice" }));
     act(() => rec().onresult?.({ results: [[{ transcript: "Who is warm?" }]] }));
     await user.click(screen.getByRole("button", { name: "Save" }));
     await user.click(screen.getByRole("button", { name: "Stop listening and ask" }));
@@ -415,7 +415,7 @@ describe("voice Ask review fixes", () => {
   it("after a blocked microphone opens the window, closing it leaves no stale notice in the strip", async () => {
     const user = userEvent.setup();
     await start();
-    await user.click(screen.getByRole("button", { name: "Ask: tap and speak your question" }));
+    await user.click(screen.getByRole("button", { name: "Ask by voice" }));
     act(() => rec().onerror?.({ error: "not-allowed" }));
     await screen.findByRole("textbox", { name: "Your question" });
     await user.click(screen.getByRole("button", { name: "Close" }));
@@ -427,10 +427,10 @@ describe("voice Ask review fixes", () => {
   it("a not-heard notice is gone once the window has been opened and closed", async () => {
     const user = userEvent.setup();
     await start();
-    await user.click(screen.getByRole("button", { name: "Ask: tap and speak your question" }));
+    await user.click(screen.getByRole("button", { name: "Ask by voice" }));
     act(() => rec().end());
     expect(await screen.findByText("I did not catch that. Tap and try again.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Type a question instead" }));
+    await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
     await user.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByText("I did not catch that. Tap and try again.")).toBeNull();
   });
@@ -440,7 +440,7 @@ describe("voice Ask final review fixes", () => {
   it("dictation into the box stops when the window is minimised", async () => {
     const user = userEvent.setup();
     await start();
-    await user.click(screen.getByRole("button", { name: "Type a question instead" }));
+    await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
     await user.click(screen.getByRole("button", { name: "Speak your question" }));
     const dictation = rec();
     expect(dictation.ended).toBe(false);
@@ -456,7 +456,7 @@ describe("voice Ask final review fixes", () => {
   it("dictation into the box stops when the window is closed", async () => {
     const user = userEvent.setup();
     await start();
-    await user.click(screen.getByRole("button", { name: "Type a question instead" }));
+    await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
     await user.click(screen.getByRole("button", { name: "Speak your question" }));
     const dictation = rec();
     await user.click(screen.getByRole("button", { name: "Close" }));
@@ -468,7 +468,7 @@ describe("voice Ask final review fixes", () => {
     const user = userEvent.setup();
     m.askCrm.mockResolvedValue(spoken("A note is waiting for you to confirm.", { proposals: [NOTE] }));
     await start();
-    expect(screen.queryByRole("button", { name: "Ask Monsoon" })).toBeNull();
+    expect(pill()).toBeInTheDocument();
     await speak(user, "Add a note to Anna");
     const win = await screen.findByRole("dialog", { name: "Ask" });
     expect(await within(win).findByRole("button", { name: "Confirm" })).toBeEnabled();
@@ -479,7 +479,7 @@ describe("voice Ask final review fixes", () => {
     device("stylus");
     const user = userEvent.setup();
     await start();
-    await user.click(screen.getByRole("button", { name: "Type a question instead" }));
+    await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
     expect(await screen.findByRole("textbox", { name: "Your question" })).toHaveFocus();
   });
 });
@@ -490,7 +490,6 @@ describe("Ask on a computer", () => {
     const user = userEvent.setup();
     await start();
     expect(pill()).toBeNull();
-    expect(screen.queryByRole("button", { name: "Type a question instead" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
     expect(await screen.findByRole("textbox", { name: "Your question" })).toHaveFocus();
     expect(screen.queryByRole("button", { name: "Turn spoken answers off" })).toBeNull();

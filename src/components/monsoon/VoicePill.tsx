@@ -95,7 +95,7 @@ export default function VoicePill({
         ? "Thinking"
         : phase === "speaking"
           ? "Stop the answer"
-          : "Ask: tap and speak your question";
+          : "Ask Monsoon";
   const colours =
     phase === "listening"
       ? "bg-red-600 text-white active:bg-red-700"
@@ -147,10 +147,10 @@ export default function VoicePill({
 
       <div className="pointer-events-none fixed inset-x-0 bottom-0 z-10 flex items-center justify-center gap-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         {phase === "idle" ? (
-          <button type="button" aria-label="Type a question instead" disabled={disabled} onClick={onKeyboard} className={ROUND}>
+          <button type="button" aria-label="Ask by voice" disabled={disabled} onClick={voice.onPill} className={ROUND}>
             <svg {...ICON}>
-              <rect x="2.5" y="6" width="19" height="12" rx="2" />
-              <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" />
+              <rect x="9" y="3" width="6" height="11" rx="3" />
+              <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
             </svg>
           </button>
         ) : null}
@@ -160,7 +160,9 @@ export default function VoicePill({
           aria-label={label}
           // Thinking: the question is on its way. Busy: nothing new starts, but a listen or an answer can still be stopped.
           disabled={phase === "thinking" || (phase === "idle" && disabled)}
-          onClick={voice.onPill}
+          // Idle, the pill opens the typed question; the microphone beside it starts a spoken one. Once one
+          // is under way the pill is its stop button.
+          onClick={phase === "idle" ? onKeyboard : voice.onPill}
           style={{ WebkitTouchCallout: "none", touchAction: "manipulation" }}
           className={`pointer-events-auto flex min-h-[60px] w-[62%] min-w-[96px] max-w-[280px] select-none items-center justify-center gap-2.5 rounded-full px-6 text-[19px] font-semibold shadow-lg shadow-black/25 ${colours}`}
         >
@@ -187,8 +189,7 @@ export default function VoicePill({
           ) : (
             <>
               <svg {...ICON} width={24} height={24}>
-                <rect x="9" y="3" width="6" height="11" rx="3" />
-                <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+                <path d="M4 5.5h16v10.5H10.5L6 20v-4H4z" />
               </svg>
               Ask
             </>

@@ -51,15 +51,32 @@ const strip = () => screen.queryByRole("status");
 afterEach(cleanup);
 
 describe("VoicePill", () => {
-  it("idle: reads Ask, taps start listening, and the ref points at the pill", async () => {
+  it("idle: the pill reads Ask and opens the typed question; the microphone beside it starts listening; Search opens the search", async () => {
     const user = userEvent.setup();
-    const { voice, buttonRef } = setup();
-    const pill = screen.getByRole("button", { name: "Ask: tap and speak your question" });
+    const onSearch = vi.fn();
+    const { voice, onKeyboard, buttonRef } = setup({}, { onSearch });
+    const pill = screen.getByRole("button", { name: "Ask Monsoon" });
     expect(pill).toHaveTextContent("Ask");
     expect(buttonRef.current).toBe(pill);
     await user.click(pill);
+    expect(onKeyboard).toHaveBeenCalledTimes(1);
+    expect(voice.onPill).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Ask by voice" }));
     expect(voice.onPill).toHaveBeenCalledTimes(1);
+    expect(onKeyboard).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Search contacts" }));
+    expect(onSearch).toHaveBeenCalledTimes(1);
     expect(strip()).toBeNull();
+  });
+
+  it("once a spoken question is under way the pill is its stop button, and the microphone and Search step aside", async () => {
+    const user = userEvent.setup();
+    const { voice, onKeyboard } = setup({ phase: "listening" }, { onSearch: vi.fn() });
+    await user.click(screen.getByRole("button", { name: "Stop listening and ask" }));
+    expect(voice.onPill).toHaveBeenCalledTimes(1);
+    expect(onKeyboard).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Ask by voice" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Search contacts" })).toBeNull();
   });
 
   it("listening: red, Tap when done, and the strip counts down with the words heard", () => {
@@ -98,7 +115,7 @@ describe("VoicePill", () => {
 
   it("disabled: idle is disabled, but listening and speaking can still be stopped", () => {
     const idle = setup({}, { disabled: true });
-    expect(screen.getByRole("button", { name: "Ask: tap and speak your question" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Ask by voice" })).toBeDisabled();
     idle.unmount();
     const listening = setup({ phase: "listening" }, { disabled: true });
     expect(screen.getByRole("button", { name: "Stop listening and ask" })).toBeEnabled();
@@ -115,12 +132,12 @@ describe("VoicePill", () => {
   it("the keyboard button shows only when idle and opens typing", async () => {
     const user = userEvent.setup();
     const { onKeyboard, unmount } = setup();
-    await user.click(screen.getByRole("button", { name: "Type a question instead" }));
+    await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
     expect(onKeyboard).toHaveBeenCalledTimes(1);
     unmount();
     for (const phase of ["listening", "thinking", "speaking"] as const) {
       const v = setup({ phase });
-      expect(screen.queryByRole("button", { name: "Type a question instead" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Ask Monsoon" })).toBeNull();
       v.unmount();
     }
   });
