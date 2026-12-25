@@ -37,6 +37,15 @@ const config: Config = {
         "ms-blue": "#14315F", // buttons and links on light
         "ms-blue-deep": "#0F2749", // pressed blue
       },
+      // Monsoon view: a contact that changed stage drops into place and leaves a ripple.
+      keyframes: {
+        "ms-drop": { "0%": { transform: "translateY(-36px)", opacity: "0" }, "70%": { transform: "translateY(0)", opacity: "1" } },
+        "ms-ripple": { "0%, 55%": { transform: "scale(0.6)", opacity: "0" }, "60%": { opacity: "0.9" }, "100%": { transform: "scale(2.6)", opacity: "0" } },
+      },
+      animation: {
+        "ms-drop": "ms-drop 0.4s cubic-bezier(0.3, 0, 0.6, 1) both",
+        "ms-ripple": "ms-ripple 0.9s ease-out both",
+      },
       fontFamily: {
         sans: ["var(--font-inter)", "system-ui", "sans-serif"],
         mono: ["var(--font-jetbrains)", "monospace"],

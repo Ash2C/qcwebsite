@@ -4,7 +4,7 @@ import { readOnly } from "@/lib/monsoon/ask/queries";
 import { recentContacts, searchContacts } from "@/lib/monsoon/contacts";
 import { GROUPS, type ContactGroup } from "@/lib/monsoon/group-names";
 import { groupsOn, groupsReady, readSwitches } from "@/lib/monsoon/groups";
-import { listImported, listImports, listMembers, listStages, sortHits, withWork, SORTS, type Sort } from "@/lib/monsoon/sift";
+import { listBoard, listImported, listImports, listMembers, listStages, sortHits, withWork, SORTS, type Sort } from "@/lib/monsoon/sift";
 import { resolveToday } from "@/lib/monsoon/today";
 import { timedRoute } from "@/lib/monsoon/timing";
 
@@ -27,6 +27,9 @@ const MAX_STAGE = 60;
  * The filters' choices: `imports=1` answers `{ imports, stages }` instead: the bulk imports with
  * their label and count, newest first, and the pipeline's stages in order. `import=<label>` lists the contacts that came in with that import
  * (`high`, `sort`, `flip` and `stage` apply; `q` does not).
+ *
+ * `board=1` answers `{ board }` instead: the Monsoon view, every stage in pipeline order with its count and a dot
+ * for each contact (capped a stage). Only `group` applies to it; it shows the groups the plain list would.
  *
  * `group` is `default` (or missing), `all` or a group name. By default a list shows the groups switched
  * on for Contacts (all of them, with `allShown: true`, when none is); a search or an import list shows every group
@@ -54,8 +57,9 @@ async function get(request: Request) {
   const label = (params.get("import") ?? "").trim().slice(0, MAX_LABEL).trim();
   const askedGroup = (params.get("group") ?? "").trim().toLowerCase();
   const named = GROUPS.find((g) => g === askedGroup);
-  const searching = label === "" && q.length >= MIN_QUERY;
-  const importing = label !== "";
+  const board = params.get("board") === "1";
+  const searching = !board && label === "" && q.length >= MIN_QUERY;
+  const importing = !board && label !== "";
 
   try {
     const body = await account.withDb(estate.key, async (db) => {
@@ -77,6 +81,7 @@ async function get(request: Request) {
         }
         const meta = { groupFilter: groups ?? null, ...(allShown ? { allShown: true } : {}) };
         const inGroups = groups ? { groups } : {};
+        if (board) return { board: await listBoard(db, inGroups), ...meta };
         if (label !== "") return { ...(await listImported(db, { label, ...sift, ...inGroups, today })), ...meta };
         if (searching) {
           // A search keeps its own order (best match first) unless a sort was asked for. The filters

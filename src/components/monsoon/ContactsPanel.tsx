@@ -6,6 +6,7 @@ import type { ShownContact } from "@/lib/monsoon/ask/show";
 import type { ImportInfo, SiftHit, Sort, StageInfo } from "@/lib/monsoon/sift";
 import AskList from "./AskList";
 import MonsoonLoader from "./MonsoonLoader";
+import MonsoonView from "./MonsoonView";
 import { readKeptContacts, storeKeptContacts } from "./listCache";
 import { loadImportContacts, loadImports, searchContacts, type ContactsReply, type EstateInfo, type GroupChoice, type Sift, type Todo } from "./api";
 import type { AskViewing } from "./AskPanel";
@@ -34,6 +35,8 @@ export type ContactsState = {
   /** Which groups the list shows; absent for the default (the ones switched on for Contacts). */
   group?: GroupChoice;
   importLabel?: string | null;
+  /** The Monsoon view (the pipeline drawn as dots, stage by stage) in place of the list; absent for the list. */
+  view?: "list" | "monsoon";
   /** Desktop layout: the contacts an Ask answer listed, shown in place of the search list; absent or null for none. */
   askList?: { title: string; contacts: ShownContact[] } | null;
 };
@@ -379,6 +382,9 @@ export default function ContactsPanel({
     );
   }
 
+  // The Monsoon view takes the list's place; a search or an import list is always the list.
+  const boardOn = state.view === "monsoon" && !searching && !importing;
+
   return (
     <div className="flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
       {importing ? (
@@ -421,6 +427,16 @@ export default function ContactsPanel({
       <div className="flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <button
           type="button"
+          aria-pressed={state.view === "monsoon"}
+          onClick={() => onChange((s) => ({ ...s, view: s.view === "monsoon" ? "list" : "monsoon", query: "", importLabel: null }))}
+          className={chip(state.view === "monsoon")}
+        >
+          Monsoon view
+        </button>
+        {boardOn ? null : (
+        <>
+        <button
+          type="button"
           aria-pressed={high}
           aria-label="High priority"
           onClick={() => onChange((s) => ({ ...s, high: !high }))}
@@ -445,7 +461,9 @@ export default function ContactsPanel({
             )),
           )}
         </SelectChip>
-        {stages.length > 0 || stage !== null ? (
+        </>
+        )}
+        {!boardOn && (stages.length > 0 || stage !== null) ? (
           <SelectChip
             label="Stage"
             on={stage !== null}
@@ -478,7 +496,7 @@ export default function ContactsPanel({
             ))}
           </SelectChip>
         ) : null}
-        {imports.length > 0 || importing ? (
+        {!boardOn && (imports.length > 0 || importing) ? (
           <SelectChip
             label="Imports"
             on={importing}
@@ -494,7 +512,7 @@ export default function ContactsPanel({
             ))}
           </SelectChip>
         ) : null}
-        {sifted || importing ? (
+        {!boardOn && (sifted || importing) ? (
           <button
             type="button"
             onClick={() => onChange((s) => ({ ...s, high: false, sort: "recent", flip: false, stage: null, group: "default", importLabel: null }))}
@@ -509,6 +527,17 @@ export default function ContactsPanel({
         <p className="px-1 text-[14px] text-neutral-600 dark:text-neutral-400">Every group is switched off for Contacts, so all are shown.</p>
       ) : null}
 
+      {boardOn ? (
+        <MonsoonView
+          estate={estate}
+          group={group}
+          onOpen={(target) => onChange((s) => withOpen(s, target))}
+          onShowStage={(key) => onChange((s) => ({ ...s, view: "list", stage: key }))}
+          onUnauthorized={onUnauthorized}
+          reloadSignal={reloadSignal}
+        />
+      ) : (
+      <>
       {phase === "failed" ? (
         <div className="flex flex-col gap-3">
           <p role="alert" className="px-1 text-red-700 dark:text-red-300">
@@ -597,6 +626,8 @@ export default function ContactsPanel({
           {importing ? `Showing the first ${rows.length} of ${total}.` : `Showing ${rows.length} of ${total}. Search to find the rest.`}
         </p>
       ) : null}
+      </>
+      )}
     </div>
   );
 }

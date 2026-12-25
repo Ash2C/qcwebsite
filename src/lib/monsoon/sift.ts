@@ -296,3 +296,62 @@ export async function listImported(
     opts,
   );
 }
+
+// --- the Monsoon view ----------------------------------------------------------------------------
+
+/** One contact on the Monsoon view: a pipeline entry (a person or a company), drawn as a dot. */
+export type BoardDot = { memberId: string; personId: string | null; name: string; company: string | null; high: boolean };
+/** One stage of the Monsoon view: how many contacts it holds, and a dot for each up to the cap. */
+export type BoardStage = { key: string; label: string; count: number; dots: BoardDot[] };
+
+/** The most dots one stage carries; `count` still says how many contacts it holds. */
+export const BOARD_DOTS_MAX = 150;
+
+/**
+ * The pipeline as the Monsoon view draws it: every stage in pipeline order (empty ones too), each
+ * with its count and its contacts, high priority first and then by name, up to BOARD_DOTS_MAX a
+ * stage. `groups` keeps only those groups (ignored below schema version 3).
+ */
+export async function listBoard(db: ClientBase, o: { groups?: ContactGroup[] }, opts?: QueryOptions): Promise<BoardStage[]> {
+  // Before the read-only transaction: the groups do not exist below schema version 3.
+  const ready = await groupsReady(db);
+  const groups = ready ? o.groups : undefined;
+  return readOnly(
+    db,
+    async () => {
+      const stages = await db.query("SELECT key, label FROM stages ORDER BY ord, key LIMIT 100");
+      const r = await db.query(
+        `SELECT x.mid, x.stage, x.person_id, x.name, x.company, x.high, x.n
+           FROM (
+             SELECT m.id AS mid, m.stage, m.person_id,
+                    coalesce(p.name, o.name) AS name, po.name AS company,
+                    (m.priority = 'high') IS TRUE AS high,
+                    count(*) OVER (PARTITION BY m.stage) AS n,
+                    row_number() OVER (
+                      PARTITION BY m.stage
+                      ORDER BY (m.priority = 'high') IS TRUE DESC, lower(coalesce(p.name, o.name)), m.id
+                    ) AS rn
+               FROM members m
+               LEFT JOIN people p ON p.id = m.person_id
+               LEFT JOIN orgs po ON po.id = p.org_id
+               LEFT JOIN orgs o ON o.id = m.org_id${groups ? "\n              WHERE m.contact_group = ANY($1::text[])" : ""}
+           ) x
+          WHERE x.rn <= ${BOARD_DOTS_MAX}
+          ORDER BY x.stage, x.rn`,
+        groups ? [groups] : [],
+      );
+      const byStage = new Map<string, { count: number; dots: BoardDot[] }>();
+      for (const x of r.rows) {
+        let s = byStage.get(x.stage);
+        if (!s) byStage.set(x.stage, (s = { count: Number(x.n), dots: [] }));
+        s.dots.push({ memberId: x.mid, personId: x.person_id, name: x.name ?? "", company: x.company ?? null, high: x.high === true });
+      }
+      return stages.rows.map((s): BoardStage => ({
+        key: s.key,
+        label: s.label,
+        ...(byStage.get(s.key) ?? { count: 0, dots: [] }),
+      }));
+    },
+    opts,
+  );
+}

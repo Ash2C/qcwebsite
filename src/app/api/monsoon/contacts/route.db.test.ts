@@ -49,6 +49,21 @@ describe.skipIf(!testDb.available)("GET /api/monsoon/contacts with contact group
     expect(names(explicit)).toEqual(["Zed Rel"]);
   });
 
+  it("board=1 answers the Monsoon view: every stage with its count and dots, in the groups the list would show", async () => {
+    type Board = { board: { key: string; count: number; dots: { name: string }[] }[]; groupFilter: string[] | null; contacts?: unknown };
+    const body = (await (await get("&board=1")).json()) as Board;
+    expect(body.contacts).toBeUndefined();
+    expect(body.board.map((s) => s.key)).toEqual(["uncontacted", "contacted", "engaged", "client", "passed"]);
+    expect(body.board.find((s) => s.key === "engaged")).toMatchObject({ count: 1, dots: [{ name: "Zed Rel" }] });
+    expect(body.groupFilter).toEqual(["relationship"]);
+    // A search typed in the list does not change the board, and a group can be asked for.
+    const searched = (await (await get("&board=1&q=zed")).json()) as Board;
+    expect(searched.board.find((s) => s.key === "engaged")?.count).toBe(1);
+    const all = (await (await get("&board=1&group=all")).json()) as Board;
+    expect(all.board.find((s) => s.key === "engaged")?.count).toBe(3);
+    expect(all.groupFilter).toBeNull();
+  });
+
   it("group=intel lists only intel", async () => {
     const body = (await (await get("&group=intel")).json()) as Body;
     expect(names(body)).toEqual(["Zed Intel"]);

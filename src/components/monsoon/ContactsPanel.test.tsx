@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ContactsPanel, { EMPTY_CONTACTS, type ContactsState } from "./ContactsPanel";
 import * as api from "./api";
 
-vi.mock("./api", () => ({ searchContacts: vi.fn(), loadProfile: vi.fn(), loadImports: vi.fn(), loadImportContacts: vi.fn(), loadTodos: vi.fn(), todoAction: vi.fn() }));
+vi.mock("./api", () => ({ loadBoard: vi.fn(), searchContacts: vi.fn(), loadProfile: vi.fn(), loadImports: vi.fn(), loadImportContacts: vi.fn(), loadTodos: vi.fn(), todoAction: vi.fn() }));
 const m = vi.mocked(api);
 
 const ESTATE = {
@@ -1081,5 +1081,67 @@ describe("Opening on the list kept from last time", () => {
     await advance(0);
     expect(screen.getByText("Sam Lee")).toBeInTheDocument();
     expect(screen.queryByText("Jane Tan")).toBeNull();
+  });
+});
+
+describe("ContactsPanel: the Monsoon view", () => {
+  const BOARD = [
+    { key: "lead", label: "Lead", count: 160, dots: Array.from({ length: 150 }, (_, i) => ({ memberId: `m${i}`, personId: `p${i}`, name: `L ${i}`, company: null, high: false })) },
+    { key: "met", label: "Met", count: 1, dots: [{ memberId: "mm", personId: "pm", name: "Mei Met", company: "Harbour", high: true }] },
+  ];
+  beforeEach(() => {
+    m.searchContacts.mockResolvedValue(hits(SELF));
+    m.loadBoard.mockResolvedValue({ status: 200, body: { board: BOARD, groupFilter: null } } as never);
+    m.loadProfile.mockReturnValue(new Promise(() => {}));
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("the switch swaps the list for the pipeline drawn as dots, and back; the list's own chips step aside", async () => {
+    render(<Harness />);
+    await advance(0);
+    expect(screen.getAllByRole("listitem").length).toBeGreaterThan(0);
+    const toggle = screen.getByRole("button", { name: "Monsoon view" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(toggle);
+    await advance(0);
+    expect(m.loadBoard).toHaveBeenCalledWith("traxo", "default");
+    expect(screen.getByRole("button", { name: "Met, 1 contact" })).toBeInTheDocument();
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "High priority" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Monsoon view" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Monsoon view" }));
+    await advance(0);
+    expect(screen.queryByRole("button", { name: "Met, 1 contact" })).toBeNull();
+    expect(screen.getByRole("button", { name: "High priority" })).toBeInTheDocument();
+  });
+
+  it("a dot opens its contact, and Back returns to the Monsoon view", async () => {
+    render(<Harness />);
+    await advance(0);
+    fireEvent.click(screen.getByRole("button", { name: "Monsoon view" }));
+    await advance(0);
+    fireEvent.click(screen.getByRole("button", { name: "Mei Met" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Mei Met" }));
+    await advance(0);
+    expect(m.loadProfile).toHaveBeenCalledWith("traxo", { personId: "pm" }, expect.any(String));
+    expect(screen.queryByRole("button", { name: "Met, 1 contact" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "‹ Contacts" }));
+    await advance(0);
+    expect(screen.getByRole("button", { name: "Met, 1 contact" })).toBeInTheDocument();
+    expect(m.loadBoard).toHaveBeenCalledTimes(2);
+  });
+
+  it("typing a search shows the list of matches, and the stage's '+ more' shows that stage as a list", async () => {
+    render(<Harness />);
+    await advance(0);
+    fireEvent.click(screen.getByRole("button", { name: "Monsoon view" }));
+    await advance(0);
+    fireEvent.click(screen.getByRole("button", { name: "Lead, 160 contacts" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ 10 more" }));
+    await advance(250);
+    expect(m.searchContacts).toHaveBeenLastCalledWith("traxo", "", expect.objectContaining({ stage: "lead" }));
+    expect(screen.queryByRole("button", { name: "Met, 1 contact" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Monsoon view" })).toHaveAttribute("aria-pressed", "false");
   });
 });

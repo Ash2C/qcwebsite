@@ -1,0 +1,143 @@
+// @vitest-environment jsdom
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import MonsoonView, { forgetBoards } from "./MonsoonView";
+import * as api from "./api";
+
+vi.mock("./api", () => ({ loadBoard: vi.fn() }));
+const m = vi.mocked(api);
+
+const ESTATE = { key: "zeroone", label: "Zero One" } as never;
+const dot = (id: string, name: string, more: object = {}) => ({ memberId: `m-${id}`, personId: `p-${id}`, name, company: null, high: false, ...more });
+const many = (n: number) => Array.from({ length: n }, (_, i) => dot(`u${i}`, `U ${i}`));
+const BOARD = [
+  { key: "uncontacted", label: "Uncontacted", count: 212, dots: many(150) },
+  { key: "contacted", label: "Contacted", count: 0, dots: [] },
+  { key: "engaged", label: "Engaged", count: 2, dots: [dot("a", "Abe High", { high: true, company: "Harbour Capital" }), dot("c", "Cara Low")] },
+  { key: "client", label: "Client", count: 1, dots: [{ memberId: "m-z", personId: null, name: "Zulu Holdings", company: null, high: false }] },
+];
+const ok = (board: unknown = BOARD) => ({ status: 200, body: { board, groupFilter: null } }) as never;
+
+function view(props: Partial<React.ComponentProps<typeof MonsoonView>> = {}) {
+  const handlers = { onOpen: vi.fn(), onShowStage: vi.fn(), onUnauthorized: vi.fn() };
+  const result = render(<MonsoonView estate={ESTATE} group="default" {...handlers} {...props} />);
+  return { ...handlers, ...result };
+}
+const stage = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name},`) });
+
+function memoryStorage() {
+  const kept = new Map<string, string>();
+  return {
+    getItem: (k: string) => kept.get(k) ?? null,
+    setItem: (k: string, v: string) => void kept.set(k, String(v)),
+    removeItem: (k: string) => void kept.delete(k),
+    clear: () => kept.clear(),
+  };
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.stubGlobal("localStorage", memoryStorage());
+  forgetBoards();
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("MonsoonView", () => {
+  it("draws every stage top to bottom with its count; small stages are open, large and empty ones are one line", async () => {
+    m.loadBoard.mockResolvedValue(ok());
+    view();
+    expect(await screen.findByRole("button", { name: "Uncontacted, 212 contacts" })).toHaveAttribute("aria-expanded", "false");
+    expect(m.loadBoard).toHaveBeenCalledWith("zeroone", "default");
+    const names = screen.getAllByRole("button", { expanded: false }).concat(screen.getAllByRole("button", { expanded: true }));
+    expect(names).toHaveLength(4);
+    expect(stage("Contacted")).toHaveAttribute("aria-expanded", "false");
+    expect(stage("Engaged")).toHaveAttribute("aria-expanded", "true");
+    expect(stage("Client")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Abe High" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "U 0" })).toBeNull();
+  });
+
+  it("a tap on a dot names the contact; Open opens them (a person by id, a company by its pipeline entry)", async () => {
+    const user = userEvent.setup();
+    m.loadBoard.mockResolvedValue(ok());
+    const { onOpen } = view();
+    await user.click(await screen.findByRole("button", { name: "Abe High" }));
+    expect(screen.getByText("Abe High · Harbour Capital")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open Abe High" }));
+    expect(onOpen).toHaveBeenCalledWith({ personId: "p-a" });
+    await user.click(screen.getByRole("button", { name: "Zulu Holdings" }));
+    await user.click(screen.getByRole("button", { name: "Open Zulu Holdings" }));
+    expect(onOpen).toHaveBeenLastCalledWith({ memberId: "m-z" });
+  });
+
+  it("a stage opens and closes on a tap, and the choice is kept for next time", async () => {
+    const user = userEvent.setup();
+    m.loadBoard.mockResolvedValue(ok());
+    const first = view();
+    await user.click(await screen.findByRole("button", { name: "Engaged, 2 contacts" }));
+    expect(screen.queryByRole("button", { name: "Abe High" })).toBeNull();
+    await user.click(stage("Uncontacted"));
+    expect(screen.getByRole("button", { name: "U 0" })).toBeInTheDocument();
+    first.unmount();
+    view();
+    expect(await screen.findByRole("button", { name: "U 0" })).toBeInTheDocument();
+    expect(stage("Engaged")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("an open stage with more contacts than dots offers the rest as the list for that stage", async () => {
+    const user = userEvent.setup();
+    m.loadBoard.mockResolvedValue(ok());
+    const { onShowStage } = view();
+    await user.click(await screen.findByRole("button", { name: "Uncontacted, 212 contacts" }));
+    await user.click(screen.getByRole("button", { name: "+ 62 more" }));
+    expect(onShowStage).toHaveBeenCalledWith("uncontacted");
+  });
+
+  it("marks high-priority dots", async () => {
+    m.loadBoard.mockResolvedValue(ok());
+    view();
+    const high = await screen.findByRole("button", { name: "Abe High" });
+    expect(high.querySelector("[data-high]")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Cara Low" }).querySelector("[data-high]")).toBeNull();
+  });
+
+  it("a contact that changed stage since the last look drops into its new stage", async () => {
+    m.loadBoard.mockResolvedValue(ok());
+    const first = view();
+    await screen.findByRole("button", { name: "Cara Low" });
+    first.unmount();
+    const moved = BOARD.map((s) =>
+      s.key === "engaged" ? { ...s, count: 1, dots: [s.dots[0]] } : s.key === "client" ? { ...s, count: 2, dots: [...s.dots, dot("c", "Cara Low")] } : s,
+    );
+    m.loadBoard.mockResolvedValue(ok(moved));
+    view();
+    const cara = await screen.findByRole("button", { name: "Cara Low" });
+    expect(within(stage("Client").parentElement as HTMLElement).getByRole("button", { name: "Cara Low" })).toBe(cara);
+    expect(cara).toHaveAttribute("data-dropped");
+    expect(screen.getByRole("button", { name: "Abe High" })).not.toHaveAttribute("data-dropped");
+  });
+
+  it("says so when the board cannot be read, and Retry reads it again", async () => {
+    const user = userEvent.setup();
+    m.loadBoard.mockResolvedValueOnce({ status: 502, body: { error: "x" } } as never).mockResolvedValue(ok());
+    view();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not reach the server");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: "Abe High" })).toBeInTheDocument();
+  });
+
+  it("signs out on 401, and reads again for another group", async () => {
+    m.loadBoard.mockResolvedValue({ status: 401, body: { error: "x" } } as never);
+    const { onUnauthorized, rerender } = view();
+    await waitFor(() => expect(onUnauthorized).toHaveBeenCalled());
+    m.loadBoard.mockResolvedValue(ok());
+    rerender(<MonsoonView estate={ESTATE} group="all" onOpen={vi.fn()} onShowStage={vi.fn()} onUnauthorized={vi.fn()} />);
+    await waitFor(() => expect(m.loadBoard).toHaveBeenLastCalledWith("zeroone", "all"));
+  });
+});
