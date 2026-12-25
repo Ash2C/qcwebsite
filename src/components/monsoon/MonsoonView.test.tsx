@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MonsoonView, { forgetBoards } from "./MonsoonView";
@@ -53,7 +53,7 @@ describe("MonsoonView", () => {
     m.loadBoard.mockResolvedValue(ok());
     view();
     expect(await screen.findByRole("button", { name: "Uncontacted, 212 contacts" })).toHaveAttribute("aria-expanded", "false");
-    expect(m.loadBoard).toHaveBeenCalledWith("zeroone", "default");
+    expect(m.loadBoard).toHaveBeenCalledWith("zeroone", "default", undefined);
     const names = screen.getAllByRole("button", { expanded: false }).concat(screen.getAllByRole("button", { expanded: true }));
     expect(names).toHaveLength(4);
     expect(stage("Contacted")).toHaveAttribute("aria-expanded", "false");
@@ -123,6 +123,30 @@ describe("MonsoonView", () => {
     expect(screen.getByRole("button", { name: "Abe High" })).not.toHaveAttribute("data-dropped");
   });
 
+  it("a swipe to the left opens the picked contact; with no dot picked it does nothing", async () => {
+    const user = userEvent.setup();
+    m.loadBoard.mockResolvedValue(ok());
+    const { onOpen } = view();
+    const board = await screen.findByRole("region", { name: "Monsoon view" });
+    const swipeLeft = () => {
+      fireEvent.touchStart(board, { touches: [{ clientX: 300, clientY: 200 }] });
+      fireEvent.touchEnd(board, { changedTouches: [{ clientX: 100, clientY: 205 }] });
+    };
+    swipeLeft();
+    expect(onOpen).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Cara Low" }));
+    swipeLeft();
+    expect(onOpen).toHaveBeenCalledWith({ personId: "p-c" });
+  });
+
+  it("asks for one role's contacts when a prospect type is chosen, and slides in when come back to", async () => {
+    m.loadBoard.mockResolvedValue(ok());
+    view({ role: "lp_prospect", slideIn: true });
+    const board = await screen.findByRole("region", { name: "Monsoon view" });
+    expect(m.loadBoard).toHaveBeenCalledWith("zeroone", "default", "lp_prospect");
+    expect(board.className).toContain("animate-ms-in-left");
+  });
+
   it("says so when the board cannot be read, and Retry reads it again", async () => {
     const user = userEvent.setup();
     m.loadBoard.mockResolvedValueOnce({ status: 502, body: { error: "x" } } as never).mockResolvedValue(ok());
@@ -138,6 +162,6 @@ describe("MonsoonView", () => {
     await waitFor(() => expect(onUnauthorized).toHaveBeenCalled());
     m.loadBoard.mockResolvedValue(ok());
     rerender(<MonsoonView estate={ESTATE} group="all" onOpen={vi.fn()} onShowStage={vi.fn()} onUnauthorized={vi.fn()} />);
-    await waitFor(() => expect(m.loadBoard).toHaveBeenLastCalledWith("zeroone", "all"));
+    await waitFor(() => expect(m.loadBoard).toHaveBeenLastCalledWith("zeroone", "all", undefined));
   });
 });

@@ -8,14 +8,14 @@ const testDb = makeTestDb("sift_board");
 // The Monsoon view: every stage in pipeline order, with how many contacts it holds and a dot each.
 describe.skipIf(!testDb.available)("the Monsoon view's board (real Postgres)", () => {
   let db: Client;
-  const person = async (name: string, stage: string, more: { priority?: string; group?: string; org?: string } = {}) => {
+  const person = async (name: string, stage: string, more: { priority?: string; group?: string; org?: string; role?: string } = {}) => {
     const orgId = more.org
       ? (await db.query("INSERT INTO orgs (name, name_key, source) VALUES ($1, lower($1), 'seed') RETURNING id", [more.org])).rows[0].id
       : null;
     const id = (await db.query("INSERT INTO people (name, name_key, org_id, source) VALUES ($1, lower($1), $2, 'seed') RETURNING id", [name, orgId])).rows[0].id;
     await db.query(
-      "INSERT INTO members (person_id, role, stage, priority, contact_group, source) VALUES ($1, 'investor', $2, $3, $4, 'seed')",
-      [id, stage, more.priority ?? null, more.group ?? "relationship"],
+      "INSERT INTO members (person_id, role, stage, priority, contact_group, source) VALUES ($1, $5, $2, $3, $4, 'seed')",
+      [id, stage, more.priority ?? null, more.group ?? "relationship", more.role ?? "investor"],
     );
     return id as string;
   };
@@ -23,7 +23,7 @@ describe.skipIf(!testDb.available)("the Monsoon view's board (real Postgres)", (
   beforeAll(async () => {
     await testDb.reset();
     db = await testDb.connect();
-    await person("Cara Low", "engaged");
+    await person("Cara Low", "engaged", { role: "introducer" });
     await person("Abe High", "engaged", { priority: "high", org: "Harbour Capital" });
     await person("Bea Intel", "engaged", { group: "intel" });
     await person("Dan Met", "client");
@@ -71,6 +71,13 @@ describe.skipIf(!testDb.available)("the Monsoon view's board (real Postgres)", (
     expect(un?.count).toBe(BOARD_DOTS_MAX + 20);
     expect(un?.dots).toHaveLength(BOARD_DOTS_MAX);
     expect(un?.dots[0]).toMatchObject({ name: "U 170", high: true });
+  });
+
+  it("keeps only the contacts of the role asked for, and counts only those", async () => {
+    const board = await listBoard(db, { role: "introducer" });
+    expect(board.find((s) => s.key === "engaged")).toMatchObject({ count: 1, dots: [{ name: "Cara Low" }] });
+    expect(board.find((s) => s.key === "uncontacted")).toMatchObject({ count: 0, dots: [] });
+    expect((await listBoard(db, { role: "investor", groups: ["relationship"] })).find((s) => s.key === "engaged")?.dots.map((d) => d.name)).toEqual(["Abe High"]);
   });
 
   it("keeps only the groups asked for", async () => {

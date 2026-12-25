@@ -310,9 +310,10 @@ export const BOARD_DOTS_MAX = 150;
 /**
  * The pipeline as the Monsoon view draws it: every stage in pipeline order (empty ones too), each
  * with its count and its contacts, high priority first and then by name, up to BOARD_DOTS_MAX a
- * stage. `groups` keeps only those groups (ignored below schema version 3).
+ * stage. `groups` keeps only those groups (ignored below schema version 3); `role` keeps only the
+ * contacts of that role (the prospect type).
  */
-export async function listBoard(db: ClientBase, o: { groups?: ContactGroup[] }, opts?: QueryOptions): Promise<BoardStage[]> {
+export async function listBoard(db: ClientBase, o: { groups?: ContactGroup[]; role?: string }, opts?: QueryOptions): Promise<BoardStage[]> {
   // Before the read-only transaction: the groups do not exist below schema version 3.
   const ready = await groupsReady(db);
   const groups = ready ? o.groups : undefined;
@@ -334,11 +335,12 @@ export async function listBoard(db: ClientBase, o: { groups?: ContactGroup[] }, 
                FROM members m
                LEFT JOIN people p ON p.id = m.person_id
                LEFT JOIN orgs po ON po.id = p.org_id
-               LEFT JOIN orgs o ON o.id = m.org_id${groups ? "\n              WHERE m.contact_group = ANY($1::text[])" : ""}
+               LEFT JOIN orgs o ON o.id = m.org_id
+              WHERE ($1::text IS NULL OR m.role = $1)${groups ? "\n                AND m.contact_group = ANY($2::text[])" : ""}
            ) x
           WHERE x.rn <= ${BOARD_DOTS_MAX}
           ORDER BY x.stage, x.rn`,
-        groups ? [groups] : [],
+        groups ? [o.role ?? null, groups] : [o.role ?? null],
       );
       const byStage = new Map<string, { count: number; dots: BoardDot[] }>();
       for (const x of r.rows) {

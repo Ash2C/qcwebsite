@@ -301,9 +301,10 @@ export type ContactsReply = { contacts: SiftHit[]; total?: number; groupFilter?:
 export type BoardReply = { board: BoardStage[]; groupFilter?: ContactGroup[] | null; allShown?: boolean };
 
 /** The Monsoon view: every stage of the pipeline with its count and a dot for each contact. */
-export async function loadBoard(estate: string, group?: GroupChoice): Promise<ApiResult<BoardReply | { error: string }>> {
+export async function loadBoard(estate: string, group?: GroupChoice, role?: string): Promise<ApiResult<BoardReply | { error: string }>> {
   const params = new URLSearchParams({ estate, board: "1" });
   if (group && group !== "default") params.set("group", group);
+  if (role) params.set("role", role);
   return parse(await request(`/api/monsoon/contacts?${params}`, { cache: "no-store" }, TIMEOUT_MS.quick));
 }
 

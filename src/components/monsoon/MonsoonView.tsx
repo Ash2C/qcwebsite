@@ -6,6 +6,7 @@ import { loadBoard, type EstateInfo, type GroupChoice } from "./api";
 import type { ContactTarget } from "./ContactsPanel";
 import MonsoonLoader from "./MonsoonLoader";
 import { card, secondaryButton } from "./styles";
+import { useSwipe } from "./useSwipe";
 
 const FAILURE = "Could not reach the server. Check signal and try again.";
 /** A stage with this many contacts or fewer starts open; a larger one starts as one line. */
@@ -50,6 +51,8 @@ const targetOfDot = (d: BoardDot): ContactTarget => (d.personId ? { personId: d.
 export default function MonsoonView({
   estate,
   group,
+  role,
+  slideIn,
   onOpen,
   onShowStage,
   onUnauthorized,
@@ -57,6 +60,10 @@ export default function MonsoonView({
 }: {
   estate: EstateInfo;
   group: GroupChoice;
+  /** Only the contacts of this role (the prospect type); absent or empty for every role. */
+  role?: string;
+  /** True when the view is come back to from a contact: it slides in from the left. */
+  slideIn?: boolean;
   onOpen(target: ContactTarget): void;
   /** Shows the list of everyone in that stage (a stage holds more contacts than it has dots). */
   onShowStage(stage: string): void;
@@ -75,13 +82,13 @@ export default function MonsoonView({
   useEffect(() => {
     let live = true;
     setFailed(false);
-    loadBoard(estate.key, group).then(
+    loadBoard(estate.key, group, role || undefined).then(
       (res) => {
         if (!live) return;
         if (res.status === 401) return unauthorizedRef.current();
         if (res.status === 200 && res.body && "board" in res.body) {
           const board = res.body.board;
-          const seenKey = `${estate.key}|${group}`;
+          const seenKey = `${estate.key}|${group}|${role ?? ""}`;
           const before = lastSeen.get(seenKey);
           const now = new Map<string, string>();
           const moved = new Set<string>();
@@ -106,7 +113,11 @@ export default function MonsoonView({
     return () => {
       live = false;
     };
-  }, [estate.key, group, tick, reloadSignal]);
+  }, [estate.key, group, role, tick, reloadSignal]);
+
+  // A swipe to the left opens the contact whose dot is picked, as the Open button does.
+  const pickedDot = picked === null ? null : (stages?.flatMap((s) => s.dots).find((d) => d.memberId === picked) ?? null);
+  const swipe = useSwipe({ onLeft: pickedDot ? () => onOpen(targetOfDot(pickedDot)) : undefined });
 
   if (failed) {
     return (
@@ -139,7 +150,11 @@ export default function MonsoonView({
   };
 
   return (
-    <section aria-label="Monsoon view" className={`${card} divide-y divide-black/5 overflow-hidden dark:divide-white/10`}>
+    <section
+      aria-label="Monsoon view"
+      {...swipe}
+      className={`${card} divide-y divide-black/5 overflow-hidden dark:divide-white/10 ${slideIn ? "motion-safe:animate-ms-in-left" : ""}`}
+    >
       {stages.map((s) => {
         const open = isOpen(s);
         const chosen = open ? (s.dots.find((d) => d.memberId === picked) ?? null) : null;

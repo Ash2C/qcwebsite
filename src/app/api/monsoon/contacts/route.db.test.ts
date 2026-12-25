@@ -62,6 +62,10 @@ describe.skipIf(!testDb.available)("GET /api/monsoon/contacts with contact group
     const all = (await (await get("&board=1&group=all")).json()) as Board;
     expect(all.board.find((s) => s.key === "engaged")?.count).toBe(3);
     expect(all.groupFilter).toBeNull();
+    const investors = (await (await get("&board=1&group=all&role=investor")).json()) as Board;
+    expect(investors.board.find((s) => s.key === "engaged")?.count).toBe(3);
+    const none = (await (await get("&board=1&group=all&role=introducer")).json()) as Board;
+    expect(none.board.find((s) => s.key === "engaged")?.count).toBe(0);
   });
 
   it("group=intel lists only intel", async () => {

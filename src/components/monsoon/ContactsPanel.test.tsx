@@ -1105,7 +1105,7 @@ describe("ContactsPanel: the Monsoon view", () => {
     expect(toggle).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(toggle);
     await advance(0);
-    expect(m.loadBoard).toHaveBeenCalledWith("traxo", "default");
+    expect(m.loadBoard).toHaveBeenCalledWith("traxo", "default", undefined);
     expect(screen.getByRole("button", { name: "Met, 1 contact" })).toBeInTheDocument();
     expect(screen.queryAllByRole("listitem")).toHaveLength(0);
     expect(screen.queryByRole("button", { name: "High priority" })).toBeNull();
@@ -1130,6 +1130,51 @@ describe("ContactsPanel: the Monsoon view", () => {
     await advance(0);
     expect(screen.getByRole("button", { name: "Met, 1 contact" })).toBeInTheDocument();
     expect(m.loadBoard).toHaveBeenCalledTimes(2);
+  });
+
+  it("a swipe to the right on the contact goes back to the Monsoon view, which slides in", async () => {
+    const { container } = render(<Harness />);
+    await advance(0);
+    fireEvent.click(screen.getByRole("button", { name: "Monsoon view" }));
+    await advance(0);
+    expect(screen.getByRole("region", { name: "Monsoon view" }).className).not.toContain("animate-ms-in-left");
+    fireEvent.click(screen.getByRole("button", { name: "Mei Met" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Mei Met" }));
+    await advance(0);
+    expect(container.querySelector(".motion-safe\\:animate-ms-in-right")).not.toBeNull();
+    const back = screen.getByRole("button", { name: "‹ Contacts" });
+    fireEvent.touchStart(back, { touches: [{ clientX: 30, clientY: 300 }] });
+    fireEvent.touchEnd(back, { changedTouches: [{ clientX: 230, clientY: 310 }] });
+    await advance(0);
+    expect(screen.getByRole("region", { name: "Monsoon view" }).className).toContain("animate-ms-in-left");
+  });
+
+  it("a swipe to the right goes back to the list too, with no slide", async () => {
+    render(<Harness />);
+    await advance(0);
+    fireEvent.click(screen.getAllByRole("listitem")[0].querySelector("button") as HTMLElement);
+    await advance(0);
+    const back = screen.getByRole("button", { name: "‹ Contacts" });
+    fireEvent.touchStart(back, { touches: [{ clientX: 30, clientY: 300 }] });
+    fireEvent.touchEnd(back, { changedTouches: [{ clientX: 230, clientY: 310 }] });
+    await advance(0);
+    expect(screen.getAllByRole("listitem").length).toBeGreaterThan(0);
+  });
+
+  it("the Type chip keeps one prospect type's contacts; the Group chip is not shown on the Monsoon view", async () => {
+    const TWO = { ...ESTATE, roles: [...ESTATE.roles, { key: "introducer", label: "Introducer" }] };
+    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [SELF], total: 1, groupFilter: ["relationship"] } } as never);
+    render(<Harness estate={TWO} />);
+    await advance(0);
+    expect(screen.getByRole("combobox", { name: "Group" })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Type" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Monsoon view" }));
+    await advance(0);
+    expect(screen.queryByRole("combobox", { name: "Group" })).toBeNull();
+    fireEvent.change(screen.getByRole("combobox", { name: "Type" }), { target: { value: "introducer" } });
+    await advance(0);
+    expect(m.loadBoard).toHaveBeenLastCalledWith("traxo", "default", "introducer");
+    expect(screen.getAllByText("Introducer")).toHaveLength(2); // the chip and its option
   });
 
   it("typing a search shows the list of matches, and the stage's '+ more' shows that stage as a list", async () => {

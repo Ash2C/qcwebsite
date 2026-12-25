@@ -7,6 +7,7 @@ import type { ImportInfo, SiftHit, Sort, StageInfo } from "@/lib/monsoon/sift";
 import AskList from "./AskList";
 import MonsoonLoader from "./MonsoonLoader";
 import MonsoonView from "./MonsoonView";
+import { useSwipe } from "./useSwipe";
 import { readKeptContacts, storeKeptContacts } from "./listCache";
 import { loadImportContacts, loadImports, searchContacts, type ContactsReply, type EstateInfo, type GroupChoice, type Sift, type Todo } from "./api";
 import type { AskViewing } from "./AskPanel";
@@ -37,6 +38,8 @@ export type ContactsState = {
   importLabel?: string | null;
   /** The Monsoon view (the pipeline drawn as dots, stage by stage) in place of the list; absent for the list. */
   view?: "list" | "monsoon";
+  /** The Monsoon view shows only the contacts of this role (the prospect type); absent or null for every role. */
+  viewRole?: string | null;
   /** Desktop layout: the contacts an Ask answer listed, shown in place of the search list; absent or null for none. */
   askList?: { title: string; contacts: ShownContact[] } | null;
 };
@@ -323,6 +326,16 @@ export default function ContactsPanel({
   // The empty list says what was asked for: "No high-priority contacts in Lead match ...".
   const none = `No ${high ? "high-priority " : ""}contacts${stageName ? ` in ${stageName}` : ""}`;
 
+  // How the screen was arrived at, for the slide: a contact opened from the Monsoon view comes in from
+  // the right, and going back to the view brings it in from the left.
+  const arrived = useRef<"opened" | "back" | null>(null);
+  const goBack = () => {
+    arrived.current = state.view === "monsoon" && arrived.current === "opened" ? "back" : null;
+    onChange((s) => withOpen(s, null));
+  };
+  // A swipe to the right on a contact goes back, as the Contacts button does.
+  const backSwipe = useSwipe({ onRight: goBack });
+
   const rows = estateChanged ? [] : hits;
   if (state.open && !estateChanged) {
     const open = state.open;
@@ -335,12 +348,14 @@ export default function ContactsPanel({
       return t ? () => onChange((s) => withOpen(s, t)) : undefined;
     };
     return (
+      <div {...backSwipe} className={arrived.current === "opened" ? "-mx-1 overflow-x-clip px-1" : undefined}>
+      <div className={arrived.current === "opened" ? "motion-safe:animate-ms-in-right" : undefined}>
       <ProfileView
         key={targetKey(open)}
         step={at >= 0 ? { prev: stepTo(at - 1), next: stepTo(at + 1) } : undefined}
         estate={estate}
         target={open}
-        onBack={() => onChange((s) => withOpen(s, null))}
+        onBack={goBack}
         onOpen={(target) => onChange((s) => withOpen(s, target))}
         onUnauthorized={onUnauthorized}
         onLoadFailed={() => onChange((s) => (s.autoResearch ? { ...s, autoResearch: false } : s))}
@@ -365,6 +380,8 @@ export default function ContactsPanel({
           />
         )}
       />
+      </div>
+      </div>
     );
   }
 
@@ -384,6 +401,8 @@ export default function ContactsPanel({
 
   // The Monsoon view takes the list's place; a search or an import list is always the list.
   const boardOn = state.view === "monsoon" && !searching && !importing;
+  // The role asked for, if this CRM still has it.
+  const viewRole = estate.roles.some((r) => r.key === state.viewRole) ? (state.viewRole as string) : "";
 
   return (
     <div className="flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
@@ -428,11 +447,30 @@ export default function ContactsPanel({
         <button
           type="button"
           aria-pressed={state.view === "monsoon"}
-          onClick={() => onChange((s) => ({ ...s, view: s.view === "monsoon" ? "list" : "monsoon", query: "", importLabel: null }))}
+          onClick={() => {
+            arrived.current = null;
+            onChange((s) => ({ ...s, view: s.view === "monsoon" ? "list" : "monsoon", query: "", importLabel: null }));
+          }}
           className={chip(state.view === "monsoon")}
         >
           Monsoon view
         </button>
+        {boardOn && estate.roles.length > 1 ? (
+          <SelectChip
+            label="Type"
+            on={viewRole !== ""}
+            text={viewRole === "" ? "Type" : (estate.roles.find((r) => r.key === viewRole)?.label ?? "Type")}
+            value={viewRole}
+            onPick={(v) => onChange((s) => ({ ...s, viewRole: v === "" ? null : v }))}
+          >
+            <option value="">All types</option>
+            {estate.roles.map((r) => (
+              <option key={r.key} value={r.key}>
+                {r.label}
+              </option>
+            ))}
+          </SelectChip>
+        ) : null}
         {boardOn ? null : (
         <>
         <button
@@ -481,7 +519,7 @@ export default function ContactsPanel({
             ))}
           </SelectChip>
         ) : null}
-        {grouped || group !== "default" ? (
+        {!boardOn && (grouped || group !== "default") ? (
           <SelectChip
             label="Group"
             on={group !== "default"}
@@ -531,7 +569,12 @@ export default function ContactsPanel({
         <MonsoonView
           estate={estate}
           group={group}
-          onOpen={(target) => onChange((s) => withOpen(s, target))}
+          role={viewRole}
+          slideIn={arrived.current === "back"}
+          onOpen={(target) => {
+            arrived.current = "opened";
+            onChange((s) => withOpen(s, target));
+          }}
           onShowStage={(key) => onChange((s) => ({ ...s, view: "list", stage: key }))}
           onUnauthorized={onUnauthorized}
           reloadSignal={reloadSignal}
