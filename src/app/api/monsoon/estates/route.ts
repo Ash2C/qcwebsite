@@ -15,6 +15,10 @@ async function get(request: Request) {
   if (!auth.ok) return auth.response;
   const { account } = auth;
 
+  // The chip's starting state, asked for alongside the CRMs (the accounts database is the far one).
+  // A failed lookup leaves it out; the app then shows no chip state.
+  const claudeAsked = loadClaudeKeyState(account).catch(() => null);
+
   const estates = await Promise.all(
     account.pipelines.map(async (pipeline) => {
       const base = { key: pipeline.key, label: pipeline.label, defaultRole: pipeline.defaultRole };
@@ -40,8 +44,7 @@ async function get(request: Request) {
     }),
   );
 
-  // The chip's starting state. A failed lookup leaves it out; the app then shows no chip state.
-  const claude = await loadClaudeKeyState(account).catch(() => null);
+  const claude = await claudeAsked;
 
   return NextResponse.json({
     estates,

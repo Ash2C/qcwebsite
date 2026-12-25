@@ -4,7 +4,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { claudeFailure, type ClaudeFailure } from "../claude-failure";
 import type { Account } from "./account";
 import { decryptSecret, encryptSecret } from "./crypto";
-import { evictCustomer, withAccountsDb, type ClaudeStatus } from "./store";
+import { evictCustomer, withAccountsDb, withAccountsQuick, type ClaudeStatus } from "./store";
 import { loadTrialState, type TrialState } from "./trial";
 
 export type ClaudeKeyState = {
@@ -37,7 +37,8 @@ const iso = (d: unknown): string | null => (d instanceof Date ? d.toISOString() 
 
 /** Read fresh from the accounts database (never the 60-second cache). */
 export async function loadClaudeKeyState(account: Pick<Account, "customer" | "person">): Promise<ClaudeKeyState> {
-  const { row, trial } = await withAccountsDb(async (db) => {
+  // Plain reads, no transaction: the kept connection is safe to use.
+  const { row, trial } = await withAccountsQuick(async (db) => {
     const r = await db.query(
       `SELECT c.claude_key_enc, c.claude_status, c.claude_checked_at, c.claude_key_set_at, c.key_person_id,
               (SELECT display_name FROM people s WHERE s.id = c.claude_key_set_by) AS set_by,

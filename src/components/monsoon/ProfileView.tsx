@@ -5,6 +5,7 @@ import type { Profile } from "@/lib/monsoon/contacts";
 import { actionLabel } from "@/lib/monsoon/rules";
 import MonsoonLoader from "./MonsoonLoader";
 import { loadProfile, type EstateInfo, type Todo } from "./api";
+import { dropKeptProfile, readKeptProfile, storeKeptProfile } from "./listCache";
 import ProfileTodos from "./ProfileTodos";
 import { localDate } from "./AskPanel";
 import type { ContactTarget } from "./ContactsPanel";
@@ -237,7 +238,9 @@ export default function ProfileView({
   const [moveError, setMoveError] = useState<string | null>(null);
   const [moveDone, setMoveDone] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
-  const [profile, setProfile] = useState<Profile | null>(null);
+  // The page kept in this browser from the last time this contact was open shows at once; the read
+  // below replaces it.
+  const [profile, setProfile] = useState<Profile | null>(() => readKeptProfile(estate.key, target));
   const [tick, setTick] = useState(0);
   const reload = useCallback(() => setTick((n) => n + 1), []);
   const unauthorizedRef = useRef(onUnauthorized);
@@ -274,10 +277,12 @@ export default function ProfileView({
         }
         if (res.status === 404) {
           loadFailedRef.current?.();
+          dropKeptProfile(estate.key, { memberId, personId, orgId });
           setProfile(null);
           return setPhase("missing");
         }
         if (res.status === 200 && "profile" in res.body) {
+          storeKeptProfile(estate.key, { memberId, personId, orgId }, res.body.profile);
           setProfile(res.body.profile);
           return setPhase("ready");
         }

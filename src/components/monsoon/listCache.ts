@@ -2,6 +2,7 @@
 // can show them the moment they open. The fresh answer always follows and replaces them. Unlike
 // bootCache this does hold contact names and to-dos, which the user agreed to keep on the phone; it
 // is dropped whenever the passcode screen shows. Bump the key when the shape of a row changes.
+import type { Profile } from "@/lib/monsoon/contacts";
 import type { ContactsReply, Nudges, Todo } from "./api";
 
 const KEY = "monsoon.kept.v1";
@@ -61,8 +62,65 @@ export function storeKeptContacts(estate: string, reply: ContactsReply): void {
   change(estate, (kept) => ({ ...kept, contacts: { contacts, total, groupFilter, allShown } }));
 }
 
+// --- contact pages -------------------------------------------------------------------------------
+// Every contact page that was opened is kept too, newest first, so going back to one (or browsing
+// between contacts seen before) shows it at once. The oldest go when there are too many.
+
+const PROFILES_KEY = "monsoon.kept.profiles.v1";
+const MAX_PROFILES = 150;
+const MAX_PROFILE_CHARS = 2_500_000;
+
+export type ProfileTarget = { memberId?: string; personId?: string; orgId?: string };
+type KeptProfile = { id: string; profile: Profile };
+
+const profileId = (estate: string, t: ProfileTarget) => `${estate}|${t.memberId ?? ""}|${t.personId ?? ""}|${t.orgId ?? ""}`;
+
+function readProfiles(): KeptProfile[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(PROFILES_KEY) ?? "null");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((e): e is KeptProfile => isObj(e) && typeof e.id === "string" && isObj(e.profile));
+  } catch {
+    return [];
+  }
+}
+
+function writeProfiles(list: KeptProfile[]): void {
+  try {
+    let kept = list.slice(0, MAX_PROFILES);
+    let text = JSON.stringify(kept);
+    // Too large: the oldest half goes, until it fits.
+    while (text.length > MAX_PROFILE_CHARS && kept.length > 0) {
+      kept = kept.slice(0, Math.floor(kept.length / 2));
+      text = JSON.stringify(kept);
+    }
+    localStorage.setItem(PROFILES_KEY, text);
+  } catch {
+    // Private mode or full storage: the page just opens the slower way next time.
+  }
+}
+
+/** The kept page of one contact, or null. */
+export function readKeptProfile(estate: string, target: ProfileTarget): Profile | null {
+  const id = profileId(estate, target);
+  return readProfiles().find((e) => e.id === id)?.profile ?? null;
+}
+
+export function storeKeptProfile(estate: string, target: ProfileTarget, profile: Profile): void {
+  const id = profileId(estate, target);
+  writeProfiles([{ id, profile }, ...readProfiles().filter((e) => e.id !== id)]);
+}
+
+/** A contact that is gone is not shown again. */
+export function dropKeptProfile(estate: string, target: ProfileTarget): void {
+  const id = profileId(estate, target);
+  const all = readProfiles();
+  if (all.some((e) => e.id === id)) writeProfiles(all.filter((e) => e.id !== id));
+}
+
 export function clearKept(): void {
   try {
+    localStorage.removeItem(PROFILES_KEY);
     localStorage.removeItem(KEY);
   } catch {
     // nothing stored, nothing to drop

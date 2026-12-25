@@ -555,3 +555,56 @@ describe("ProfileView group", () => {
     expect(screen.queryByText(/Engaging with you/)).toBeNull();
   });
 });
+
+describe("ProfileView: opening on the page kept from last time", () => {
+  function memoryStorage() {
+    const data = new Map<string, string>();
+    return {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, String(v)),
+      removeItem: (k: string) => void data.delete(k),
+      clear: () => data.clear(),
+    };
+  }
+  beforeEach(() => {
+    vi.stubGlobal("localStorage", memoryStorage());
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  const KEY = "monsoon.kept.profiles.v1";
+
+  it("shows the kept page before the server has answered, then the fresh one", async () => {
+    localStorage.setItem(KEY, JSON.stringify([{ id: "traxo||p1|", profile: { ...BASE, title: "Associate" } }]));
+    let answer: (v: never) => void = () => {};
+    m.loadProfile.mockReturnValue(new Promise((resolve) => (answer = resolve)) as never);
+    view();
+    await flush();
+    expect(screen.getByText("Jane Tan")).toBeInTheDocument();
+    expect(screen.getByText(/Associate/)).toBeInTheDocument();
+    expect(screen.queryByText("Loading…")).toBeNull();
+    await act(async () => answer(profile({ title: "Managing Partner" })));
+    expect(screen.getByText(/Managing Partner/)).toBeInTheDocument();
+    expect(screen.queryByText(/Associate/)).toBeNull();
+  });
+
+  it("keeps the page the server answers with, and drops one that is no longer on file", async () => {
+    m.loadProfile.mockResolvedValue(profile());
+    view();
+    await flush();
+    expect(JSON.parse(localStorage.getItem(KEY)!)[0]).toMatchObject({ id: "traxo||p1|", profile: { name: "Jane Tan" } });
+    cleanup();
+    m.loadProfile.mockResolvedValue({ status: 404, body: { error: "not found" } } as never);
+    view();
+    await flush();
+    expect(screen.getByText("That contact is no longer on file.")).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual([]);
+  });
+
+  it("with nothing kept, shows Loading as before", async () => {
+    m.loadProfile.mockReturnValue(new Promise(() => {}) as never);
+    view();
+    await flush();
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
+  });
+});

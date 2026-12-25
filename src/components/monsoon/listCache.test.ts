@@ -1,6 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearKept, readKeptContacts, readKeptTodos, storeKeptContacts, storeKeptTodos } from "./listCache";
+import {
+  clearKept,
+  dropKeptProfile,
+  readKeptContacts,
+  readKeptProfile,
+  readKeptTodos,
+  storeKeptContacts,
+  storeKeptProfile,
+  storeKeptTodos,
+} from "./listCache";
 
 const KEY = "monsoon.kept.v1";
 
@@ -139,5 +148,48 @@ describe("listCache", () => {
     const big = { contacts: [{ name: "x".repeat(1_600_000) }] } as never;
     storeKeptContacts("traxo", big);
     expect(readKeptContacts("traxo")).toBeNull();
+  });
+});
+
+describe("listCache: contact pages", () => {
+  const page = (name: string) => ({ kind: "person", personId: "p1", name }) as never;
+
+  it("round-trips a contact page under its CRM and contact", () => {
+    expect(readKeptProfile("traxo", { personId: "p1" })).toBeNull();
+    storeKeptProfile("traxo", { personId: "p1" }, page("Jane Tan"));
+    expect(readKeptProfile("traxo", { personId: "p1" })).toEqual(page("Jane Tan"));
+    expect(readKeptProfile("zeroone", { personId: "p1" })).toBeNull();
+    expect(readKeptProfile("traxo", { memberId: "p1" })).toBeNull();
+  });
+
+  it("a newer page of the same contact replaces the older one", () => {
+    storeKeptProfile("traxo", { personId: "p1" }, page("Jane Tan"));
+    storeKeptProfile("traxo", { personId: "p1" }, page("Jane Tan-Lee"));
+    expect(readKeptProfile("traxo", { personId: "p1" })).toEqual(page("Jane Tan-Lee"));
+    expect(JSON.parse(localStorage.getItem("monsoon.kept.profiles.v1")!)).toHaveLength(1);
+  });
+
+  it("keeps the newest pages and lets the oldest go", () => {
+    for (let i = 0; i < 160; i++) storeKeptProfile("traxo", { personId: `p${i}` }, page(`Contact ${i}`));
+    expect(readKeptProfile("traxo", { personId: "p159" })).not.toBeNull();
+    expect(readKeptProfile("traxo", { personId: "p0" })).toBeNull();
+    expect(JSON.parse(localStorage.getItem("monsoon.kept.profiles.v1")!)).toHaveLength(150);
+  });
+
+  it("drops one contact's page, and clearKept drops them all", () => {
+    storeKeptProfile("traxo", { personId: "p1" }, page("Jane Tan"));
+    storeKeptProfile("traxo", { personId: "p2" }, page("Raj Rao"));
+    dropKeptProfile("traxo", { personId: "p1" });
+    expect(readKeptProfile("traxo", { personId: "p1" })).toBeNull();
+    expect(readKeptProfile("traxo", { personId: "p2" })).not.toBeNull();
+    clearKept();
+    expect(readKeptProfile("traxo", { personId: "p2" })).toBeNull();
+  });
+
+  it("returns null for stored text that is not a list of pages", () => {
+    localStorage.setItem("monsoon.kept.profiles.v1", "{not json");
+    expect(readKeptProfile("traxo", { personId: "p1" })).toBeNull();
+    localStorage.setItem("monsoon.kept.profiles.v1", JSON.stringify({ a: 1 }));
+    expect(readKeptProfile("traxo", { personId: "p1" })).toBeNull();
   });
 });
