@@ -38,6 +38,8 @@ export type ContactsState = {
   importLabel?: string | null;
   /** The Monsoon view (the pipeline drawn as dots, stage by stage) in place of the list; absent for the list. */
   view?: "list" | "monsoon";
+  /** Phone layout: the search box is on screen (it is opened from the Search button beside Ask). */
+  searchOpen?: boolean;
   /** The Monsoon view shows only the contacts of this role (the prospect type); absent or null for every role. */
   viewRole?: string | null;
   /** Desktop layout: the contacts an Ask answer listed, shown in place of the search list; absent or null for none. */
@@ -180,6 +182,7 @@ export default function ContactsPanel({
   reloadSignal,
   onPrepare,
   onAddTodo,
+  searchOnDemand,
 }: {
   estate: EstateInfo;
   state: ContactsState;
@@ -195,6 +198,8 @@ export default function ContactsPanel({
   reloadSignal?: number;
   /** Prepare me on a to-do shown on a profile. */
   onPrepare?: (todo: Todo) => void;
+  /** Phone layout: the search box stays off screen until the Search button beside Ask opens it. */
+  searchOnDemand?: boolean;
   /** Add to-do on a row of the Ask list; absent for a CRM without to-dos. */
   onAddTodo?: (contact: ShownContact) => void;
 }) {
@@ -442,10 +447,15 @@ export default function ContactsPanel({
             Show all
           </button>
         </div>
-      ) : (
+      ) : searchOnDemand && !state.searchOpen && state.query === "" ? null : (
       <div className={`${card} flex items-center`}>
         <input
           type="text"
+          // Opened from the Search button: the keyboard comes up with it.
+          autoFocus={searchOnDemand === true && state.searchOpen === true}
+          onBlur={() => {
+            if (searchOnDemand && state.query === "") onChange((s) => (s.searchOpen ? { ...s, searchOpen: false } : s));
+          }}
           inputMode="search"
           enterKeyHint="search"
           aria-label="Search contacts"
@@ -458,11 +468,11 @@ export default function ContactsPanel({
           onChange={(e) => onChange((s) => ({ ...s, query: e.target.value }))}
           className="block min-h-[48px] w-full bg-transparent px-4 py-2.5 text-[17px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-white dark:placeholder:text-neutral-500"
         />
-        {state.query ? (
+        {state.query || searchOnDemand ? (
           <button
             type="button"
-            aria-label="Clear search"
-            onClick={() => onChange((s) => ({ ...s, query: "" }))}
+            aria-label={state.query ? "Clear search" : "Close search"}
+            onClick={() => onChange((s) => ({ ...s, query: "", ...(searchOnDemand ? { searchOpen: false } : {}) }))}
             className="mr-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-xl text-neutral-500 active:bg-neutral-100 dark:text-neutral-400 dark:active:bg-white/10"
           >
             ×

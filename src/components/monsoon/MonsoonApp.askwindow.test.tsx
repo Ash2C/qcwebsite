@@ -48,10 +48,13 @@ vi.mock("./askDevice", async (actual) => ({ ...(await actual<typeof import("./as
 
 const m = vi.mocked(api);
 
-/** Contacts opens on the Monsoon view; this goes to the list, where these tests work. Nothing to do on a profile or the list. */
+/** Contacts opens on the Monsoon view; this goes to the list with its search box open, where these tests work. Nothing to do on a profile. */
 async function toList(user: { click(el: Element): Promise<void> }) {
   const chip = screen.queryByRole("button", { name: "Monsoon view" });
   if (chip?.getAttribute("aria-pressed") === "true") await user.click(chip);
+  // On the phone layout the search box is opened from the Search button beside Ask.
+  const search = screen.queryByRole("button", { name: "Search contacts" });
+  if (chip && search && !(search as HTMLButtonElement).disabled && !screen.queryByRole("textbox", { name: "Search contacts" })) await user.click(search);
 }
 type User = ReturnType<typeof userEvent.setup>;
 
@@ -680,6 +683,8 @@ describe("Escape and focus on a live page", () => {
     await user.click(screen.getByRole("button", { name: "Contacts" }));
     await toList(user);
     const search = await screen.findByRole("textbox", { name: "Search contacts" });
+    // With something typed, the search box stays on screen when the focus leaves it.
+    await user.type(search, "a");
     await openAsk(user);
     await user.click(search);
     await user.keyboard("{Escape}");

@@ -20,6 +20,18 @@ const ROUND =
   "pointer-events-auto flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white text-ms-blue shadow-lg shadow-black/20 ring-1 ring-black/10 active:bg-neutral-100 disabled:opacity-50 dark:bg-ms-night-soft dark:text-ms-marigold dark:ring-white/15";
 const ICON = { "aria-hidden": true, width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.9, strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
+/** The round Search button that sits beside Ask in the bottom row: it opens the Contacts search. */
+export function SearchRound({ disabled, onClick }: { disabled?: boolean; onClick(): void }) {
+  return (
+    <button type="button" aria-label="Search contacts" disabled={disabled} onClick={onClick} className={ROUND}>
+      <svg {...ICON}>
+        <circle cx="11" cy="11" r="6.5" />
+        <path d="M16 16l4.5 4.5" />
+      </svg>
+    </button>
+  );
+}
+
 /**
  * Voice Ask on a phone: the pill row at the bottom centre (where the Ask button is on a computer) and
  * the caption strip just above it. It only draws; useVoiceAsk does the listening and speaking.
@@ -33,6 +45,8 @@ export default function VoicePill({
   rating,
   chips,
   raised = false,
+  onSearch,
+  searchDisabled,
   onStripHeight,
 }: {
   voice: ReturnType<typeof useVoiceAsk>;
@@ -47,6 +61,9 @@ export default function VoicePill({
   chips: { key: string; name: string; onOpen(): void }[];
   /** The window is minimised: its bar is above the pill row, so the strip goes above the bar. */
   raised?: boolean;
+  /** Opens the Contacts search; the Search button shows beside Ask while nothing is being asked. */
+  onSearch?: () => void;
+  searchDisabled?: boolean;
   /** The strip's height in px while it shows, 0 once it goes, so the Undo bar can sit above it. */
   onStripHeight?(px: number): void;
 }) {
@@ -177,6 +194,7 @@ export default function VoicePill({
             </>
           )}
         </button>
+        {phase === "idle" && onSearch ? <SearchRound disabled={searchDisabled} onClick={onSearch} /> : null}
         {canReplay ? (
           <>
             <div className="pointer-events-auto rounded-xl bg-white/90 shadow-lg shadow-black/20 dark:bg-ms-night-soft/90">

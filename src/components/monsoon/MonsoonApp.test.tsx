@@ -53,10 +53,13 @@ vi.mock("./askDevice", async (actual) => ({ ...(await actual<typeof import("./as
 
 const m = vi.mocked(api);
 
-/** Contacts opens on the Monsoon view; this goes to the list, where these tests work. Nothing to do on a profile or the list. */
+/** Contacts opens on the Monsoon view; this goes to the list with its search box open, where these tests work. Nothing to do on a profile. */
 async function toList(user: { click(el: Element): Promise<void> }) {
   const chip = screen.queryByRole("button", { name: "Monsoon view" });
   if (chip?.getAttribute("aria-pressed") === "true") await user.click(chip);
+  // On the phone layout the search box is opened from the Search button beside Ask.
+  const search = screen.queryByRole("button", { name: "Search contacts" });
+  if (chip && search && !(search as HTMLButtonElement).disabled && !screen.queryByRole("textbox", { name: "Search contacts" })) await user.click(search);
 }
 
 const ESTATES = {
@@ -1668,6 +1671,26 @@ describe("Contacts mode", () => {
     expect(await screen.findByRole("region", { name: "Monsoon view" })).toBeInTheDocument();
   });
 
+  it("the Search button beside Ask opens Contacts with the search box up, from any tab; closing it puts the box away", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [] } } as never);
+    render(<MonsoonApp />);
+    await ready();
+    expect(screen.queryByRole("textbox", { name: "Search contacts" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Search contacts" }));
+    expect(screen.getByRole("button", { name: "Contacts" })).toHaveAttribute("aria-pressed", "true");
+    const box = await screen.findByRole("textbox", { name: "Search contacts" });
+    expect(box).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Close search" }));
+    expect(screen.queryByRole("textbox", { name: "Search contacts" })).toBeNull();
+    // With something typed it stays, whatever has the focus.
+    await user.click(screen.getByRole("button", { name: "Search contacts" }));
+    await user.type(screen.getByRole("textbox", { name: "Search contacts" }), "ja");
+    await user.click(document.body);
+    expect(screen.getByRole("textbox", { name: "Search contacts" })).toHaveValue("ja");
+  });
+
   async function openContacts(user: User) {
     signedIn();
     m.searchContacts.mockResolvedValue(found(JANE));
@@ -1738,6 +1761,9 @@ describe("Contacts mode", () => {
     await openContacts(user);
     await user.type(screen.getByRole("textbox", { name: "Search contacts" }), "jane");
     await user.click(screen.getByRole("button", { name: "Zero One" }));
+    // The other CRM starts with the search box closed; opened, it is empty.
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Search contacts" })).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Search contacts" }));
     const box = await screen.findByPlaceholderText("Search Zero One");
     expect(box).toHaveValue("");
   });
@@ -2256,7 +2282,7 @@ describe("Profile actions and links", () => {
       await openJane(user);
       m.askCrm.mockResolvedValue({ status: 200, body: { answer: "Hi.", refs: [], proposals: [] } } as never);
       await user.click(screen.getByRole("button", { name: "\u2039 Contacts" }));
-      await screen.findByRole("textbox", { name: "Search contacts" });
+      await screen.findByRole("button", { name: "Monsoon view" });
       await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
       expect(screen.queryByText(/Looking at/)).toBeNull();
       await user.type(screen.getByRole("textbox", { name: "Your question" }), "Who?");

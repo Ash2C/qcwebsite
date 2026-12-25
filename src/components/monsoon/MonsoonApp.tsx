@@ -29,7 +29,7 @@ import { AskPageContext } from "./askPage";
 import type { AskFootprint } from "./UndoBar";
 import { useAsk } from "./useAsk";
 import { useAskVoiceWiring } from "./useAskVoiceWiring";
-import VoicePill from "./VoicePill";
+import VoicePill, { SearchRound } from "./VoicePill";
 import ContactsPanel, { START_CONTACTS, withOpen, withOpenResearch, type ContactsState, type ContactTarget } from "./ContactsPanel";
 import TodoPanel, { EMPTY_TODOS, FRESH_MS, afterRead, type TodosState } from "./TodoPanel";
 import BatchReview, { makeBatch, type Batch } from "./BatchReview";
@@ -1081,6 +1081,15 @@ export default function MonsoonApp() {
   const footprint: AskFootprint = paned ? "pane" : !askOpen ? "pill" : askCollapsed ? "bar" : "window";
   // The pill row shows while Ask is closed or minimised; the expanded window takes its place. On a
   // phone it is the voice pill; on a computer (and before the device is known) the Ask button.
+  // Search sits beside Ask in the bottom row: it goes to Contacts with the search box open and the keyboard up.
+  const searchLocked = pageWrites.size > 0 || reading || saving || tidying || batchRunning || profileBusy || askBusy;
+  const openSearch = () => {
+    setKeyOpen(false);
+    setUserOpen(false);
+    setGroupsOpen(false);
+    setContacts((c) => ({ ...withOpen(c, null), askList: null, searchOpen: true }));
+    setMode("contacts");
+  };
   const askButton = wide || !estate || footprint === "window" ? null : voice.phone === true ? (
     <VoicePill
       voice={voice.voice}
@@ -1092,9 +1101,11 @@ export default function MonsoonApp() {
       chips={voice.chips}
       raised={footprint === "bar"}
       onStripHeight={setStripHeight}
+      onSearch={estate.available ? openSearch : undefined}
+      searchDisabled={searchLocked}
     />
   ) : (
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-10 flex justify-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-10 flex items-center justify-center gap-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
       <button
         type="button"
         ref={askButtonRef}
@@ -1108,6 +1119,7 @@ export default function MonsoonApp() {
         </svg>
         Ask
       </button>
+      {estate.available ? <SearchRound disabled={searchLocked} onClick={openSearch} /> : null}
     </div>
   );
   const roomForAsk = estate ? ROOM_FOR_ASK[footprint] : "pb-4";
@@ -1398,6 +1410,7 @@ export default function MonsoonApp() {
             onViewing={setViewing}
             onPrepare={prepare}
             reloadSignal={profileReload}
+            searchOnDemand={!wide}
             onAddTodo={wide && estate.todos ? addTodoFor : undefined}
           />
         ) : batch && estate ? (
