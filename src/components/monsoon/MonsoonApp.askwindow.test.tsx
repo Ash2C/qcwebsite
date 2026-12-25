@@ -9,8 +9,11 @@ import * as api from "./api";
 
 /** The bottom bar is under the expanded Ask window: minimising the window shows it. */
 async function showBar(user: { click(el: Element): Promise<void> }) {
-  if (screen.queryByRole("navigation", { name: "Main" })) return;
-  await user.click(screen.getByRole("button", { name: "Minimise Ask and keep reading" }));
+  // An open contact takes the whole screen on the phone, and so does an expanded Ask window.
+  const minimise = screen.queryByRole("button", { name: "Minimise Ask and keep reading" });
+  if (minimise) await user.click(minimise);
+  const close = screen.queryByRole("button", { name: "Close contact" });
+  if (close && !screen.queryByRole("navigation", { name: "Main" })) await user.click(close);
 }
 
 /** The capture screen is behind Add in the bottom bar: Add, then New contact. */
@@ -353,7 +356,7 @@ describe("Ask as a floating window over a live page", () => {
     await ask(user, "Add a note");
     await screen.findByText("Ready.");
     await user.click(within(askWindow()).getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Zero One" })).toBeDisabled());
+    await waitFor(() => expect(m.actOnCrm).toHaveBeenCalled());
     await user.click(screen.getByRole("button", { name: "Minimise Ask and keep reading" }));
     expect(questionBox()).toBeNull();
     finish({ status: 200, body: { status: "ok", message: "Note added to Anna Lee." } } as never);
@@ -712,9 +715,10 @@ describe("Prepare me stands in only until the profile on screen changes", () => 
     const user = userEvent.setup();
     await prepareOnCompany(user);
     await showBar(user);
-    await user.click(screen.getByRole("button", { name: "To do" }));
+    const bar = () => within(screen.getByRole("navigation", { name: "Main" }));
+    await user.click(bar().getByRole("button", { name: "To do" }));
     await todoList(user);
-    await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await user.click(bar().getByRole("button", { name: "Contacts" }));
     await toList(user);
     await user.click(screen.getByRole("button", { name: "Expand Ask" }));
     await screen.findByRole("heading", { name: "Northwind" });

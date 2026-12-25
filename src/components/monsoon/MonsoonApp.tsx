@@ -715,8 +715,12 @@ export default function MonsoonApp() {
   // Opens a profile (from a chip in an answer, a To do row, the batch review, the match line or the
   // save line): Contacts with that profile open behind Ask, whose window is minimised so the profile
   // can be read. The conversation stays as it is.
+  // On the phone a contact opened from another tab (a to-do card, the capture screen) takes the
+  // whole screen; closing it goes back to that tab.
+  const [contactFrom, setContactFrom] = useState<Mode | null>(null);
   function openContact(target: ContactTarget) {
     if (askBusy || profileBusy) return;
+    if (!wide && mode !== "contacts") setContactFrom(mode);
     setContacts((c) => withOpen(c, target));
     setKeyOpen(false);
     setUserOpen(false);
@@ -1120,6 +1124,7 @@ export default function MonsoonApp() {
   const goTo = (m: "todo" | "contacts") => {
     const here = !pagesOpen && mode === m;
     leavePages();
+    setContactFrom(null);
     // Contacts tapped while a contact is open: back to the list, with its search and filters.
     if (m === "contacts" && here) setContacts((c) => withOpen(c, null));
     // To do tapped while a to-do is open as a card: back to the view.
@@ -1174,7 +1179,19 @@ export default function MonsoonApp() {
         </div>
       </>
     ) : null;
-  const askButton = wide || !estate || footprint === "window" ? null : voice.phone === true ? (
+  // A contact open on the phone takes the whole screen: the top row and the bottom bar step aside
+  // (the page itself scrolls as it always has). Both come back while anything of Ask is on screen
+  // (its window, its minimised bar, a spoken question under way), so nothing of Ask is ever hidden.
+  const bleed =
+    !wide &&
+    !!estate &&
+    mode === "contacts" &&
+    contacts.open !== null &&
+    !pagesOpen &&
+    footprint === "pill" &&
+    (voice.phone !== true || voice.voice.phase === "idle");
+  const barAside = bleed;
+  const askButton = wide || !estate || footprint === "window" || barAside ? null : voice.phone === true ? (
     <VoicePill
       voice={voice.voice}
       disabled={askBlocked || askBusy}
@@ -1207,7 +1224,7 @@ export default function MonsoonApp() {
       {navRight}
     </BottomBar>
   );
-  const roomForAsk = estate ? ROOM_FOR_ASK[footprint] : "pb-4";
+  const roomForAsk = estate && !barAside ? ROOM_FOR_ASK[footprint] : "pb-4";
   // One Ask panel, in the floating window on the phone layout and in the pane on the desktop one.
   const askPanel = estate ? (
     <AskPanel
@@ -1345,7 +1362,7 @@ export default function MonsoonApp() {
       </AskPageContext.Provider>
     ) : (
       <AskPageContext.Provider value={{ askBusy, above: footprint, reportBusy }}>
-        <Shell style={{ "--ask-strip": `${stripHeight}px` } as React.CSSProperties}>
+        <Shell style={{ "--ask-strip": `${barAside ? 0 : stripHeight}px` } as React.CSSProperties}>
           {askWindow}
           {askButton}
           {addMenu}
@@ -1411,7 +1428,7 @@ export default function MonsoonApp() {
       >
         {/* The phone's own top: logo, light / dark switch and Claude chip, name and CRMs, the mode switch. On the desktop
             layout the header bar carries all three. */}
-        {!wide && (
+        {!wide && !bleed && (
           <>
         {/* One slim row: the CRMs as small text (the one in use is marked, a tap on another switches; a
             single CRM is only named), and at the right the person's own page behind their initials. The
@@ -1529,6 +1546,14 @@ export default function MonsoonApp() {
             reloadSignal={profileReload}
             searchOnDemand={!wide}
             viewSwitchOutside={!wide}
+            fullBleed={!wide}
+            onClosed={() => {
+              if (!contactFrom) return;
+              setContactFrom(null);
+              setMode(contactFrom);
+            }}
+            onOpenAsk={bleed ? () => openAsk(voice.phone === false ? { focus: true } : undefined) : undefined}
+            askDisabled={askBlocked}
             onAddTodo={wide && estate.todos ? addTodoFor : undefined}
           />
         ) : batch && estate ? (

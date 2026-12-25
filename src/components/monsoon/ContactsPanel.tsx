@@ -7,7 +7,7 @@ import type { ImportInfo, SiftHit, Sort, StageInfo } from "@/lib/monsoon/sift";
 import AskList from "./AskList";
 import MonsoonLoader from "./MonsoonLoader";
 import MonsoonView from "./MonsoonView";
-import { useSwipe } from "./useSwipe";
+import { usePageSwipe, useSwipe } from "./useSwipe";
 import { readKeptContacts, storeKeptContacts } from "./listCache";
 import { loadImportContacts, loadImports, searchContacts, type ContactsReply, type EstateInfo, type GroupChoice, type Sift, type Todo } from "./api";
 import type { AskViewing } from "./AskPanel";
@@ -177,6 +177,10 @@ export default function ContactsPanel({
   onAddTodo,
   searchOnDemand,
   viewSwitchOutside,
+  fullBleed = false,
+  onOpenAsk,
+  askDisabled,
+  onClosed,
 }: {
   estate: EstateInfo;
   state: ContactsState;
@@ -196,6 +200,16 @@ export default function ContactsPanel({
   searchOnDemand?: boolean;
   /** The switch between the Monsoon view and the list is drawn by the app (the phone's top row), not here. */
   viewSwitchOutside?: boolean;
+  /**
+   * The phone: an open contact takes the whole screen (the app hides its top row and bottom bar), and
+   * a swipe anywhere on it steps to the next or the one before, from the Monsoon view or the list.
+   */
+  fullBleed?: boolean;
+  /** Called when the open contact is closed (the cross, a swipe down or back). */
+  onClosed?: () => void;
+  /** Opens Ask from the full-screen contact, which has no bottom bar. */
+  onOpenAsk?: () => void;
+  askDisabled?: boolean;
   /** Add to-do on a row of the Ask list; absent for a CRM without to-dos. */
   onAddTodo?: (contact: ShownContact) => void;
 }) {
@@ -337,6 +351,7 @@ export default function ContactsPanel({
   const goBack = () => {
     arrived.current = state.view === "monsoon" && arrived.current === "opened" ? "back" : null;
     onChange((s) => withOpen(s, null));
+    onClosed?.();
   };
   // On a contact opened from the Monsoon view, a quick swipe steps through that stage's contacts (left
   // for the next dot, right for the one before). A swipe down from the top of the contact goes back
@@ -345,11 +360,14 @@ export default function ContactsPanel({
   const nextSwipe = useRef<(() => void) | undefined>(undefined);
   const prevSwipe = useRef<(() => void) | undefined>(undefined);
   const cameFrom = useRef<"left" | "right">("right");
-  const backSwipe = useSwipe({
+  const swipes = {
     onRight: () => (prevSwipe.current ?? goBack)(),
     onLeft: () => nextSwipe.current?.(),
     onDown: goBack,
-  });
+  };
+  const backSwipe = useSwipe(swipes);
+  // Full screen, the swipe is listened for on the whole page, so a short contact has no dead space.
+  usePageSwipe(swipes, fullBleed && state.open !== null && !estateChanged);
 
   const rows = estateChanged ? [] : hits;
   if (state.open && !estateChanged) {
@@ -357,33 +375,33 @@ export default function ContactsPanel({
     // Where this contact sits among the rows that can be opened, for stepping to the one before or
     // after it. A row that cannot be opened is stepped over.
     const fromView = arrived.current === "opened";
+    // Full screen, a swipe steps through the list's contacts as it does through a stage's.
+    const stepping = fromView || fullBleed;
     const stops = fromView ? stageStops.current : askList === null ? rows.map(targetOf).filter((t): t is ContactTarget => t !== null) : [];
     const at = stops.findIndex((t) => targetKey(t) === targetKey(open));
     const stepTo = (i: number) => {
       const t = stops[i];
       return t ? () => onChange((s) => withOpen(s, t)) : undefined;
     };
+    // Opened from the Monsoon view, a swipe to the left goes on to the next contact of that stage.
+    const next = stepping ? stepTo(at + 1) : undefined;
+    const prev = stepping ? stepTo(at - 1) : undefined;
+    nextSwipe.current = next && (() => ((cameFrom.current = "right"), next()));
+    // Before the first contact of the stage there is only the view to go back to.
+    prevSwipe.current = prev && (() => ((cameFrom.current = "left"), prev()));
     return (
+      <div {...(fullBleed ? {} : backSwipe)} className={`${stepping ? "-mx-1 overflow-x-clip px-1" : ""} ${fullBleed ? "flex flex-1 flex-col" : ""}`}>
       <div
-        {...backSwipe}
-        onTouchEnd={(e) => {
-          // Opened from the Monsoon view, a swipe to the left goes on to the next contact of that stage.
-          const next = fromView ? stepTo(at + 1) : undefined;
-          const prev = fromView ? stepTo(at - 1) : undefined;
-          nextSwipe.current = next && (() => ((cameFrom.current = "right"), next()));
-          // Before the first contact of the stage there is only the view to go back to.
-          prevSwipe.current = prev && (() => ((cameFrom.current = "left"), prev()));
-          backSwipe.onTouchEnd(e);
-        }}
-        className={fromView ? "-mx-1 overflow-x-clip px-1" : undefined}
-      >
-      <div
-        key={fromView ? targetKey(open) : "profile"}
-        className={fromView ? (cameFrom.current === "left" ? "motion-safe:animate-ms-in-left" : "motion-safe:animate-ms-in-right") : undefined}
+        key={stepping ? targetKey(open) : "profile"}
+        className={`${stepping ? (cameFrom.current === "left" ? "motion-safe:animate-ms-in-left" : "motion-safe:animate-ms-in-right") : ""} ${fullBleed ? "flex flex-1 flex-col" : ""}`}
       >
       <ProfileView
         key={targetKey(open)}
         step={at >= 0 ? { prev: stepTo(at - 1), next: stepTo(at + 1) } : undefined}
+        fullBleed={fullBleed}
+        onAsk={fullBleed ? onOpenAsk : undefined}
+        askDisabled={askDisabled}
+        run={at >= 0 ? { index: at, count: stops.length } : undefined}
         estate={estate}
         target={open}
         onBack={goBack}
@@ -393,8 +411,9 @@ export default function ContactsPanel({
         reloadSignal={reloadSignal}
         onPrepare={onPrepare}
         onLoaded={(p) => onViewing?.(p ? { target: open, name: p.name, company: p.kind === "person" ? p.company : null } : null)}
-        actions={(profile, reload, setViewBusy, stagePick) => (
+        actions={(profile, reload, setViewBusy, stagePick, lead) => (
           <ProfileActions
+            lead={lead}
             stagePick={stagePick}
             estate={estate}
             profile={profile}

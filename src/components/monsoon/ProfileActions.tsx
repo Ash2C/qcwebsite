@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Profile } from "@/lib/monsoon/contacts";
 import type { ContactGroup } from "@/lib/monsoon/group-names";
@@ -84,7 +84,10 @@ export default function ProfileActions({
   initialDraft,
   onDraft,
   stagePick,
+  lead,
 }: {
+  /** More buttons beside Add note, whose work is done by the profile itself (a to-do, a stage move). */
+  lead?: { label: string; onClick: () => void }[];
   /** The stage chooser, opened by the stage bubble under the name and drawn into its slot there. */
   stagePick?: { open: "role" | "stage" | "priority" | "group" | null; slot: HTMLElement | null; close: () => void };
   estate: EstateInfo;
@@ -365,8 +368,9 @@ export default function ProfileActions({
         </p>
       ) : (
         <>
-        <div className={`grid gap-2 ${buttons.length + (isCompany ? 0 : 1) === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
-          {buttons.map((b) => (
+        <div className={`grid gap-2 ${lead?.length || buttons.length + (isCompany ? 0 : 1) === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
+          {buttons.map((b, i) => (
+            <Fragment key={b.key}>
             <button
               key={b.key}
               type="button"
@@ -377,6 +381,15 @@ export default function ProfileActions({
             >
               {b.label}
             </button>
+            {/* The profile's own buttons come right after the first one, so they share its row. */}
+            {i === 0
+              ? lead?.map((l) => (
+                  <button key={l.label} type="button" disabled={busy} onClick={l.onClick} className={`${secondaryButton} !px-2`}>
+                    {l.label}
+                  </button>
+                ))
+              : null}
+            </Fragment>
           ))}
           {!isCompany && (
             <button type="button" disabled={held || openWork} onClick={() => void research()} className={`${secondaryButton} !px-2`}>

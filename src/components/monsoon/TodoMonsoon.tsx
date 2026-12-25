@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Todo } from "./api";
 import { card } from "./styles";
 import type { TodoBucket } from "./todoDates";
-import { useSwipe } from "./useSwipe";
+import { usePageSwipe } from "./useSwipe";
 
 export type TodoGroup = { bucket: TodoBucket; heading: string; todos: Todo[] };
 
@@ -76,7 +76,8 @@ export default function TodoMonsoon({
     setNudge(Math.max(least, Math.min(centred, most)));
   }, [picked, groups]);
 
-  const swipe = useSwipe({
+  // Listened for on the whole page: the thumb should not have to find a line.
+  usePageSwipe({
     onLeft: () => {
       const all = groups.flatMap((g) => g.todos);
       const first =
@@ -85,30 +86,6 @@ export default function TodoMonsoon({
       if (first) onOpen(first.id);
     },
   });
-  // The swipe is listened for on the whole page, not only on the view: the page's own padding lies
-  // between the view and the bottom bar, and the thumb should not have to find a line. What stands
-  // over the page (the bottom bar, the Ask window, a menu) is outside it and keeps its own touches.
-  const swipeRef = useRef(swipe);
-  swipeRef.current = swipe;
-  useEffect(() => {
-    const onPage = (e: TouchEvent) => {
-      const page = document.querySelector("main");
-      return !page || (e.target instanceof Node && page.contains(e.target));
-    };
-    const start = (e: TouchEvent) => {
-      if (onPage(e)) swipeRef.current.onTouchStart(e as never);
-    };
-    const end = (e: TouchEvent) => swipeRef.current.onTouchEnd(e as never);
-    const cancel = () => swipeRef.current.onTouchCancel();
-    document.addEventListener("touchstart", start, { passive: true });
-    document.addEventListener("touchend", end, { passive: true });
-    document.addEventListener("touchcancel", cancel, { passive: true });
-    return () => {
-      document.removeEventListener("touchstart", start);
-      document.removeEventListener("touchend", end);
-      document.removeEventListener("touchcancel", cancel);
-    };
-  }, []);
 
   const fullest = Math.max(1, ...groups.map((g) => g.todos.length));
   const isOpen = (g: TodoGroup) =>

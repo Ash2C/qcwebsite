@@ -38,6 +38,8 @@ export default function ProfileTodos({
   onPrepare,
   onUnauthorized,
   reloadSignal,
+  cover = false,
+  addSignal,
 }: {
   estate: EstateInfo;
   memberId: string;
@@ -48,6 +50,10 @@ export default function ProfileTodos({
   onUnauthorized?(): void;
   /** A change to this number reads the to-dos again. */
   reloadSignal?: number;
+  /** On a full-screen contact: no Add of its own (the contact's buttons have it), and a contact with nothing open says so in yellow. */
+  cover?: boolean;
+  /** A change to this number opens the form for a new to-do. */
+  addSignal?: number;
 }) {
   // The page stays live under Ask: its writes wait while Ask is busy, and the Undo bar sits above Ask.
   const { askBusy, above } = useAskPage();
@@ -71,6 +77,14 @@ export default function ProfileTodos({
   scopeRef.current = scope;
 
   useEffect(() => clearUndo, [scope, clearUndo]);
+  const firstAdd = useRef(addSignal);
+  useEffect(() => {
+    if (addSignal === firstAdd.current) return;
+    firstAdd.current = addSignal;
+    setNotice(null);
+    setProblem(null);
+    setForm({ kind: "add" });
+  }, [addSignal]);
 
   useEffect(() => {
     let live = true;
@@ -171,9 +185,10 @@ export default function ProfileTodos({
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-3">
-        <h3 className={heading}>To do</h3>
+        <h3 className={heading}>{cover ? "Next" : "To do"}</h3>
         <button
           type="button"
+          hidden={cover}
           onClick={() => {
             setNotice(null);
             setProblem(null);
@@ -213,7 +228,11 @@ export default function ProfileTodos({
           Loading…
         </p>
       ) : phase === "ready" && rows.length === 0 ? (
-        <p className="px-1 text-neutral-500 dark:text-neutral-400">{`Nothing to do for ${name} yet.`}</p>
+        cover ? (
+          <p data-no-next className="px-1 text-[19px] font-semibold text-amber-700 dark:text-ms-marigold">No next step</p>
+        ) : (
+          <p className="px-1 text-neutral-500 dark:text-neutral-400">{`Nothing to do for ${name} yet.`}</p>
+        )
       ) : rows.length > 0 ? (
         <ul className={`${card} divide-y divide-black/5 overflow-hidden dark:divide-white/10`}>
           {rows.map((t) => (

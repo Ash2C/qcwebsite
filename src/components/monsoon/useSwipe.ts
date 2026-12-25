@@ -1,4 +1,4 @@
-import { useRef, type TouchEvent } from "react";
+import { useLayoutEffect, useRef, type TouchEvent } from "react";
 
 const MIN_PX = 60; // shorter than this is a tap or a wobble
 const MAX_MS = 700; // slower than this is a drag, not a swipe
@@ -50,4 +50,34 @@ export function useSwipe(on: { onLeft?: () => void; onRight?: () => void; onDown
       start.current = null;
     },
   };
+}
+
+/**
+ * The same swipes, listened for on the whole page and not on one element: the page's own padding
+ * and the empty space under a short view count too, so the thumb need not find a line. What stands
+ * over the page (the bottom bar, the Ask window, a menu) is outside `main` and keeps its own
+ * touches. Nothing is listened for while `active` is false.
+ */
+export function usePageSwipe(on: Parameters<typeof useSwipe>[0], active = true) {
+  const swipe = useSwipe(on);
+  const ref = useRef(swipe);
+  ref.current = swipe;
+  // Listening starts with the view's first paint, not a moment after it: a swipe made at once counts.
+  useLayoutEffect(() => {
+    if (!active) return;
+    const start = (e: globalThis.TouchEvent) => {
+      const page = document.querySelector("main");
+      if (!page || (e.target instanceof Node && page.contains(e.target))) ref.current.onTouchStart(e as never);
+    };
+    const end = (e: globalThis.TouchEvent) => ref.current.onTouchEnd(e as never);
+    const cancel = () => ref.current.onTouchCancel();
+    document.addEventListener("touchstart", start, { passive: true });
+    document.addEventListener("touchend", end, { passive: true });
+    document.addEventListener("touchcancel", cancel, { passive: true });
+    return () => {
+      document.removeEventListener("touchstart", start);
+      document.removeEventListener("touchend", end);
+      document.removeEventListener("touchcancel", cancel);
+    };
+  }, [active]);
 }

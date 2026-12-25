@@ -8,6 +8,7 @@ import { loadProfile, type EstateInfo, type Todo } from "./api";
 import { dropKeptProfile, readKeptProfile, storeKeptProfile } from "./listCache";
 import { dropPage, keepPages, readPage } from "./pageStore";
 import ProfileTodos from "./ProfileTodos";
+import RunBar, { CloseButton } from "./RunBar";
 import { localDate } from "./AskPanel";
 import type { ContactTarget } from "./ContactsPanel";
 import { stageLabel } from "./labels";
@@ -214,6 +215,12 @@ function Note({ text }: { text: string }) {
 /** Which chooser is open (the type bubble's or the stage bubble's) and where it is drawn: right under the bubbles. */
 export type StagePick = { open: Picking; slot: HTMLElement | null; close: () => void };
 type Picking = "role" | "stage" | "priority" | "group" | null;
+type Page = "now" | "history" | "details";
+const PAGES: { key: Page; label: string }[] = [
+  { key: "now", label: "Now" },
+  { key: "history", label: "History" },
+  { key: "details", label: "Details" },
+];
 
 const GROUP_NAME = { relationship: "Relationship", intel: "Intel", audience: "Audience" } as const;
 
@@ -234,7 +241,21 @@ export default function ProfileView({
   reloadSignal,
   onPrepare,
   step,
+  fullBleed = false,
+  run,
+  onAsk,
+  askDisabled = false,
 }: {
+  askDisabled?: boolean;
+  /** Opens Ask; the full-screen contact has no bottom bar, so its top row offers it. */
+  onAsk?: () => void;
+  /**
+   * The phone's full-screen contact: a cover for deciding what to do next (who it is, the next step,
+   * the last thing that happened, and the buttons), with History and Details one tap away.
+   */
+  fullBleed?: boolean;
+  /** Where this contact stands in the run it was opened from (a stage's dots, the list), from 0. */
+  run?: { index: number; count: number };
   estate: EstateInfo;
   target: ContactTarget;
   onBack: () => void;
@@ -248,7 +269,14 @@ export default function ProfileView({
    */
   step?: { prev?: () => void; next?: () => void };
   /** Renders the profile's actions; `setBusy(true)` locks this view's own navigation until it is released. */
-  actions?: (profile: Profile, reload: () => void, setBusy: (busy: boolean) => void, stagePick: StagePick) => ReactNode;
+  actions?: (
+    profile: Profile,
+    reload: () => void,
+    setBusy: (busy: boolean) => void,
+    stagePick: StagePick,
+    /** On the full-screen contact: buttons for the profile's own work (a to-do, a stage move), to stand beside Add note. */
+    lead?: { label: string; onClick: () => void }[],
+  ) => ReactNode;
   /** The profile now on screen, or null while there is none (loading, missing, failed, closed). */
   onLoaded?: (profile: Profile | null) => void;
   /** A change to this number re-reads the profile. */
@@ -259,6 +287,9 @@ export default function ProfileView({
   // The stage bubble under the name opens the stage chooser right there. The chooser itself is drawn
   // by the actions (they own the change), into `stageSlot`.
   const [picking, setPicking] = useState<Picking>(null);
+  // The full-screen contact's page, and the count that opens its form for a new to-do.
+  const [page, setPage] = useState<Page>("now");
+  const [addTodo, setAddTodo] = useState(0);
   const stageOpen = picking === "stage";
   const [stageSlot, setStageSlot] = useState<HTMLDivElement | null>(null);
   const closeStage = useCallback(() => setPicking(null), []);
@@ -355,7 +386,30 @@ export default function ProfileView({
   }, [shownProfile]);
   useEffect(() => () => loadedRef.current?.(null), []);
 
-  const back = (
+  const back = fullBleed ? (
+    <div className="flex flex-col">
+      {run && run.count > 0 ? <RunBar index={run.index} count={run.count} /> : null}
+      <div className="flex min-h-[44px] items-center justify-between">
+        <span className="text-[14px] tabular-nums text-neutral-500 dark:text-neutral-400">{run && run.count > 0 ? `${run.index + 1} of ${run.count}` : ""}</span>
+        <div className="flex items-center">
+          {onAsk ? (
+            <button
+              type="button"
+              aria-label="Ask Monsoon"
+              disabled={askDisabled}
+              onClick={onAsk}
+              className="flex h-11 w-11 items-center justify-center rounded-full text-ms-blue active:bg-neutral-200/70 disabled:opacity-40 dark:text-ms-marigold dark:active:bg-white/10"
+            >
+              <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M4 5.5h16v10.5H10.5L6 20v-4H4z" />
+              </svg>
+            </button>
+          ) : null}
+          <CloseButton label="Close contact" onClick={onBack} disabled={actionBusy} />
+        </div>
+      </div>
+    </div>
+  ) : (
     <button
       type="button"
       onClick={onBack}
@@ -417,8 +471,51 @@ export default function ProfileView({
       : null;
   const linkedinHref = p.linkedin ? webHref(p.linkedin) : null;
 
+  // On the full-screen contact only the page in view shows; the others stay mounted (what is typed
+  // in them is kept). Everywhere else the profile is one long page.
+  const on = (pg: Page) => (!fullBleed || page === pg ? "" : "hidden");
+  const last = p.timeline[0];
+  const lead = fullBleed
+    ? [
+        ...(estate.todos && member ? [{ label: "To do", onClick: () => setAddTodo((n) => n + 1) }] : []),
+        ...(member
+          ? [
+              {
+                label: "Move",
+                onClick: () => {
+                  setPicking((o) => (o === "stage" ? null : "stage"));
+                  // The chooser is drawn under the name, which may be off the top of the screen.
+                  stageSlot?.scrollIntoView?.({ block: "center" });
+                },
+              },
+            ]
+          : []),
+      ]
+    : undefined;
+
   return (
-    <div className="flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+    <div data-full-bleed={fullBleed ? "contact" : undefined} className={`flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))] ${fullBleed ? "flex-1" : ""}`}>
+      {fullBleed ? (
+        <div className="flex flex-col">
+          {back}
+          <div role="tablist" aria-label="Contact pages" className="-mx-2 flex gap-1">
+            {PAGES.map((pg) => (
+              <button
+                key={pg.key}
+                type="button"
+                role="tab"
+                aria-selected={page === pg.key}
+                onClick={() => setPage(pg.key)}
+                className={`min-h-[44px] rounded-xl px-3 text-[15px] font-semibold ${
+                  page === pg.key ? "text-neutral-900 dark:text-white" : "text-neutral-500 active:bg-neutral-100 dark:text-neutral-400 dark:active:bg-white/10"
+                }`}
+              >
+                {pg.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
       <div className="flex items-center justify-between gap-2">
         {back}
         {step ? (
@@ -432,6 +529,7 @@ export default function ProfileView({
           </div>
         ) : null}
       </div>
+      )}
 
       {refreshFailed ? (
         <div className="flex items-center justify-between gap-3 px-1">
@@ -444,8 +542,8 @@ export default function ProfileView({
         </div>
       ) : null}
 
-      <header className="flex flex-col gap-2 px-1">
-        <h2 className="break-words font-display text-[28px] font-normal leading-tight text-neutral-900 dark:text-white">{p.name}</h2>
+      <header className={`flex flex-col gap-2 px-1 ${on("now")}`}>
+        <h2 className={`break-words font-display font-normal leading-tight text-neutral-900 dark:text-white ${fullBleed ? "text-[34px]" : "text-[28px]"}`}>{p.name}</h2>
         {p.kind === "company" ? (
           <p className="text-[17px] text-neutral-600 dark:text-neutral-300">Company</p>
         ) : subtitle ? (
@@ -570,7 +668,7 @@ export default function ProfileView({
       </header>
 
       {callHref || emailHref || linkedinHref ? (
-        <div className="flex gap-2">
+        <div className={`flex gap-2 ${on("now")}`}>
           {callHref ? (
             <a href={callHref} className={quickAction}>
               Call
@@ -590,7 +688,7 @@ export default function ProfileView({
       ) : null}
 
       {p.moveUp && moveDone !== p.moveUp.memberId ? (
-        <div className={`${card} flex flex-col gap-2 p-4`}>
+        <div className={`${card} flex flex-col gap-2 p-4 ${on("now")}`}>
           <p className="break-words text-[15px] text-neutral-800 dark:text-neutral-100">
             {`Engaging with you: ${moveUpDetail(p.moveUp)}. Move to relationships?`}
           </p>
@@ -612,7 +710,10 @@ export default function ProfileView({
 
       {/* The contact's to-dos take the place of the old single next action line. */}
       {estate.todos && member ? (
+        <div className={on("now")}>
         <ProfileTodos
+          cover={fullBleed}
+          addSignal={addTodo}
           key={`${estate.key}|${member.memberId}|${personId ?? ""}`}
           estate={estate}
           memberId={member.memberId}
@@ -622,11 +723,27 @@ export default function ProfileView({
           onUnauthorized={onUnauthorized}
           reloadSignal={(reloadSignal ?? 0) + tick}
         />
+        </div>
       ) : null}
 
-      {actions ? actions(p, reload, setActionBusy, { open: picking, slot: stageSlot, close: closeStage }) : null}
+      {/* The cover's last line before its buttons: the newest thing on the timeline, which opens History. */}
+      {fullBleed && last ? (
+        <button
+          type="button"
+          data-last
+          onClick={() => setPage("history")}
+          className={`-mx-1 flex flex-col rounded-xl px-2 py-1 text-left active:bg-neutral-100 dark:active:bg-white/10 ${on("now")}`}
+        >
+          <span className="text-sm font-semibold text-neutral-500 dark:text-neutral-400">{`Last · ${formatDate(last.at)}`}</span>
+          <span className="line-clamp-2 break-words text-[16px] text-neutral-800 dark:text-neutral-100">{`${actionLabel(last.kind, last.summary)} · ${last.summary}`}</span>
+        </button>
+      ) : null}
 
-      <section className="flex flex-col gap-2">
+      {actions ? (
+        <div className={`${fullBleed ? "mt-auto" : ""} ${on("now")}`}>{actions(p, reload, setActionBusy, { open: picking, slot: stageSlot, close: closeStage }, lead)}</div>
+      ) : null}
+
+      <section className={`flex flex-col gap-2 ${on("history")}`}>
         <h3 className={sectionHeading}>{p.timelineOf ? `Timeline of ${p.timelineOf}` : "Timeline"}</h3>
         {p.timeline.length === 0 ? (
           <p className="px-1 text-neutral-500 dark:text-neutral-400">No timeline yet.</p>
@@ -653,7 +770,7 @@ export default function ProfileView({
 
       {/* Only the details this contact has; Edit is the way to add the rest. */}
       {p.email || p.phone || p.linkedin || p.country || p.website || (member?.nextAction && !estate.todos) ? (
-        <dl className={`${card} divide-y divide-black/5 dark:divide-white/10`}>
+        <dl className={`${card} divide-y divide-black/5 dark:divide-white/10 ${on("details")}`}>
           {p.email ? (
             <Detail label="Email">
               {emailHref ? (
@@ -700,7 +817,7 @@ export default function ProfileView({
       ) : null}
 
       {notes.length > 0 ? (
-        <section className="flex flex-col gap-2">
+        <section className={`flex flex-col gap-2 ${on("details")}`}>
           <h3 className={sectionHeading}>Notes</h3>
           <div className={`${card} flex flex-col gap-3 p-4`}>
             {notes.map((n, i) => (
@@ -711,7 +828,7 @@ export default function ProfileView({
       ) : null}
 
       {p.kind === "company" && p.people.length > 0 ? (
-        <section className="flex flex-col gap-2">
+        <section className={`flex flex-col gap-2 ${on("details")}`}>
           <h3 className={sectionHeading}>People</h3>
           <ul className={`${card} divide-y divide-black/5 overflow-hidden dark:divide-white/10`}>
             {p.people.map((person) => (

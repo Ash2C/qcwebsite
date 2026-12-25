@@ -64,8 +64,11 @@ async function toList(user: { click(el: Element): Promise<void> }) {
 
 /** The bottom bar is under the expanded Ask window: minimising the window shows it. */
 async function showBar(user: { click(el: Element): Promise<void> }) {
-  if (screen.queryByRole("navigation", { name: "Main" })) return;
-  await user.click(screen.getByRole("button", { name: "Minimise Ask and keep reading" }));
+  // An open contact takes the whole screen on the phone, and so does an expanded Ask window.
+  const minimise = screen.queryByRole("button", { name: "Minimise Ask and keep reading" });
+  if (minimise) await user.click(minimise);
+  const close = screen.queryByRole("button", { name: "Close contact" });
+  if (close && !screen.queryByRole("navigation", { name: "Main" })) await user.click(close);
 }
 
 /** The capture screen is behind Add in the bottom bar: Add, then New contact. */
@@ -569,7 +572,9 @@ describe("MonsoonApp", () => {
     await waitFor(() =>
       expect(m.loadProfile).toHaveBeenCalledWith("traxo", { personId: "6f1c2a3e-0000-4000-8000-000000000001" }, expect.any(String)),
     );
-    expect(screen.getByRole("button", { name: "Contacts" })).toHaveAttribute("aria-pressed", "true");
+    // The contact takes the whole screen; the bottom bar is behind it.
+    expect(screen.getByRole("button", { name: "Close contact" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
   });
 
   it("a saved line for another estate, or a batch summary, is plain text", async () => {
@@ -999,8 +1004,8 @@ describe("MonsoonApp", () => {
     await user.click(screen.getByRole("button", { name: /Jane Tan/ }));
     await user.click(screen.getByRole("button", { name: "Open profile" }));
     await waitFor(() => expect(m.loadProfile).toHaveBeenCalled());
-    expect(screen.getByRole("button", { name: "Contacts" })).toHaveAttribute("aria-pressed", "true");
-    await toCapture(user);
+    // Closing the contact goes back to where it was opened from: the batch.
+    await user.click(screen.getByRole("button", { name: "Close contact" }));
     expect(await screen.findByText("2 cards found")).toBeInTheDocument();
   });
 
@@ -1754,14 +1759,14 @@ describe("Contacts mode", () => {
     expect(screen.getByLabelText("Name")).toHaveValue("Jane Tan");
   });
 
-  it("the Contacts tab, tapped while a contact is open, goes back to the list with its search and filters", async () => {
+  it("the cross on an open contact goes back to the list with its search and filters", async () => {
     const user = userEvent.setup();
     m.loadProfile.mockResolvedValue({ status: 404, body: { error: "Not found" } } as never);
     await openContacts(user);
     await user.click(await screen.findByRole("button", { name: /Jane Tan/ }));
     await screen.findByText("That contact is no longer on file.");
     expect(screen.queryByRole("textbox", { name: "Search contacts" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await user.click(screen.getByRole("button", { name: "Close contact" }));
     await toList(user);
     expect(await screen.findByRole("textbox", { name: "Search contacts" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "High priority" })).toBeInTheDocument();
@@ -1769,16 +1774,21 @@ describe("Contacts mode", () => {
     expect(screen.getByRole("button", { name: "Contacts" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("keeps an open profile when switching modes", async () => {
+  it("an open contact takes the whole screen: no top row and no bottom bar until it is closed", async () => {
     const user = userEvent.setup();
     m.loadProfile.mockResolvedValue({ status: 404, body: { error: "Not found" } } as never);
     await openContacts(user);
+    expect(screen.getByRole("navigation", { name: "Main" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Estate" })).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: /Jane Tan/ }));
     await screen.findByText("That contact is no longer on file.");
-    await toCapture(user);
-    await user.click(screen.getByRole("button", { name: "Contacts" }));
-    await toList(user);
-    expect(await screen.findByText("That contact is no longer on file.")).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Estate" })).toBeNull();
+    // Ask is still one tap away, from the contact's own top row.
+    expect(screen.getByRole("button", { name: "Ask Monsoon" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Close contact" }));
+    expect(screen.getByRole("navigation", { name: "Main" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Estate" })).toBeInTheDocument();
   });
 
   it("clears the search when the estate changes", async () => {
@@ -2042,7 +2052,10 @@ describe("Profile actions and links", () => {
       await todoList(user);
       await user.click(await screen.findByRole("button", { name: "Jane Tan" }));
       expect(await screen.findByRole("heading", { name: "Jane Tan" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Contacts" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "Close contact" })).toBeInTheDocument();
+      // Closing it goes back to the To do tab it was opened from.
+      await user.click(screen.getByRole("button", { name: "Close contact" }));
+      expect(within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", { name: "To do" })).toHaveAttribute("aria-pressed", "true");
       expect(m.loadProfile).toHaveBeenCalledWith("traxo", { memberId: undefined, personId: "p1", orgId: undefined }, expect.any(String));
     });
 
@@ -2113,7 +2126,7 @@ describe("Profile actions and links", () => {
       await user.click(screen.getByRole("button", { name: "Contacts" }));
       await toList(user);
       await user.click(await screen.findByRole("button", { name: /Jane Tan/ }));
-      expect(await screen.findByRole("heading", { name: "To do" })).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { name: "Next" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /Next action/ })).toBeNull();
       expect(m.loadTodos).toHaveBeenCalledWith("traxo", { member: "m1" });
       await user.click(await screen.findByRole("button", { name: /^Send deck/ }));
@@ -2141,7 +2154,8 @@ describe("Profile actions and links", () => {
       expect(await screen.findByRole("dialog", { name: "Done: Send deck" })).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Skip" }));
       m.loadTodos.mockClear();
-      await user.click(screen.getByRole("button", { name: "To do" }));
+      await user.click(screen.getByRole("button", { name: "Close contact" }));
+      await user.click(within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", { name: "To do" }));
       await todoList(user);
       await waitFor(() => expect(m.loadTodos).toHaveBeenCalledWith("traxo"));
     });
@@ -2245,6 +2259,7 @@ describe("Profile actions and links", () => {
     m.loadProfile.mockReturnValueOnce(new Promise((r) => (release = r as never)) as never);
     m.researchContact.mockResolvedValue({ status: 200, body: { status: "none", message: "x" } } as never);
     await tapRunResearch(user);
+    await user.click(screen.getByRole("button", { name: "Close contact" }));
     await user.click(screen.getByRole("button", { name: "Zero One" }));
     release({ status: 200, body: { profile: PROFILE } } as never);
     m.loadProfile.mockResolvedValue({ status: 200, body: { profile: PROFILE } } as never);
@@ -2352,7 +2367,7 @@ describe("Profile actions and links", () => {
     await openJane(user);
     await user.click(screen.getByRole("button", { name: "Edit" }));
     await user.type(screen.getByLabelText("Title"), "x");
-    await user.click(screen.getByRole("button", { name: "‹ Contacts" }));
+    await user.click(screen.getByRole("button", { name: "Close contact" }));
     await user.click(await screen.findByRole("button", { name: /Jane Tan/ }));
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     expect(screen.getByLabelText("Title")).toHaveValue("Partner");
@@ -2388,7 +2403,7 @@ describe("Profile actions and links", () => {
       const user = userEvent.setup();
       await openJane(user);
       m.askCrm.mockResolvedValue({ status: 200, body: { answer: "Hi.", refs: [], proposals: [] } } as never);
-      await user.click(screen.getByRole("button", { name: "\u2039 Contacts" }));
+      await user.click(screen.getByRole("button", { name: "Close contact" }));
       await screen.findByRole("button", { name: "Monsoon view" });
       await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
       expect(screen.queryByText(/Looking at/)).toBeNull();
@@ -2451,7 +2466,7 @@ describe("Profile actions and links", () => {
     });
   });
 
-  it("locks the mode switch and estate buttons while a profile action is pending, then releases them", async () => {
+  it("locks the way out of the contact and Ask while a profile action is pending, then releases them", async () => {
     const user = userEvent.setup();
     await openJane(user);
     let resolve!: (v: never) => void;
@@ -2459,12 +2474,17 @@ describe("Profile actions and links", () => {
     await user.click(screen.getByRole("button", { name: "Edit" }));
     await user.type(screen.getByLabelText("Title"), "x");
     await user.click(screen.getByRole("button", { name: "Review changes" }));
-    for (const name of ["To do", "Contacts", "Ask Monsoon", "Traxo", "Zero One"]) {
+    for (const name of ["Close contact", "Ask Monsoon"]) {
       await waitFor(() => expect(screen.getByRole("button", { name })).toBeDisabled());
     }
     resolve({ status: 200, body: { ok: false, reason: "Nope." } } as never);
     await screen.findByText("Nope.");
-    for (const name of ["To do", "Contacts", "Ask Monsoon", "Zero One"]) {
+    for (const name of ["Close contact", "Ask Monsoon"]) {
+      await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
+    }
+    // Back on the list, the tabs and the CRMs are free too.
+    await user.click(screen.getByRole("button", { name: "Close contact" }));
+    for (const name of ["To do", "Contacts", "Zero One"]) {
       await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
     }
   });
@@ -2600,8 +2620,8 @@ describe("Match line on the single form", () => {
     await waitFor(() =>
       expect(m.loadProfile).toHaveBeenCalledWith("traxo", { memberId: undefined, personId: "p1", orgId: undefined }, expect.any(String)),
     );
-    expect(screen.getByRole("button", { name: "Contacts" })).toHaveAttribute("aria-pressed", "true");
-    await toCapture(user);
+    // Closing the contact goes back to the form it was opened from.
+    await user.click(screen.getByRole("button", { name: "Close contact" }));
     expect(screen.getByLabelText("Name")).toHaveValue("Jane Tan");
     expect(screen.getByLabelText("Phone")).toHaveValue("55");
     expect(screen.getByText(/Already on file/)).toBeInTheDocument();

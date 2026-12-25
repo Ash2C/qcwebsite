@@ -2,6 +2,7 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import type { Todo } from "./api";
+import RunBar, { CloseButton } from "./RunBar";
 import { primaryButton } from "./styles";
 import { addDays, bucketOf, formatDay, localToday } from "./todoDates";
 import { useSwipe } from "./useSwipe";
@@ -16,9 +17,6 @@ function dueWords(todo: Todo, today: string): string {
 }
 
 const movedWords = (n: number) => (n < 2 ? "" : n === 2 ? "moved twice" : `moved ${n} times`);
-
-/** A stretch of time with more to-dos than this shows one bar that fills, not a segment for each. */
-const SEGMENTS_MAX = 12;
 
 const big = "min-h-[60px] flex-1 rounded-2xl px-4 text-[19px] font-semibold disabled:opacity-50";
 const quiet =
@@ -86,7 +84,6 @@ export default function TodoCard({
   const moved = movedWords(todo.movedCount);
   const c = todo.contact;
   const who = c ? (c.company ? `${c.name} · ${c.company}` : c.name) : null;
-  const segmented = run.count <= SEGMENTS_MAX;
 
   return (
     <div
@@ -96,35 +93,10 @@ export default function TodoCard({
       className="fixed inset-0 z-[15] flex flex-col overflow-y-auto overscroll-contain bg-ms-paper px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] dark:bg-ms-night"
     >
       <div className="mx-auto flex w-full max-w-md flex-1 flex-col">
-        {/* Where this to-do stands in its stretch of time: a segment for each, or one bar that fills. */}
-        <div aria-hidden="true" data-run className="flex gap-1">
-          {segmented ? (
-            Array.from({ length: run.count }, (_, i) => (
-              <span
-                key={i}
-                className={`h-[3px] flex-1 rounded-full ${
-                  i < run.index ? "bg-ms-blue dark:bg-ms-marigold" : i === run.index ? "bg-neutral-900 dark:bg-white" : "bg-neutral-300 dark:bg-white/20"
-                }`}
-              />
-            ))
-          ) : (
-            <span className="h-[3px] flex-1 overflow-hidden rounded-full bg-neutral-300 dark:bg-white/20">
-              <span className="block h-full rounded-full bg-ms-blue dark:bg-ms-marigold" style={{ width: `${Math.round(((run.index + 1) / run.count) * 100)}%` }} />
-            </span>
-          )}
-        </div>
+        <RunBar index={run.index} count={run.count} />
         <div className="flex items-center justify-between">
           <span className="text-[14px] tabular-nums text-neutral-500 dark:text-neutral-400">{`${index + 1} of ${total}`}</span>
-          <button
-            type="button"
-            aria-label="Back to To do"
-            onClick={onBack}
-            className="-mr-2 flex h-11 w-11 items-center justify-center rounded-full text-neutral-500 active:bg-neutral-200/70 dark:text-neutral-300 dark:active:bg-white/10"
-          >
-            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
-          </button>
+          <CloseButton label="Back to To do" onClick={onBack} />
         </div>
         {notices}
 

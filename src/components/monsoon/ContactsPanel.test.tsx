@@ -1234,3 +1234,106 @@ describe("ContactsPanel: the Monsoon view", () => {
     expect(screen.getByRole("button", { name: "Monsoon view" })).toHaveAttribute("aria-pressed", "false");
   });
 });
+
+describe("ContactsPanel: the full-screen contact", () => {
+  const profileOf = (c: typeof SELF, timeline: unknown[] = []) =>
+    ({ status: 200, body: { profile: { ...c, phone: null, linkedin: null, country: null, website: "acme.com", notes: null, timelineOf: null, timeline, timelineTotal: timeline.length, people: [], stages: [] } } }) as never;
+  const ANN = { ...SELF, personId: "p4", name: "Ann Lee", member: { ...SELF.member, memberId: "m4" } };
+  const ROWS = [SELF, ANN, LOOSE];
+  const CALL = { at: "2026-12-01", kind: "call", by: null, summary: "Spoke about the fund" };
+  const onOpenAsk = vi.fn();
+  const onClosed = vi.fn();
+
+  function Full() {
+    const [state, setState] = useState<ContactsState>(EMPTY_CONTACTS);
+    return (
+      <main>
+        <ContactsPanel estate={ESTATE} state={state} onChange={setState} onUnauthorized={() => {}} fullBleed onOpenAsk={onOpenAsk} onClosed={onClosed} />
+      </main>
+    );
+  }
+  const swipe = (el: Element, from: number, to: number) => {
+    fireEvent.touchStart(el, { touches: [{ clientX: from, clientY: 300 }] });
+    fireEvent.touchEnd(el, { changedTouches: [{ clientX: to, clientY: 305 }] });
+  };
+  // Only the page in view shows: the others carry Tailwind's `hidden` (jsdom loads no stylesheet).
+  const shown = (el: Element) => el.closest(".hidden") === null;
+  async function openJane() {
+    render(<Full />);
+    await advance(0);
+    fireEvent.click(screen.getByRole("button", { name: /Jane Tan/ }));
+    await advance(0);
+  }
+
+  beforeEach(() => {
+    onOpenAsk.mockClear();
+    onClosed.mockClear();
+    m.searchContacts.mockResolvedValue(hits(...ROWS));
+    m.loadProfile.mockImplementation((async (_e: string, t: { personId?: string }) =>
+      profileOf((ROWS.find((r) => r.personId === t.personId) ?? SELF) as typeof SELF, t.personId === "p1" ? [CALL] : [])) as never);
+  });
+
+  it("opens on the cover: who it is, no next step, the last thing that happened, and where it stands in the list", async () => {
+    await openJane();
+    expect(screen.getByRole("heading", { name: "Jane Tan" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Now" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("No next step")).toBeVisible();
+    expect(screen.getByText("Last · 1 Dec 2026")).toBeVisible();
+    expect(screen.getByText("1 of 3")).toBeInTheDocument();
+    expect(document.querySelectorAll("[data-run] > span")).toHaveLength(3);
+    // The old back button and step arrows are gone; the cross and Ask stand in the top row.
+    expect(screen.queryByRole("button", { name: "‹ Contacts" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Next contact" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Ask Monsoon" }));
+    expect(onOpenAsk).toHaveBeenCalledTimes(1);
+  });
+
+  it("History and Details are one tap away, and the cover's last line opens History", async () => {
+    await openJane();
+    const timeline = screen.getByText("Timeline");
+    const name = screen.getByText("Jane Tan", { selector: "h2" });
+    const website = screen.getByText("acme.com");
+    expect([shown(name), shown(timeline), shown(website)]).toEqual([true, false, false]);
+    fireEvent.click(screen.getByText("Last · 1 Dec 2026"));
+    expect(screen.getByRole("tab", { name: "History" })).toHaveAttribute("aria-selected", "true");
+    expect([shown(name), shown(timeline), shown(website)]).toEqual([false, true, false]);
+    fireEvent.click(screen.getByRole("tab", { name: "Details" }));
+    expect([shown(name), shown(timeline), shown(website)]).toEqual([false, false, true]);
+  });
+
+  it("To do and Move stand beside Add note: one opens a new to-do, the other the stage chooser", async () => {
+    await openJane();
+    const stage = screen.getByRole("button", { name: /^Stage: / });
+    expect(stage).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    expect(stage).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(screen.getByRole("button", { name: "To do" }));
+    await advance(0);
+    expect(screen.getByLabelText("What")).toBeInTheDocument();
+  });
+
+  it("a swipe anywhere on the page steps through the list; before the first contact it goes back", async () => {
+    await openJane();
+    const page = document.querySelector("main")!;
+    swipe(page, 300, 100);
+    await advance(0);
+    expect(screen.getByRole("heading", { name: "Ann Lee" })).toBeInTheDocument();
+    expect(screen.getByText("2 of 3")).toBeInTheDocument();
+    swipe(page, 100, 300);
+    await advance(0);
+    expect(screen.getByRole("heading", { name: "Jane Tan" })).toBeInTheDocument();
+    expect(onClosed).not.toHaveBeenCalled();
+    swipe(page, 100, 300);
+    await advance(0);
+    expect(screen.queryByRole("heading", { name: "Jane Tan" })).toBeNull();
+    expect(onClosed).toHaveBeenCalledTimes(1);
+  });
+
+  it("the cross closes the contact", async () => {
+    await openJane();
+    fireEvent.click(screen.getByRole("button", { name: "Close contact" }));
+    await advance(0);
+    expect(screen.queryByRole("heading", { name: "Jane Tan" })).toBeNull();
+    expect(onClosed).toHaveBeenCalledTimes(1);
+  });
+});
