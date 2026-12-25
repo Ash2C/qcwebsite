@@ -540,7 +540,7 @@ export default function TodoPanel({
   // Read moments ago (usually in the background before the tab was opened): no dimming while it refreshes.
   const fresh = view.loadedAt !== undefined && Date.now() - view.loadedAt < FRESH_MS;
   return (
-    <div ref={listRef} className="flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+    <div ref={listRef} className={`flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))] ${flow ? "flex-1" : ""}`}>
       {/* The phone adds from its bottom bar and switches view from its top row. */}
       {monsoon ? null : (
       <div className="flex justify-end">

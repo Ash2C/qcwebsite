@@ -97,8 +97,9 @@ export default function TodoMonsoon({
   };
 
   return (
-    // The swipe is taken on a taller area than the card, so the thumb need not be on a line.
-    <div {...swipe} data-swipe-area className="min-h-[55dvh]">
+    // The swipe is taken on everything from the view down to the bottom bar (the panel fills the
+    // rest of the screen), so the thumb need not be on a line; at least half the screen in any case.
+    <div {...swipe} data-swipe-area className="flex min-h-[55dvh] flex-1 flex-col">
       <section
         ref={boardRef}
         aria-label="To do view"
