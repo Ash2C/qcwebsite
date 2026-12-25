@@ -33,6 +33,28 @@ function none(outcome: string, message: string) {
   return NextResponse.json({ status: "none", message });
 }
 
+// What a refused request (a 4xx from Claude) was refused about, as one fixed word. The message itself
+// is never logged: it can carry the query or contact data.
+const REFUSAL_TOPICS: [string, RegExp][] = [
+  ["credit", /credit balance|billing/i],
+  ["citations", /citation/i],
+  ["output_format", /output_config|output format|json_schema|schema/i],
+  ["domains", /blocked_domains|allowed_domains|domain/i],
+  ["web_search", /web_search|web search/i],
+  ["tools", /tool/i],
+  ["model", /model/i],
+  ["length", /max_tokens|too long|context/i],
+  ["rate", /rate limit|overloaded/i],
+];
+function refusalTopic(err: unknown): string {
+  const e = err as { status?: unknown; message?: unknown; error?: { error?: { type?: unknown } } };
+  if (typeof e?.status !== "number" || e.status < 400 || e.status >= 500) return "";
+  const type = typeof e.error?.error?.type === "string" ? e.error.error.type : "unknown_type";
+  const text = typeof e.message === "string" ? e.message : "";
+  const topic = REFUSAL_TOPICS.find(([, re]) => re.test(text))?.[0] ?? "other";
+  return `${type}/${topic}`;
+}
+
 export async function POST(request: Request) {
   const auth = await requireAccount(request);
   if (!auth.ok) return auth.response;
@@ -85,7 +107,7 @@ export async function POST(request: Request) {
   } catch (err) {
     // Class name and status only: the message can carry the query or contact data.
     const status = (err as { status?: unknown })?.status;
-    console.error("monsoon: research failed", (err as object)?.constructor?.name ?? "error", typeof status === "number" ? status : "");
+    console.error("monsoon: research failed", (err as object)?.constructor?.name ?? "error", typeof status === "number" ? status : "", refusalTopic(err));
     await account.noteClaude(err);
     return (
       claudeFailureResponse(account.aiError(err)) ??
