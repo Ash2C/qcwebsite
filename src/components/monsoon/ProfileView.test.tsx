@@ -933,3 +933,24 @@ describe("ProfileView: opening on the page kept from last time", () => {
     expect(screen.getByText("Loading…")).toBeInTheDocument();
   });
 });
+
+describe("ProfileView: the Email button and Gmail", () => {
+  it("opens the phone's mail app when the CRM has no Gmail address", async () => {
+    m.loadProfile.mockResolvedValue(profile());
+    view();
+    await flush();
+    expect(screen.getByRole("link", { name: "Email" })).toHaveAttribute("href", "mailto:jane@acme.com");
+  });
+
+  it("opens Gmail, writing from the CRM's own address, when the CRM has one", async () => {
+    m.loadProfile.mockResolvedValue(profile({ email: "jane+lp@acme.com" }));
+    view({ estate: { ...ESTATE, mailbox: "vincent@01.co" } });
+    await flush();
+    expect(screen.getByRole("link", { name: "Email" })).toHaveAttribute(
+      "href",
+      "googlegmail://co?to=jane%2Blp@acme.com&from=vincent%4001.co",
+    );
+    // The address in the details card still opens the phone's own mail app.
+    expect(screen.getByRole("link", { name: "jane+lp@acme.com" })).toHaveAttribute("href", "mailto:jane%2Blp@acme.com");
+  });
+});

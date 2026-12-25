@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { CRM_SCHEMA_VERSION, requireAccount } from "@/lib/monsoon/accounts/account";
 import { loadClaudeKeyState } from "@/lib/monsoon/accounts/claude-key";
+import { isGmailOwner, mailboxFor } from "@/lib/monsoon/gmail/owner";
 import { timedRoute } from "@/lib/monsoon/timing";
 
 export const runtime = "nodejs";
@@ -21,7 +22,10 @@ async function get(request: Request) {
 
   const estates = await Promise.all(
     account.pipelines.map(async (pipeline) => {
-      const base = { key: pipeline.key, label: pipeline.label, defaultRole: pipeline.defaultRole };
+      // The Gmail address this CRM's mail is written from, for the one person who has one: the
+      // contact page's Email button then opens Gmail with it.
+      const mailbox = isGmailOwner(account) ? mailboxFor(pipeline.key)?.address : undefined;
+      const base = { key: pipeline.key, label: pipeline.label, defaultRole: pipeline.defaultRole, ...(mailbox ? { mailbox } : {}) };
       const down = (reason: Reason) => ({ ...base, available: false, reason, roles: [] as Role[], todos: false });
       if (!pipeline.connected) return down("not_connected");
       try {

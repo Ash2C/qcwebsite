@@ -67,6 +67,26 @@ describe("GET /api/monsoon/estates", () => {
     expect(body.estates.map((e: { key: string }) => e.key)).toEqual(["a", "b"]);
   });
 
+  it("names the CRM's Gmail address only for the person who has one, and only for a CRM with one", async () => {
+    const pipelines = [
+      { key: "zeroone", label: "Zero One", defaultRole: "investor", connected: true },
+      { key: "b", label: "Beta", defaultRole: "investor", connected: true },
+    ];
+    signInAs(fakeAccount({ pipelines, db: dbWith(1), customer: { code: "quantcloud" } }));
+    const owner = await (await GET(request())).json();
+    expect(owner.estates[0].mailbox).toBe("vincent@01.co");
+    expect("mailbox" in owner.estates[1]).toBe(false);
+
+    // Another customer with a pipeline of the same key gets no address.
+    signInAs(fakeAccount({ pipelines, db: dbWith(1) }));
+    const other = await (await GET(request())).json();
+    expect("mailbox" in other.estates[0]).toBe(false);
+    // Nor does another person of the same customer.
+    signInAs(fakeAccount({ pipelines, db: dbWith(1), customer: { code: "quantcloud" }, person: { ownerKey: "AB" } }));
+    const colleague = await (await GET(request())).json();
+    expect("mailbox" in colleague.estates[0]).toBe(false);
+  });
+
   it("says a pipeline has to-dos only when its CRM is at schema version 2 or more", async () => {
     for (const [version, todos] of [[1, false], [2, true], [3, true]] as const) {
       signInAs(fakeAccount({ pipelines: PIPELINES, db: dbWith(version) }));

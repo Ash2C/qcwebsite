@@ -409,6 +409,12 @@ export default function ProfileView({
   // One-tap ways to reach the contact, each only when the contact has it.
   const callHref = p.phone ? (phoneSegments(p.phone).find((seg) => seg.href)?.href ?? null) : null;
   const emailHref = p.email ? mailHref(p.email) : null;
+  // With a Gmail address for this CRM the Email button opens the Gmail app, writing from that
+  // address; the email in the details card still opens the phone's own mail app.
+  const gmailHref =
+    emailHref && estate.mailbox
+      ? `googlegmail://co?to=${emailHref.slice("mailto:".length)}&from=${encodeURIComponent(estate.mailbox)}`
+      : null;
   const linkedinHref = p.linkedin ? webHref(p.linkedin) : null;
 
   return (
@@ -571,7 +577,7 @@ export default function ProfileView({
             </a>
           ) : null}
           {emailHref ? (
-            <a href={emailHref} className={quickAction}>
+            <a href={gmailHref ?? emailHref} className={quickAction}>
               Email
             </a>
           ) : null}

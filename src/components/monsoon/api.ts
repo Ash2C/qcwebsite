@@ -31,6 +31,8 @@ export type EstateInfo = {
   roles: { key: string; label: string }[];
   /** True when the CRM is at schema version 2 or more, so it has to-dos. */
   todos: boolean;
+  /** The Gmail address this CRM's mail is written from, when the person has one for it. */
+  mailbox?: string;
 };
 
 export type SaveBody = {
