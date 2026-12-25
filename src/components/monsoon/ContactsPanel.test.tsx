@@ -415,6 +415,82 @@ describe("ContactsPanel tells Ask what is open", () => {
   });
 });
 
+describe("ContactsPanel: stepping between the listed contacts", () => {
+  const full = (c: typeof SELF) => ({ status: 200, body: { profile: { ...c, phone: null, linkedin: null, country: null, website: null, notes: null, timelineOf: null, timeline: [], timelineTotal: 0, people: [], stages: [] } } }) as never;
+  const prevBtn = () => screen.queryByRole("button", { name: "Previous contact" });
+  const nextBtn = () => screen.queryByRole("button", { name: "Next contact" });
+  const ROWS = [SELF, { ...SELF, personId: "p4", name: "Ann Lee", member: { ...SELF.member, memberId: "m4" } }, LOOSE];
+
+  beforeEach(() => {
+    m.searchContacts.mockResolvedValue(hits(...ROWS));
+    m.loadProfile.mockImplementation((async (_e: string, t: { personId?: string }) => {
+      const c = ROWS.find((r) => r.personId === t.personId) ?? SELF;
+      return full(c as typeof SELF);
+    }) as never);
+  });
+
+  it("opening a contact from the list shows Previous and Next", async () => {
+    render(<Harness />);
+    await advance(0);
+    fireEvent.click(screen.getByRole("button", { name: /Jane Tan/ }));
+    await advance(0);
+    expect(screen.getByRole("heading", { name: "Jane Tan" })).toBeInTheDocument();
+    expect(prevBtn()).not.toBeNull();
+    expect(nextBtn()).not.toBeNull();
+  });
+
+  it("Previous is disabled on the first row, Next opens the following row, and Next is disabled on the last", async () => {
+    render(<Harness />);
+    await advance(0);
+    fireEvent.click(screen.getByRole("button", { name: /Jane Tan/ }));
+    await advance(0);
+    expect(prevBtn()).toBeDisabled();
+    expect(nextBtn()).toBeEnabled();
+
+    fireEvent.click(nextBtn()!);
+    await advance(0);
+    expect(m.loadProfile).toHaveBeenLastCalledWith("traxo", { personId: "p4" }, expect.any(String));
+    expect(screen.getByRole("heading", { name: "Ann Lee" })).toBeInTheDocument();
+    expect(prevBtn()).toBeEnabled();
+    expect(nextBtn()).toBeEnabled();
+
+    fireEvent.click(nextBtn()!);
+    await advance(0);
+    expect(m.loadProfile).toHaveBeenLastCalledWith("traxo", { personId: "p3" }, expect.any(String));
+    expect(screen.getByRole("heading", { name: "Sam Lee" })).toBeInTheDocument();
+    expect(nextBtn()).toBeDisabled();
+    expect(prevBtn()).toBeEnabled();
+
+    fireEvent.click(prevBtn()!);
+    await advance(0);
+    expect(screen.getByRole("heading", { name: "Ann Lee" })).toBeInTheDocument();
+    fireEvent.click(prevBtn()!);
+    await advance(0);
+    expect(screen.getByRole("heading", { name: "Jane Tan" })).toBeInTheDocument();
+    expect(prevBtn()).toBeDisabled();
+  });
+
+  it("a contact opened that is not in the list has no arrows", async () => {
+    render(<Harness initial={{ ...EMPTY_CONTACTS, open: { personId: "p99" } }} />);
+    await advance(0);
+    expect(screen.getByRole("heading", { name: "Jane Tan" })).toBeInTheDocument();
+    expect(prevBtn()).toBeNull();
+    expect(nextBtn()).toBeNull();
+  });
+
+  it("a contact opened from an Ask list has no arrows", async () => {
+    const list = { title: "Quiet", contacts: [{ ref: { memberId: "m1", name: "Jane Tan", company: "Acme Capital", kind: "person" as const, personId: "p1" }, stage: "lead", lastActionAt: null, reason: null }] };
+    m.loadImports.mockResolvedValue({ status: 200, body: { imports: [] } } as never);
+    render(<Harness initial={{ ...EMPTY_CONTACTS, askList: list }} />);
+    await advance(10);
+    fireEvent.click(screen.getByRole("button", { name: "Open Jane Tan" }));
+    await advance(0);
+    expect(screen.getByRole("heading", { name: "Jane Tan" })).toBeInTheDocument();
+    expect(prevBtn()).toBeNull();
+    expect(nextBtn()).toBeNull();
+  });
+});
+
 describe("ContactsPanel: imports", () => {
   const LINKEDIN = "LinkedIn import, Nov 2026";
   const IMPORTS = [

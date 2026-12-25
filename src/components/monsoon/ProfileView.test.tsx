@@ -229,7 +229,9 @@ describe("ProfileView", () => {
     view();
     await flush();
     expect(screen.getByText("Not on the pipeline")).toBeInTheDocument();
-    expect(screen.getAllByText("(none)")).toHaveLength(5);
+    // Fields with no value are left out, not shown as "(none)".
+    expect(screen.queryByText("(none)")).toBeNull();
+    for (const label of ["Email", "Phone", "LinkedIn", "Country", "Website"]) expect(screen.queryByText(label)).toBeNull();
     expect(screen.queryByRole("heading", { name: "Notes" })).toBeNull();
     expect(screen.queryByText(/^Next/)).toBeNull();
   });
@@ -313,17 +315,25 @@ describe("ProfileView", () => {
     m.loadProfile.mockResolvedValue(profile({ phone }));
     view();
     await flush();
-    const links = Array.from(document.querySelectorAll('a[href^="tel:"]'));
-    expect(links.map((a) => a.getAttribute("href"))).toEqual(hrefs);
     const dd = screen.getByText("Phone").parentElement!.querySelector("dd")!;
+    const links = Array.from(dd.querySelectorAll('a[href^="tel:"]'));
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(hrefs);
     expect(dd.textContent).toBe(phone);
+    // The Call quick action dials the first of them, and is absent when nothing can be dialled.
+    const call = screen.queryByRole("link", { name: "Call" });
+    if (hrefs.length > 0) expect(call).toHaveAttribute("href", hrefs[0]);
+    else expect(call).toBeNull();
+    // Nothing else on the page dials: the Call action plus the details row are all there is.
+    expect(document.querySelectorAll('a[href^="tel:"]')).toHaveLength(hrefs.length > 0 ? hrefs.length + 1 : 0);
   });
 
   it("drops a (0) after the country code from the dialled number, keeping the visible text", async () => {
     m.loadProfile.mockResolvedValue(profile({ phone: "+44 (0)20 7946 0958" }));
     view();
     await flush();
-    const link = document.querySelector('a[href^="tel:"]')!;
+    const dd = screen.getByText("Phone").parentElement!.querySelector("dd")!;
+    const link = dd.querySelector('a[href^="tel:"]')!;
+    expect(screen.getByRole("link", { name: "Call" })).toHaveAttribute("href", "tel:+442079460958");
     expect(link.getAttribute("href")).toBe("tel:+442079460958");
     expect(link.textContent).toBe("+44 (0)20 7946 0958");
     expect(screen.getByText("Phone").parentElement!.querySelector("dd")!.textContent).toBe("+44 (0)20 7946 0958");
@@ -419,16 +429,18 @@ describe("ProfileView", () => {
     expect(screen.queryByRole("link", { name: "ftp://files.example.com" })).toBeNull();
   });
 
-  it("renders the actions slot between details and notes", async () => {
+  it("renders the actions slot before the timeline, which comes before the details, which come before the notes", async () => {
     m.loadProfile.mockResolvedValue(profile());
     view({ actions: (p) => <div data-testid="slot">{p.name}</div> });
     await flush();
     const slot = screen.getByTestId("slot");
     expect(slot).toHaveTextContent("Jane Tan");
+    const timeline = screen.getByRole("heading", { name: "Timeline" });
     const details = screen.getByText("Country");
     const notes = screen.getByRole("heading", { name: "Notes" });
-    expect(details.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(slot.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(slot.compareDocumentPosition(timeline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(timeline.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(details.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("not found shows the message and a working back control", async () => {
@@ -470,6 +482,304 @@ describe("ProfileView", () => {
     await act(async () => reload());
     expect(m.loadProfile).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("heading", { name: "Jane Tan" })).toBeInTheDocument();
+  });
+});
+
+describe("ProfileView: quick actions", () => {
+  const follows = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it("shows Call, Email and LinkedIn for a contact that has all three, LinkedIn in a new tab", async () => {
+    m.loadProfile.mockResolvedValue(profile());
+    view();
+    await flush();
+    expect(screen.getByRole("link", { name: "Call" })).toHaveAttribute("href", "tel:+6591234567");
+    expect(screen.getByRole("link", { name: "Email" })).toHaveAttribute("href", "mailto:jane@acme.com");
+    const li = screen.getByRole("link", { name: "LinkedIn" });
+    expect(li).toHaveAttribute("href", "https://linkedin.com/in/jane");
+    expect(li).toHaveAttribute("target", "_blank");
+    expect(li).toHaveAttribute("rel", "noreferrer noopener");
+    expect(screen.getByRole("link", { name: "Call" })).not.toHaveAttribute("target");
+    expect(screen.getByRole("link", { name: "Email" })).not.toHaveAttribute("target");
+  });
+
+  it.each([
+    ["phone", { phone: null }, "Call"],
+    ["email", { email: null }, "Email"],
+    ["LinkedIn", { linkedin: null }, "LinkedIn"],
+  ])("without a %s there is no %s button but the others stay", async (_f, over, gone) => {
+    m.loadProfile.mockResolvedValue(profile(over));
+    view();
+    await flush();
+    for (const name of ["Call", "Email", "LinkedIn"]) {
+      if (name === gone) expect(screen.queryByRole("link", { name })).toBeNull();
+      else expect(screen.getByRole("link", { name })).toBeInTheDocument();
+    }
+  });
+
+  it("a value that cannot be used gives no button: undialable phone, unsafe email, non-web LinkedIn", async () => {
+    m.loadProfile.mockResolvedValue(profile({ phone: "call the front desk", email: "a@b.com?bcc=x@evil.com", linkedin: "javascript:alert(1)" }));
+    view();
+    await flush();
+    expect(screen.queryByRole("link", { name: "Call" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Email" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "LinkedIn" })).toBeNull();
+  });
+
+  it("with none of the three there is no row of buttons at all", async () => {
+    m.loadProfile.mockResolvedValue(profile({ phone: null, email: null, linkedin: null }));
+    view();
+    await flush();
+    for (const name of ["Call", "Email", "LinkedIn"]) expect(screen.queryByRole("link", { name })).toBeNull();
+  });
+
+  it("the buttons sit under the name and chips and above the timeline", async () => {
+    m.loadProfile.mockResolvedValue(profile({ member: MEMBER, memberOf: "self" }));
+    view({ actions: () => <div data-testid="slot" /> });
+    await flush();
+    const name = screen.getByRole("heading", { name: "Jane Tan" });
+    const call = screen.getByRole("link", { name: "Call" });
+    expect(follows(name, call)).toBe(true);
+    expect(follows(call, screen.getByTestId("slot"))).toBe(true);
+    expect(follows(call, screen.getByRole("heading", { name: "Timeline" }))).toBe(true);
+  });
+});
+
+describe("ProfileView: details card", () => {
+  it("shows only the fields the contact has", async () => {
+    m.loadProfile.mockResolvedValue(profile({ phone: null, linkedin: null, website: null }));
+    view();
+    await flush();
+    expect(screen.getByText("Email", { selector: "dt" })).toBeInTheDocument();
+    expect(screen.getByText("Country")).toBeInTheDocument();
+    expect(screen.queryByText("Phone")).toBeNull();
+    expect(screen.queryByText("LinkedIn", { selector: "dt" })).toBeNull();
+    expect(screen.queryByText("Website")).toBeNull();
+    expect(screen.queryByText("(none)")).toBeNull();
+  });
+
+  it("has no details card at all when email, phone, LinkedIn, country and website are all empty", async () => {
+    m.loadProfile.mockResolvedValue(profile({ email: null, phone: null, linkedin: null, country: null, website: null }));
+    view();
+    await flush();
+    expect(document.querySelector("dl")).toBeNull();
+  });
+
+  it("an empty-string field counts as empty", async () => {
+    m.loadProfile.mockResolvedValue(profile({ email: "", phone: "", linkedin: "", country: "", website: "" }));
+    view();
+    await flush();
+    expect(document.querySelector("dl")).toBeNull();
+  });
+
+  it("keeps the card for the legacy Next line alone, when to-dos are off", async () => {
+    m.loadProfile.mockResolvedValue(profile({ email: null, phone: null, linkedin: null, country: null, website: null, member: MEMBER, memberOf: "self" }));
+    view({ estate: { ...ESTATE, todos: false } });
+    await flush();
+    expect(document.querySelector("dl")).not.toBeNull();
+    expect(screen.getByText("Next")).toBeInTheDocument();
+    expect(screen.getByText("Send deck · due 20 Nov 2026")).toBeInTheDocument();
+  });
+
+  it("with to-dos on and no fields there is no card, even for a member with a next action", async () => {
+    m.loadProfile.mockResolvedValue(profile({ email: null, phone: null, linkedin: null, country: null, website: null, member: MEMBER, memberOf: "self" }));
+    view();
+    await flush();
+    expect(document.querySelector("dl")).toBeNull();
+  });
+});
+
+describe("ProfileView: order of the page", () => {
+  it("back, header, quick actions, move-up, to-dos, actions slot, timeline, details, notes, people", async () => {
+    const MOVE = { memberId: "m1", name: "Jane Tan", company: null, group: "intel", reason: "two_way_email", emails: 3, lastAt: new Date(2026, 10, 13, 12).toISOString() };
+    m.loadProfile.mockResolvedValue(
+      profile({
+        kind: "company", personId: null, member: MEMBER, memberOf: "self", group: "intel", moveUp: MOVE,
+        timeline: [{ at: NOON_13, kind: "note", by: null, summary: "Spoke" }], timelineTotal: 1,
+        people: [{ personId: "p9", name: "Raj Rao", title: "CIO", email: null, phone: null }],
+      }),
+    );
+    view({ actions: () => <div data-testid="slot" /> });
+    await flush();
+    await flush();
+    const el = (e: Element | null) => e!;
+    const marks = [
+      screen.getByRole("button", { name: "‹ Contacts" }),
+      screen.getByRole("heading", { name: "Jane Tan" }),
+      screen.getByRole("link", { name: "Call" }),
+      screen.getByText(/Engaging with you/),
+      screen.getByRole("heading", { name: "To do" }),
+      screen.getByTestId("slot"),
+      screen.getByRole("heading", { name: "Timeline" }),
+      screen.getByText("Country"),
+      screen.getByRole("heading", { name: "Notes" }),
+      screen.getByRole("heading", { name: "People" }),
+    ].map(el);
+    for (let i = 0; i < marks.length - 1; i++) {
+      expect(marks[i].compareDocumentPosition(marks[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING, `mark ${i} before mark ${i + 1}`).toBeTruthy();
+    }
+  });
+});
+
+describe("ProfileView: timeline", () => {
+  const entries = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ at: new Date(2026, 10, 20 - i, 12).toISOString(), kind: "note", by: null, summary: `Entry ${i + 1}` }));
+  const shown = () => screen.queryAllByText(/ · note · Entry \d+$/).length;
+
+  it("shows the newest 3, and Show all N reveals every loaded entry", async () => {
+    m.loadProfile.mockResolvedValue(profile({ timeline: entries(7), timelineTotal: 7 }));
+    view();
+    await flush();
+    expect(shown()).toBe(3);
+    expect(screen.getByText(/Entry 1$/)).toBeInTheDocument();
+    expect(screen.getByText(/Entry 3$/)).toBeInTheDocument();
+    expect(screen.queryByText(/Entry 4$/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show all 7" }));
+    expect(shown()).toBe(7);
+    expect(screen.queryByRole("button", { name: /Show all/ })).toBeNull();
+  });
+
+  it("with 3 or fewer entries there is no Show all", async () => {
+    m.loadProfile.mockResolvedValue(profile({ timeline: entries(3), timelineTotal: 3 }));
+    view();
+    await flush();
+    expect(shown()).toBe(3);
+    expect(screen.queryByRole("button", { name: /Show all/ })).toBeNull();
+    expect(screen.queryByText(/^Showing/)).toBeNull();
+  });
+
+  it("N in Show all is the number loaded, not the total; the Showing line waits until all loaded are shown", async () => {
+    m.loadProfile.mockResolvedValue(profile({ timeline: entries(5), timelineTotal: 75 }));
+    view();
+    await flush();
+    expect(screen.getByRole("button", { name: "Show all 5" })).toBeInTheDocument();
+    expect(screen.queryByText(/^Showing/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show all 5" }));
+    expect(shown()).toBe(5);
+    expect(screen.getByText("Showing 5 of 75")).toBeInTheDocument();
+  });
+
+  it("with 3 loaded and more on the server the Showing line is there at once", async () => {
+    m.loadProfile.mockResolvedValue(profile({ timeline: entries(3), timelineTotal: 20 }));
+    view();
+    await flush();
+    expect(screen.getByText("Showing 3 of 20")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Show all/ })).toBeNull();
+  });
+
+  it("no Showing line when everything is loaded", async () => {
+    m.loadProfile.mockResolvedValue(profile({ timeline: entries(5), timelineTotal: 5 }));
+    view();
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Show all 5" }));
+    expect(screen.queryByText(/^Showing/)).toBeNull();
+  });
+});
+
+describe("ProfileView: notes", () => {
+  it("a short note has no More button and no clamp", async () => {
+    m.loadProfile.mockResolvedValue(profile({ notes: "Short note" }));
+    view();
+    await flush();
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+    expect(screen.getByText("Short note")).not.toHaveClass("line-clamp-4");
+  });
+
+  it("a note of exactly 280 characters and 4 lines is not clamped", async () => {
+    const edge = "a".repeat(280);
+    const four = "a\nb\nc\nd";
+    m.loadProfile.mockResolvedValue(profile({ notes: edge, member: { ...MEMBER, notes: four }, memberOf: "self" }));
+    view();
+    await flush();
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+  });
+
+  it.each([
+    ["more than 280 characters", "x".repeat(281)],
+    ["more than 4 lines", "1\n2\n3\n4\n5"],
+  ])("a note with %s is clamped with More, which toggles to Less and back", async (_n, text) => {
+    m.loadProfile.mockResolvedValue(profile({ notes: text }));
+    view();
+    await flush();
+    const note = screen.getByText((_c, el) => el?.tagName === "P" && el.textContent === text);
+    expect(note).toHaveClass("line-clamp-4");
+    const more = screen.getByRole("button", { name: "More" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(more);
+    expect(note).not.toHaveClass("line-clamp-4");
+    const less = screen.getByRole("button", { name: "Less" });
+    expect(less).toHaveAttribute("aria-expanded", "true");
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+    fireEvent.click(less);
+    expect(note).toHaveClass("line-clamp-4");
+    expect(screen.getByRole("button", { name: "More" })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("each note expands on its own", async () => {
+    const long = "y".repeat(300);
+    m.loadProfile.mockResolvedValue(profile({ notes: long, member: { ...MEMBER, notes: long + "!" }, memberOf: "self" }));
+    view();
+    await flush();
+    const mores = screen.getAllByRole("button", { name: "More" });
+    expect(mores).toHaveLength(2);
+    fireEvent.click(mores[0]);
+    expect(screen.getAllByRole("button", { name: "More" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Less" })).toHaveLength(1);
+  });
+});
+
+describe("ProfileView: stepping between contacts", () => {
+  it("shows no arrows without step", async () => {
+    m.loadProfile.mockResolvedValue(profile());
+    view();
+    await flush();
+    expect(screen.queryByRole("button", { name: "Previous contact" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Next contact" })).toBeNull();
+  });
+
+  it("calls the given functions", async () => {
+    m.loadProfile.mockResolvedValue(profile());
+    const prev = vi.fn();
+    const next = vi.fn();
+    view({ step: { prev, next } });
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Next contact" }));
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(prev).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Previous contact" }));
+    expect(prev).toHaveBeenCalledTimes(1);
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables an arrow whose function is missing", async () => {
+    m.loadProfile.mockResolvedValue(profile());
+    const next = vi.fn();
+    view({ step: { next } });
+    await flush();
+    expect(screen.getByRole("button", { name: "Previous contact" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next contact" })).toBeEnabled();
+    cleanup();
+    const prev = vi.fn();
+    view({ step: { prev } });
+    await flush();
+    expect(screen.getByRole("button", { name: "Previous contact" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Next contact" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Next contact" }));
+    expect(prev).not.toHaveBeenCalled();
+  });
+
+  it("disables both arrows while an action is in flight", async () => {
+    m.loadProfile.mockResolvedValue(profile());
+    let setBusy: (b: boolean) => void = () => {};
+    const prev = vi.fn();
+    const next = vi.fn();
+    view({ step: { prev, next }, actions: (_p, _r, s) => ((setBusy = s), null) });
+    await flush();
+    await act(async () => setBusy(true));
+    expect(screen.getByRole("button", { name: "Previous contact" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next contact" })).toBeDisabled();
+    await act(async () => setBusy(false));
+    expect(screen.getByRole("button", { name: "Previous contact" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Next contact" })).toBeEnabled();
   });
 });
 

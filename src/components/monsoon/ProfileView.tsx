@@ -188,6 +188,29 @@ function ExternalLink({ value }: { value: string }) {
   );
 }
 
+/** How many timeline entries show before "Show all". */
+const TIMELINE_FIRST = 3;
+const quickAction =
+  "flex min-h-[44px] flex-1 items-center justify-center rounded-xl bg-neutral-100 px-4 text-[16px] font-medium text-ms-blue active:bg-neutral-200 dark:bg-white/10 dark:text-ms-marigold dark:active:bg-white/20";
+const stepButton =
+  "flex h-11 w-11 items-center justify-center rounded-full text-[24px] leading-none text-ms-blue active:bg-neutral-100 disabled:opacity-30 dark:text-ms-marigold dark:active:bg-white/10";
+
+/** One note: a long one shows its first lines until More is tapped. */
+function Note({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 280 || text.split("\n").length > 4;
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <p className={`whitespace-pre-wrap break-words text-[16px] text-neutral-900 dark:text-white ${long && !open ? "line-clamp-4" : ""}`}>{text}</p>
+      {long ? (
+        <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className={`${linkClass} min-h-[44px] text-[15px] font-medium`}>
+          {open ? "Less" : "More"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 /** Which chooser is open (the type bubble's or the stage bubble's) and where it is drawn: right under the bubbles. */
 export type StagePick = { open: Picking; slot: HTMLElement | null; close: () => void };
 type Picking = "role" | "stage" | "priority" | "group" | null;
@@ -210,6 +233,7 @@ export default function ProfileView({
   onLoaded,
   reloadSignal,
   onPrepare,
+  step,
 }: {
   estate: EstateInfo;
   target: ContactTarget;
@@ -218,6 +242,11 @@ export default function ProfileView({
   onUnauthorized: () => void;
   /** Called when the profile load ends in sign-in (401), not found or a failure. */
   onLoadFailed?: () => void;
+  /**
+   * Steps to the contact before or after this one in the list it was opened from; absent when it
+   * was opened from somewhere else, and an end of the list has no step that way.
+   */
+  step?: { prev?: () => void; next?: () => void };
   /** Renders the profile's actions; `setBusy(true)` locks this view's own navigation until it is released. */
   actions?: (profile: Profile, reload: () => void, setBusy: (busy: boolean) => void, stagePick: StagePick) => ReactNode;
   /** The profile now on screen, or null while there is none (loading, missing, failed, closed). */
@@ -242,6 +271,8 @@ export default function ProfileView({
   // The page kept in this browser from the last time this contact was open shows at once; the read
   // below replaces it.
   const [profile, setProfile] = useState<Profile | null>(() => readKeptProfile(estate.key, target));
+  // The timeline opens on its newest entries; the rest show when asked for.
+  const [allTimeline, setAllTimeline] = useState(false);
   const [tick, setTick] = useState(0);
   const reload = useCallback(() => setTick((n) => n + 1), []);
   const unauthorizedRef = useRef(onUnauthorized);
@@ -375,10 +406,26 @@ export default function ProfileView({
   const companyName = p.company ?? p.timelineOf;
   const subtitle = p.kind === "company" ? null : p.title || p.company;
   const notes = [member?.notes, p.notes].filter((n): n is string => !!n && n.trim() !== "");
+  // One-tap ways to reach the contact, each only when the contact has it.
+  const callHref = p.phone ? (phoneSegments(p.phone).find((seg) => seg.href)?.href ?? null) : null;
+  const emailHref = p.email ? mailHref(p.email) : null;
+  const linkedinHref = p.linkedin ? webHref(p.linkedin) : null;
 
   return (
     <div className="flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-      {back}
+      <div className="flex items-center justify-between gap-2">
+        {back}
+        {step ? (
+          <div className="flex shrink-0 gap-1">
+            <button type="button" aria-label="Previous contact" disabled={actionBusy || !step.prev} onClick={step.prev} className={stepButton}>
+              ‹
+            </button>
+            <button type="button" aria-label="Next contact" disabled={actionBusy || !step.next} onClick={step.next} className={stepButton}>
+              ›
+            </button>
+          </div>
+        ) : null}
+      </div>
 
       {refreshFailed ? (
         <div className="flex items-center justify-between gap-3 px-1">
@@ -516,6 +563,26 @@ export default function ProfileView({
         <div ref={setStageSlot} />
       </header>
 
+      {callHref || emailHref || linkedinHref ? (
+        <div className="flex gap-2">
+          {callHref ? (
+            <a href={callHref} className={quickAction}>
+              Call
+            </a>
+          ) : null}
+          {emailHref ? (
+            <a href={emailHref} className={quickAction}>
+              Email
+            </a>
+          ) : null}
+          {linkedinHref ? (
+            <a href={linkedinHref} target="_blank" rel="noreferrer noopener" className={quickAction}>
+              LinkedIn
+            </a>
+          ) : null}
+        </div>
+      ) : null}
+
       {p.moveUp && moveDone !== p.moveUp.memberId ? (
         <div className={`${card} flex flex-col gap-2 p-4`}>
           <p className="break-words text-[15px] text-neutral-800 dark:text-neutral-100">
@@ -551,57 +618,87 @@ export default function ProfileView({
         />
       ) : null}
 
-      <dl className={`${card} divide-y divide-black/5 dark:divide-white/10`}>
-        <Detail label="Email">
-          {p.email ? (
-            mailHref(p.email) ? (
-              <a href={mailHref(p.email)!} className={linkClass}>
-                {p.email}
-              </a>
-            ) : (
-              p.email
-            )
-          ) : (
-            "(none)"
-          )}
-        </Detail>
-        <Detail label="Phone">
-          {p.phone ? (
-            <span className="whitespace-pre-line">
-              {phoneSegments(p.phone).map((seg, i) =>
-                seg.href ? (
-                  <a key={i} href={seg.href} className={linkClass}>
-                    {seg.text}
-                  </a>
-                ) : (
-                  <span key={i}>{seg.text}</span>
-                ),
-              )}
-            </span>
-          ) : (
-            "(none)"
-          )}
-        </Detail>
-        <Detail label="LinkedIn">{p.linkedin ? <ExternalLink value={p.linkedin} /> : "(none)"}</Detail>
-        <Detail label="Country">{p.country || "(none)"}</Detail>
-        <Detail label="Website">{p.website ? <ExternalLink value={p.website} /> : "(none)"}</Detail>
-        {member?.nextAction && !estate.todos ? (
-          <Detail label="Next">
-            {`${member.nextAction}${member.nextActionDate ? ` · due ${formatDate(member.nextActionDate)}` : ""}`}
-          </Detail>
-        ) : null}
-      </dl>
-
       {actions ? actions(p, reload, setActionBusy, { open: picking, slot: stageSlot, close: closeStage }) : null}
+
+      <section className="flex flex-col gap-2">
+        <h3 className={sectionHeading}>{p.timelineOf ? `Timeline of ${p.timelineOf}` : "Timeline"}</h3>
+        {p.timeline.length === 0 ? (
+          <p className="px-1 text-neutral-500 dark:text-neutral-400">No timeline yet.</p>
+        ) : (
+          <ul className={`${card} divide-y divide-black/5 dark:divide-white/10`}>
+            {(allTimeline ? p.timeline : p.timeline.slice(0, TIMELINE_FIRST)).map((t, i) => (
+              <li key={i} className="px-4 py-3">
+                <p className="whitespace-pre-wrap break-words text-[16px] text-neutral-900 dark:text-white">
+                  {`${formatDate(t.at)} · ${actionLabel(t.kind, t.summary)} · ${t.summary}`}
+                </p>
+                {t.by ? <p className="text-[14px] text-neutral-500 dark:text-neutral-400">{`by ${t.by}`}</p> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        {!allTimeline && p.timeline.length > TIMELINE_FIRST ? (
+          <button type="button" onClick={() => setAllTimeline(true)} className={secondaryButton}>
+            {`Show all ${p.timeline.length}`}
+          </button>
+        ) : p.timelineTotal > p.timeline.length ? (
+          <p className="px-1 text-[14px] text-neutral-500 dark:text-neutral-400">{`Showing ${p.timeline.length} of ${p.timelineTotal}`}</p>
+        ) : null}
+      </section>
+
+      {/* Only the details this contact has; Edit is the way to add the rest. */}
+      {p.email || p.phone || p.linkedin || p.country || p.website || (member?.nextAction && !estate.todos) ? (
+        <dl className={`${card} divide-y divide-black/5 dark:divide-white/10`}>
+          {p.email ? (
+            <Detail label="Email">
+              {emailHref ? (
+                <a href={emailHref} className={linkClass}>
+                  {p.email}
+                </a>
+              ) : (
+                p.email
+              )}
+            </Detail>
+          ) : null}
+          {p.phone ? (
+            <Detail label="Phone">
+              <span className="whitespace-pre-line">
+                {phoneSegments(p.phone).map((seg, i) =>
+                  seg.href ? (
+                    <a key={i} href={seg.href} className={linkClass}>
+                      {seg.text}
+                    </a>
+                  ) : (
+                    <span key={i}>{seg.text}</span>
+                  ),
+                )}
+              </span>
+            </Detail>
+          ) : null}
+          {p.linkedin ? (
+            <Detail label="LinkedIn">
+              <ExternalLink value={p.linkedin} />
+            </Detail>
+          ) : null}
+          {p.country ? <Detail label="Country">{p.country}</Detail> : null}
+          {p.website ? (
+            <Detail label="Website">
+              <ExternalLink value={p.website} />
+            </Detail>
+          ) : null}
+          {member?.nextAction && !estate.todos ? (
+            <Detail label="Next">
+              {`${member.nextAction}${member.nextActionDate ? ` · due ${formatDate(member.nextActionDate)}` : ""}`}
+            </Detail>
+          ) : null}
+        </dl>
+      ) : null}
 
       {notes.length > 0 ? (
         <section className="flex flex-col gap-2">
           <h3 className={sectionHeading}>Notes</h3>
           <div className={`${card} flex flex-col gap-3 p-4`}>
             {notes.map((n, i) => (
-              <p key={i} className="whitespace-pre-wrap break-words text-[16px] text-neutral-900 dark:text-white">
-                {n}
-              </p>
+              <Note key={i} text={n} />
             ))}
           </div>
         </section>
@@ -629,27 +726,6 @@ export default function ProfileView({
           </ul>
         </section>
       ) : null}
-
-      <section className="flex flex-col gap-2">
-        <h3 className={sectionHeading}>{p.timelineOf ? `Timeline of ${p.timelineOf}` : "Timeline"}</h3>
-        {p.timeline.length === 0 ? (
-          <p className="px-1 text-neutral-500 dark:text-neutral-400">No timeline yet.</p>
-        ) : (
-          <ul className={`${card} divide-y divide-black/5 dark:divide-white/10`}>
-            {p.timeline.map((t, i) => (
-              <li key={i} className="px-4 py-3">
-                <p className="whitespace-pre-wrap break-words text-[16px] text-neutral-900 dark:text-white">
-                  {`${formatDate(t.at)} · ${actionLabel(t.kind, t.summary)} · ${t.summary}`}
-                </p>
-                {t.by ? <p className="text-[14px] text-neutral-500 dark:text-neutral-400">{`by ${t.by}`}</p> : null}
-              </li>
-            ))}
-          </ul>
-        )}
-        {p.timelineTotal > p.timeline.length ? (
-          <p className="px-1 text-[14px] text-neutral-500 dark:text-neutral-400">{`Showing ${p.timeline.length} of ${p.timelineTotal}`}</p>
-        ) : null}
-      </section>
     </div>
   );
 }

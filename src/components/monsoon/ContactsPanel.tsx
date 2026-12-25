@@ -307,9 +307,18 @@ export default function ContactsPanel({
   const rows = estateChanged ? [] : hits;
   if (state.open && !estateChanged) {
     const open = state.open;
+    // Where this contact sits among the rows that can be opened, for stepping to the one before or
+    // after it. A row that cannot be opened is stepped over.
+    const stops = askList === null ? rows.map(targetOf).filter((t): t is ContactTarget => t !== null) : [];
+    const at = stops.findIndex((t) => targetKey(t) === targetKey(open));
+    const stepTo = (i: number) => {
+      const t = stops[i];
+      return t ? () => onChange((s) => withOpen(s, t)) : undefined;
+    };
     return (
       <ProfileView
         key={targetKey(open)}
+        step={at >= 0 ? { prev: stepTo(at - 1), next: stepTo(at + 1) } : undefined}
         estate={estate}
         target={open}
         onBack={() => onChange((s) => withOpen(s, null))}
