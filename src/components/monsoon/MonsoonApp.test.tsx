@@ -304,7 +304,8 @@ describe("MonsoonApp", () => {
         body: { ...ESTATES, person: { id: "p1", name: "Dana Lee" }, customer: { name: "Acme" } },
       } as never);
       render(<MonsoonApp />);
-      expect(await screen.findByText("Dana Lee")).toBeInTheDocument();
+      // Their initials, on the round button to their page.
+      expect(await screen.findByRole("button", { name: "Dana Lee, your page" })).toHaveTextContent("DL");
     });
   });
 
@@ -383,21 +384,22 @@ describe("MonsoonApp", () => {
     expect(screen.getByRole("button", { name: "Key needed" })).toBeInTheDocument();
   });
 
-  it("one estate shows no estate chooser; two are small text beside the person's name", async () => {
+  it("one estate is only named; two are small text on the one top row, with the person's page at its end", async () => {
     m.loadEstates.mockResolvedValue({ status: 200, body: { estates: [ESTATES.estates[0]], person: { id: "p1", name: "Dana Lee" } } });
     const one = render(<MonsoonApp />);
     await ready();
     expect(screen.queryByRole("group", { name: "Estate" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Traxo" })).toBeNull();
-    expect(screen.getByText("Dana Lee")).toBeInTheDocument();
+    expect(screen.getByText("Traxo")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Dana Lee, your page" })).toBeInTheDocument();
     one.unmount();
 
     m.loadEstates.mockResolvedValue({ status: 200, body: { ...ESTATES, person: { id: "p1", name: "Dana Lee" } } });
     render(<MonsoonApp />);
     await ready();
     const group = screen.getByRole("group", { name: "Estate" });
-    // On the same line as the name, not a bar of its own.
-    expect(group.parentElement).toContainElement(screen.getByText("Dana Lee"));
+    // On the same row as the way to the person's page, not a bar of its own.
+    expect(group.parentElement?.parentElement).toContainElement(screen.getByRole("button", { name: "Dana Lee, your page" }));
     expect(within(group).getByRole("button", { name: "Traxo" })).toHaveAttribute("aria-pressed", "true");
     await userEvent.setup().click(within(group).getByRole("button", { name: "Zero One" }));
     expect(within(group).getByRole("button", { name: "Zero One" })).toHaveAttribute("aria-pressed", "true");
@@ -2901,14 +2903,29 @@ describe("The user's own page", () => {
     m.loadUserPage.mockResolvedValue({ status: 200, body: { page: PAGE } });
   });
 
-  it("the name under the logo is a button that opens the page for the estate in use, and Back returns", async () => {
+  it("a Claude key that needs attention brings its chip out onto the main screen", async () => {
+    const user = userEvent.setup();
+    m.loadEstates.mockResolvedValue({ status: 200, body: { ...ESTATES, person: DANA, claude: { status: "missing" } } } as never);
+    render(<MonsoonApp />);
+    await ready();
+    expect(screen.queryByRole("button", { name: "Dark mode" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Key needed" }));
+    expect(screen.queryByRole("button", { name: "Dana Lee, your page" })).toBeNull();
+  });
+
+  it("the person's initials are a button that opens the page for the estate in use, and Back returns", async () => {
     const user = userEvent.setup();
     render(<MonsoonApp />);
     await ready();
     const name = screen.getByRole("button", { name: "Dana Lee, your page" });
-    expect(name).toHaveTextContent("Dana Lee");
-    expect(name.className).toContain("min-h-[44px]");
+    expect(name).toHaveTextContent("DL");
+    expect(name.className).toContain("h-11 w-11");
+    // With a page to open, the light / dark switch and the Claude chip are on it, not on the main screen.
+    expect(screen.queryByRole("button", { name: "Dark mode" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "API key" })).toBeNull();
     await user.click(name);
+    expect(screen.getByRole("button", { name: "Dark mode" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "API key" })).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Your work in Traxo" })).toBeInTheDocument();
     expect(m.loadUserPage).toHaveBeenCalledWith("traxo");
     // Its own screen: the capture form is not underneath, so "Phone" here is the user's own.

@@ -113,6 +113,15 @@ function storeEstate(key: string) {
 const targetKey = (t: ContactTarget) => `${t.memberId ?? ""}|${t.personId ?? ""}|${t.orgId ?? ""}`;
 
 // Room at the bottom of the page for what Ask shows there, so the end of the page can be scrolled into view.
+/** A person's initials for the round button to their page: the first and last word of the name. */
+export function initials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return "";
+  const first = [...words[0]][0] ?? "";
+  const last = words.length > 1 ? ([...words[words.length - 1]][0] ?? "") : "";
+  return (first + last).toUpperCase();
+}
+
 const ROOM_FOR_ASK: Record<AskFootprint, string> = {
   pill: "pb-[calc(6rem+env(safe-area-inset-bottom))]",
   bar: "pb-[calc(10rem+env(safe-area-inset-bottom))]",
@@ -1221,6 +1230,9 @@ export default function MonsoonApp() {
   ) : null;
   // The panel's own column: the phone's, character for character, or the left pane's on the desktop
   // layout (px-4 stays: the capture Save bar's -mx-4 depends on it).
+  // The phone: with a page of their own to open, the light / dark switch and the Claude chip are on it.
+  const tucked = !!personName && !!estate?.available;
+  const claudeProblem = claude === "missing" || claude === "key_rejected" || claude === "no_credit";
   const mainClass = wide
     ? "mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 px-4 pb-6 pt-6"
     : `mx-auto flex min-h-dvh max-w-md flex-col gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] ${roomForAsk}`;
@@ -1271,6 +1283,12 @@ export default function MonsoonApp() {
   if (userOpen && estate?.available) {
     return frame(
       <main className={mainClass}>
+        {!wide ? (
+          <div className="flex items-center justify-end gap-1 pt-1">
+            <ThemeSwitch size="h-11 w-11" />
+            <ClaudeChip status={claude} disabled={askBusy} onClick={() => setKeyOpen(true)} />
+          </div>
+        ) : null}
         <UserPanel
           estate={estate}
           draft={userDraft}
@@ -1294,70 +1312,61 @@ export default function MonsoonApp() {
             layout the header bar carries all three. */}
         {!wide && (
           <>
-        <div className="flex items-center justify-between gap-3 pt-2">
-          <MonsoonLogo className="h-8 px-1" />
-          {/* The light / dark switch is 44px, the chip's own height, so the row is no taller for it. */}
-          <div className="flex items-center gap-1">
-            <ThemeSwitch size="h-11 w-11" />
-            <ClaudeChip
-              status={claude}
-              disabled={busy || batchRunning || askBusy || profileBusy}
-              onClick={() => setKeyOpen(true)}
-            />
+        {/* One slim row: the CRMs as small text (the one in use is marked, a tap on another switches; a
+            single CRM is only named), and at the right the person's own page behind their initials. The
+            light / dark switch and the Claude chip live on that page; the chip comes out here only
+            when the key needs attention. Without a page to open, both stay in this row. */}
+        <div className="flex min-h-[44px] items-center justify-between gap-2 pt-1">
+          <div className="flex min-w-0 flex-wrap items-center text-[13px] text-neutral-500 dark:text-neutral-400">
+            {estates.length > 1 && (
+            <div role="group" aria-label="Estate" className="-ml-1 flex flex-wrap items-center">
+              {estates.map((e) => {
+                const selected = e.key === estateKey;
+                return (
+                  <button
+                    key={e.key}
+                    type="button"
+                    aria-pressed={selected}
+                    disabled={!e.available || batchStarted || tidying || reading || batchRunning || askBusy || profileBusy}
+                    onClick={() => chooseEstate(e)}
+                    className={`min-h-[44px] rounded-md px-2 text-[15px] disabled:opacity-40 ${
+                      selected
+                        ? "font-semibold text-ms-blue underline underline-offset-4 dark:text-ms-marigold"
+                        : "text-neutral-500 dark:text-neutral-400"
+                    }`}
+                  >
+                    {e.available ? e.label : `${e.label} (unavailable)`}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+            {estates.length === 1 && estate ? <p className="px-1 text-[15px] font-semibold text-neutral-700 dark:text-neutral-200">{estate.label}</p> : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {tucked && !claudeProblem ? null : (
+              <>
+                {tucked ? null : <ThemeSwitch size="h-11 w-11" />}
+                <ClaudeChip status={claude} disabled={busy || batchRunning || askBusy || profileBusy} onClick={() => setKeyOpen(true)} />
+              </>
+            )}
+            {tucked ? (
+              <button
+                type="button"
+                aria-label={`${personName}, your page`}
+                disabled={busy || batchRunning || askBusy || profileBusy}
+                onClick={() => setUserOpen(true)}
+                className="flex h-11 w-11 items-center justify-center rounded-full disabled:opacity-40"
+              >
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-neutral-200 text-[13px] font-semibold text-neutral-700 dark:bg-ms-night-line dark:text-neutral-100">
+                  {initials(personName ?? "")}
+                </span>
+              </button>
+            ) : personName ? (
+              <p className="px-1 text-[13px] text-neutral-500 dark:text-neutral-400">{personName}</p>
+            ) : null}
           </div>
         </div>
-        {/* The person's name and, only for an account with more than one estate, the estates as small
-            text beside it: the one in use is marked, a tap on another switches. One estate needs no chooser. */}
-        {(personName || estates.length > 1) && (
-          <div className="-my-1 flex flex-wrap items-center px-1 text-[13px] text-neutral-500 dark:text-neutral-400">
-            {personName &&
-              (estate?.available ? (
-                // The tap target is 44px tall; the negative margin keeps the row as slim as the text.
-                <button
-                  type="button"
-                  aria-label={`${personName}, your page`}
-                  disabled={busy || batchRunning || askBusy || profileBusy}
-                  onClick={() => setUserOpen(true)}
-                  className="-my-2 flex min-h-[44px] items-center gap-1 rounded-md pr-2 text-left text-[13px] disabled:opacity-40"
-                >
-                  <span>{personName}</span>
-                  <span aria-hidden="true" className="text-[15px] leading-none text-ms-blue dark:text-ms-marigold">
-                    ›
-                  </span>
-                </button>
-              ) : (
-                <p>{personName}</p>
-              ))}
-            {estates.length > 1 && (
-              <div role="group" aria-label="Estate" className="flex flex-wrap items-center">
-                {personName && (
-                  <span aria-hidden="true" className="pl-2">
-                    ·
-                  </span>
-                )}
-                {estates.map((e) => {
-                  const selected = e.key === estateKey;
-                  return (
-                    <button
-                      key={e.key}
-                      type="button"
-                      aria-pressed={selected}
-                      disabled={!e.available || batchStarted || tidying || reading || batchRunning || askBusy || profileBusy}
-                      onClick={() => chooseEstate(e)}
-                      className={`min-h-[40px] rounded-md px-2 text-[13px] disabled:opacity-40 ${
-                        selected
-                          ? "font-semibold text-ms-blue underline underline-offset-4 dark:text-ms-marigold"
-                          : "text-neutral-500 dark:text-neutral-400"
-                      }`}
-                    >
-                      {e.available ? e.label : `${e.label} (unavailable)`}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
 
         <div
           role="group"
