@@ -10,6 +10,7 @@ import * as api from "./api";
 import { downsizeImage } from "./image";
 
 vi.mock("./api", () => ({
+  loadBoard: vi.fn(),
   signIn: vi.fn(),
   loadEstates: vi.fn(),
   readCards: vi.fn(),
@@ -52,6 +53,12 @@ vi.mock("./askDevice", async (actual) => ({ ...(await actual<typeof import("./as
 
 const m = vi.mocked(api);
 
+/** Contacts opens on the Monsoon view; this goes to the list, where these tests work. Nothing to do on a profile or the list. */
+async function toList(user: { click(el: Element): Promise<void> }) {
+  const chip = screen.queryByRole("button", { name: "Monsoon view" });
+  if (chip?.getAttribute("aria-pressed") === "true") await user.click(chip);
+}
+
 // The phone layout as it was before the desktop work (2026-11-29). These snapshots must never be
 // updated to make a change pass: a difference here means the phone layout changed.
 const ESTATES = {
@@ -77,6 +84,7 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", memoryStorage());
   localStorage.setItem("monsoon.code", "acme");
   vi.resetAllMocks();
+  m.loadBoard.mockResolvedValue({ status: 200, body: { board: [] } } as never);
   vi.mocked(downsizeImage).mockResolvedValue(new Blob(["x"], { type: "image/jpeg" }));
   m.loadEstates.mockResolvedValue({ status: 200, body: ESTATES } as never);
   m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [], done: [] } } as never);
@@ -116,6 +124,7 @@ describe("the phone layout is unchanged", () => {
     const { container } = render(<MonsoonApp />);
     await ready();
     await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await toList(user);
     await screen.findByLabelText("Search contacts");
     await waitFor(() => expect(m.searchContacts).toHaveBeenCalled());
     await act(async () => {});

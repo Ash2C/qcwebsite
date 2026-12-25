@@ -11,6 +11,7 @@ import { fakeMatchMedia } from "./testing/matchMedia";
 import { downsizeImage } from "./image";
 
 vi.mock("./api", () => ({
+  loadBoard: vi.fn(),
   signIn: vi.fn(),
   loadEstates: vi.fn(),
   readCards: vi.fn(),
@@ -55,6 +56,12 @@ vi.mock("./askDevice", async (actual) => ({ ...(await actual<typeof import("./as
 
 const m = vi.mocked(api);
 
+/** Contacts opens on the Monsoon view; this goes to the list, where these tests work. Nothing to do on a profile or the list. */
+async function toList(user: { click(el: Element): Promise<void> }) {
+  const chip = screen.queryByRole("button", { name: "Monsoon view" });
+  if (chip?.getAttribute("aria-pressed") === "true") await user.click(chip);
+}
+
 const TRAXO = { key: "traxo", label: "Traxo", defaultRole: "lp_prospect", available: true, todos: true, roles: [{ key: "lp_prospect", label: "LP prospect" }] };
 const ZEROONE = { key: "zeroone", label: "Zero One", defaultRole: "investor", available: true, todos: true, roles: [{ key: "investor", label: "investor" }] };
 const signedInWith = (...estates: unknown[]) =>
@@ -76,6 +83,7 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", memoryStorage());
   localStorage.setItem("monsoon.code", "acme");
   vi.resetAllMocks();
+  m.loadBoard.mockResolvedValue({ status: 200, body: { board: [] } } as never);
   vi.mocked(downsizeImage).mockResolvedValue(new Blob(["x"], { type: "image/jpeg" }));
   signedInWith(TRAXO, ZEROONE);
   m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [], done: [] } } as never);
@@ -424,6 +432,7 @@ describe("the left pane follows the conversation", () => {
     render(<MonsoonApp />);
     await ready();
     await user.click(within(header()).getByRole("button", { name: "Contacts" }));
+    await toList(user);
     await user.click(await within(left()).findByRole("button", { name: /Jane Tan/ }));
     await user.click(await within(left()).findByRole("button", { name: "Add note" }));
     await user.type(within(left()).getByPlaceholderText("Type or dictate a note"), "Half a note");

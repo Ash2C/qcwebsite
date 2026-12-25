@@ -10,6 +10,7 @@ import * as api from "./api";
 import { downsizeImage } from "./image";
 
 vi.mock("./api", () => ({
+  loadBoard: vi.fn(),
   signIn: vi.fn(),
   loadEstates: vi.fn(),
   readCards: vi.fn(),
@@ -51,6 +52,12 @@ vi.mock("./image", () => ({
 vi.mock("./askDevice", async (actual) => ({ ...(await actual<typeof import("./askDevice")>()), useIsPhone: () => false }));
 
 const m = vi.mocked(api);
+
+/** Contacts opens on the Monsoon view; this goes to the list, where these tests work. Nothing to do on a profile or the list. */
+async function toList(user: { click(el: Element): Promise<void> }) {
+  const chip = screen.queryByRole("button", { name: "Monsoon view" });
+  if (chip?.getAttribute("aria-pressed") === "true") await user.click(chip);
+}
 
 const ESTATES = {
   estates: [
@@ -126,6 +133,7 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", memoryStorage());
   localStorage.setItem("monsoon.code", "acme");
   vi.resetAllMocks();
+  m.loadBoard.mockResolvedValue({ status: 200, body: { board: [] } } as never);
   vi.mocked(downsizeImage).mockResolvedValue(new Blob(["x"], { type: "image/jpeg" }));
   // A profile on a to-do CRM reads its contact's to-dos; most tests have none.
   m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [], done: [] } } as never);
@@ -1354,6 +1362,7 @@ describe("MonsoonApp", () => {
         await speak(user, "x");
         await screen.findByText("Send the deck · 27 Nov");
         await user.click(screen.getByRole("button", { name: "Contacts" }));
+        await toList(user);
         await user.click(screen.getByRole("button", { name: "Capture" }));
         expect(await screen.findByText("Send the deck · 27 Nov")).toBeInTheDocument();
       });
@@ -1640,12 +1649,32 @@ describe("Contacts mode", () => {
   };
   const found = (...contacts: unknown[]) => ({ status: 200, body: { contacts } }) as never;
 
+  it("the Contacts tab opens on the Monsoon view, and again after another CRM is chosen", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [] } } as never);
+    m.loadBoard.mockResolvedValue({
+      status: 200,
+      body: { board: [{ key: "lead", label: "Lead", count: 1, added: 0, movedIn: 0, dots: [{ memberId: "m1", personId: "p1", name: "Jane Tan", company: null, high: true, fresh: false }] }] },
+    } as never);
+    render(<MonsoonApp />);
+    await ready();
+    await user.click(screen.getByRole("button", { name: "Contacts" }));
+    expect(await screen.findByRole("region", { name: "Monsoon view" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Monsoon view" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "Monsoon view" }));
+    expect(screen.queryByRole("region", { name: "Monsoon view" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Zero One" }));
+    expect(await screen.findByRole("region", { name: "Monsoon view" })).toBeInTheDocument();
+  });
+
   async function openContacts(user: User) {
     signedIn();
     m.searchContacts.mockResolvedValue(found(JANE));
     render(<MonsoonApp />);
     await ready();
     await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await toList(user);
     await screen.findByRole("textbox", { name: "Search contacts" });
   }
 
@@ -1662,6 +1691,7 @@ describe("Contacts mode", () => {
     ]);
     await typeName(user);
     await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await toList(user);
     await user.type(await screen.findByRole("textbox", { name: "Search contacts" }), "jane");
     await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
     await user.type(await screen.findByRole("textbox", { name: "Your question" }), "Who?");
@@ -1684,6 +1714,7 @@ describe("Contacts mode", () => {
     await screen.findByText("That contact is no longer on file.");
     expect(screen.queryByRole("textbox", { name: "Search contacts" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await toList(user);
     expect(await screen.findByRole("textbox", { name: "Search contacts" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "High priority" })).toBeInTheDocument();
     expect(screen.queryByText("That contact is no longer on file.")).toBeNull();
@@ -1698,6 +1729,7 @@ describe("Contacts mode", () => {
     await screen.findByText("That contact is no longer on file.");
     await user.click(screen.getByRole("button", { name: "Capture" }));
     await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await toList(user);
     expect(await screen.findByText("That contact is no longer on file.")).toBeInTheDocument();
   });
 
@@ -1769,6 +1801,7 @@ describe("Profile actions and links", () => {
     render(<MonsoonApp />);
     await ready();
     await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await toList(user);
     await user.click(await screen.findByRole("button", { name: /Jane Tan/ }));
     await screen.findByRole("button", { name: "Ask about this contact" });
   }
@@ -1947,6 +1980,7 @@ describe("Profile actions and links", () => {
       render(<MonsoonApp />);
       await ready();
       await user.click(screen.getByRole("button", { name: "Contacts" }));
+      await toList(user);
       await user.click(await screen.findByRole("button", { name: /Jane Tan/ }));
       expect(await screen.findByRole("heading", { name: "To do" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /Next action/ })).toBeNull();
@@ -1970,6 +2004,7 @@ describe("Profile actions and links", () => {
       render(<MonsoonApp />);
       await ready();
       await user.click(screen.getByRole("button", { name: "Contacts" }));
+      await toList(user);
       await user.click(await screen.findByRole("button", { name: /Jane Tan/ }));
       await user.click(await screen.findByRole("button", { name: "Mark done: Send deck" }));
       expect(await screen.findByRole("dialog", { name: "Done: Send deck" })).toBeInTheDocument();
@@ -2048,6 +2083,7 @@ describe("Profile actions and links", () => {
     m.loadProfile.mockResolvedValue({ status: 200, body: { profile: PROFILE } } as never);
     await user.click(screen.getByRole("button", { name: "Capture" }));
     await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await toList(user);
     await screen.findByRole("heading", { name: "Jane Tan" });
     await settle();
     expect(m.researchContact).not.toHaveBeenCalled();
@@ -2079,6 +2115,8 @@ describe("Profile actions and links", () => {
     await user.click(screen.getByRole("button", { name: "Zero One" }));
     release({ status: 200, body: { profile: PROFILE } } as never);
     m.loadProfile.mockResolvedValue({ status: 200, body: { profile: PROFILE } } as never);
+    // The other estate's Contacts starts on the Monsoon view again.
+    await toList(user);
     await user.click(await screen.findByRole("button", { name: /Jane Tan/ }));
     await screen.findByRole("heading", { name: "Jane Tan" });
     await settle();
@@ -2107,6 +2145,7 @@ describe("Profile actions and links", () => {
     // Leaving and returning does not start it again.
     await user.click(screen.getByRole("button", { name: "Capture" }));
     await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await toList(user);
     await screen.findByRole("heading", { name: "Jane Tan" });
     await new Promise((r) => setTimeout(r, 20));
     expect(m.researchContact).toHaveBeenCalledTimes(1);
@@ -2883,6 +2922,7 @@ describe("The user's own page", () => {
     render(<MonsoonApp />);
     await ready();
     await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await toList(user);
     await user.type(await screen.findByRole("textbox", { name: "Search contacts" }), "jane");
     await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
     await user.type(screen.getByRole("textbox", { name: "Your question" }), "Who?");
@@ -2905,6 +2945,7 @@ describe("The user's own page", () => {
     expect(screen.getByRole("textbox", { name: "Your question" })).toHaveValue("");
     await user.click(screen.getByRole("button", { name: "Close" }));
     await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await toList(user);
     expect(await screen.findByRole("textbox", { name: "Search contacts" })).toHaveValue("");
   });
 

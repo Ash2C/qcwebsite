@@ -44,6 +44,8 @@ export type ContactsState = {
   askList?: { title: string; contacts: ShownContact[] } | null;
 };
 export const EMPTY_CONTACTS: ContactsState = { query: "", open: null, draft: null };
+/** How the Contacts tab starts in the app: on the Monsoon view. */
+export const START_CONTACTS: ContactsState = { ...EMPTY_CONTACTS, view: "monsoon" };
 
 const targetKey = (t: ContactTarget) => `${t.memberId ?? ""}|${t.personId ?? ""}|${t.orgId ?? ""}`;
 

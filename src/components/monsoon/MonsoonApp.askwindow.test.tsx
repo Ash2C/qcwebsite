@@ -8,6 +8,7 @@ import MonsoonApp from "./MonsoonApp";
 import * as api from "./api";
 
 vi.mock("./api", () => ({
+  loadBoard: vi.fn(),
   signIn: vi.fn(),
   loadEstates: vi.fn(),
   readCards: vi.fn(),
@@ -46,6 +47,12 @@ vi.mock("./image", () => ({ downsizeImage: vi.fn() }));
 vi.mock("./askDevice", async (actual) => ({ ...(await actual<typeof import("./askDevice")>()), useIsPhone: () => false }));
 
 const m = vi.mocked(api);
+
+/** Contacts opens on the Monsoon view; this goes to the list, where these tests work. Nothing to do on a profile or the list. */
+async function toList(user: { click(el: Element): Promise<void> }) {
+  const chip = screen.queryByRole("button", { name: "Monsoon view" });
+  if (chip?.getAttribute("aria-pressed") === "true") await user.click(chip);
+}
 type User = ReturnType<typeof userEvent.setup>;
 
 const ESTATES = {
@@ -143,6 +150,7 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", memoryStorage());
   localStorage.setItem("monsoon.code", "acme");
   vi.resetAllMocks();
+  m.loadBoard.mockResolvedValue({ status: 200, body: { board: [] } } as never);
   m.loadEstates.mockResolvedValue({ status: 200, body: ESTATES } as never);
   m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [], done: [] } } as never);
   m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [HIT] } } as never);
@@ -177,6 +185,7 @@ async function ask(user: User, text: string) {
 
 async function openAnna(user: User) {
   await user.click(screen.getByRole("button", { name: "Contacts" }));
+  await toList(user);
   await user.click(await screen.findByRole("button", { name: /Anna Lee/ }));
   await screen.findByRole("button", { name: "Ask about this contact" });
 }
@@ -631,6 +640,7 @@ describe("Prepare me stands in only until the profile on screen changes", () => 
   async function prepareOnCompany(user: User) {
     await start();
     await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await toList(user);
     await user.click(await screen.findByRole("button", { name: /Northwind/ }));
     await screen.findByRole("heading", { name: "Northwind" });
     await user.click(await screen.findByRole("button", { name: /^Call Bo/ }));
@@ -657,6 +667,7 @@ describe("Prepare me stands in only until the profile on screen changes", () => 
     await prepareOnCompany(user);
     await user.click(screen.getByRole("button", { name: "To do" }));
     await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await toList(user);
     await screen.findByRole("heading", { name: "Northwind" });
     await waitFor(() => expect(within(askWindow()).getByText("Looking at Northwind")).toBeInTheDocument());
   });
@@ -667,6 +678,7 @@ describe("Escape and focus on a live page", () => {
     const user = userEvent.setup();
     await start();
     await user.click(screen.getByRole("button", { name: "Contacts" }));
+    await toList(user);
     const search = await screen.findByRole("textbox", { name: "Search contacts" });
     await openAsk(user);
     await user.click(search);

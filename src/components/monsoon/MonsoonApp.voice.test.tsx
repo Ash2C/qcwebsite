@@ -8,6 +8,7 @@ import MonsoonApp from "./MonsoonApp";
 import * as api from "./api";
 
 vi.mock("./api", () => ({
+  loadBoard: vi.fn(),
   signIn: vi.fn(),
   loadEstates: vi.fn(),
   readCards: vi.fn(),
@@ -45,6 +46,12 @@ vi.mock("./api", () => ({
 vi.mock("./image", () => ({ downsizeImage: vi.fn() }));
 
 const m = vi.mocked(api);
+
+/** Contacts opens on the Monsoon view; this goes to the list, where these tests work. Nothing to do on a profile or the list. */
+async function toList(user: { click(el: Element): Promise<void> }) {
+  const chip = screen.queryByRole("button", { name: "Monsoon view" });
+  if (chip?.getAttribute("aria-pressed") === "true") await user.click(chip);
+}
 type User = ReturnType<typeof userEvent.setup>;
 
 const ESTATES = {
@@ -168,6 +175,7 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", memoryStorage());
   localStorage.setItem("monsoon.code", "acme");
   vi.resetAllMocks();
+  m.loadBoard.mockResolvedValue({ status: 200, body: { board: [] } } as never);
   FakeRecognition.instances = [];
   vi.stubGlobal("SpeechRecognition", FakeRecognition);
   device("phone");

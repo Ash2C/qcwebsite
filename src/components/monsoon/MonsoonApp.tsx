@@ -30,7 +30,7 @@ import type { AskFootprint } from "./UndoBar";
 import { useAsk } from "./useAsk";
 import { useAskVoiceWiring } from "./useAskVoiceWiring";
 import VoicePill from "./VoicePill";
-import ContactsPanel, { EMPTY_CONTACTS, withOpen, withOpenResearch, type ContactsState, type ContactTarget } from "./ContactsPanel";
+import ContactsPanel, { START_CONTACTS, withOpen, withOpenResearch, type ContactsState, type ContactTarget } from "./ContactsPanel";
 import TodoPanel, { EMPTY_TODOS, FRESH_MS, afterRead, type TodosState } from "./TodoPanel";
 import BatchReview, { makeBatch, type Batch } from "./BatchReview";
 import { describeResult, type SavePrompt } from "./outcomes";
@@ -243,7 +243,7 @@ export default function MonsoonApp() {
     if (askOpen) setAskCollapsed(true);
   }
   // Contacts mode: search text and the open profile live here too, so they survive tab switches and the passcode screen.
-  const [contacts, setContacts] = useState<ContactsState>(EMPTY_CONTACTS);
+  const [contacts, setContacts] = useState<ContactsState>(START_CONTACTS);
   // To do mode: the list and any open form live here too, so they survive tab switches.
   const [todos, setTodos] = useState<TodosState>(EMPTY_TODOS);
   const [ask, setAsk] = useState<AskState>(EMPTY_ASK);
@@ -296,7 +296,7 @@ export default function MonsoonApp() {
       setAsk(EMPTY_ASK);
       setPrepared(null);
       setSendRequest(null);
-      setContacts(EMPTY_CONTACTS);
+      setContacts(START_CONTACTS);
       setTodos(EMPTY_TODOS);
       setTodoFocus(null);
       // The user's page is about one CRM too: its work fields and notes do not carry over.
@@ -524,7 +524,7 @@ export default function MonsoonApp() {
       setAskCollapsed(false);
       setPrepared(null);
       setSendRequest(null);
-      setContacts(EMPTY_CONTACTS);
+      setContacts(START_CONTACTS);
       setTodos(EMPTY_TODOS);
       setMode("capture");
       setKeyOpen(false);
