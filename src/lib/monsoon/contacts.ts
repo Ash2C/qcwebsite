@@ -244,6 +244,11 @@ export async function recentContacts(db: ClientBase, opts?: QueryOptions & { gro
 // --- profile -----------------------------------------------------------------------------------
 
 type Target = { memberId?: string; personId?: string; orgId?: string };
+// Every stage of the estate, in pipeline order, read with the contact's own row to save a round trip.
+const STAGES_COLUMN = `(SELECT coalesce(json_agg(json_build_object('key', s.key, 'label', s.label, 'terminal', s.terminal)
+                                         ORDER BY s.ord, s.key), '[]'::json) FROM stages s) AS stages`;
+const stagesOf = (rows: unknown): Profile["stages"] =>
+  (rows as Profile["stages"]).map((r) => ({ key: r.key, label: r.label, terminal: r.terminal }));
 type ProfileMember = NonNullable<Profile["member"]>;
 
 async function loadMember(
@@ -252,20 +257,22 @@ async function loadMember(
   today: string,
   ready: boolean,
 ): Promise<{ member: ProfileMember; timeline: TimelineEntry[]; total: number }> {
+  // One statement, so one round trip: the membership, its newest touches and how many there are.
   const m = (
     await db.query(
-      `SELECT id, person_id, role, stage, owner, priority, next_action, next_action_date::text AS next_action_date, notes${
-        ready ? ", contact_group" : ""
-      }
-         FROM members WHERE id = $1`,
+      `SELECT m.id, m.person_id, m.role, m.stage, m.owner, m.priority, m.next_action, m.next_action_date::text AS next_action_date, m.notes${
+        ready ? ", m.contact_group" : ""
+      },
+              (SELECT coalesce(json_agg(json_build_object('at', t.at, 'kind', t.kind, 'by_whom', t.by_whom, 'summary', t.summary)
+                                        ORDER BY t.at DESC, t.id DESC), '[]'::json)
+                 FROM (SELECT id, at, kind, by_whom, summary FROM touches WHERE member_id = m.id ORDER BY at DESC, id DESC LIMIT ${LIST_MAX}) t) AS timeline,
+              (SELECT count(*)::int FROM touches WHERE member_id = m.id) AS total
+         FROM members m WHERE m.id = $1`,
       [memberId],
     )
   ).rows[0];
-  const tl = await db.query(
-    `SELECT at, kind, by_whom, summary FROM touches WHERE member_id = $1 ORDER BY at DESC, id DESC LIMIT ${LIST_MAX}`,
-    [memberId],
-  );
-  const total = await db.query("SELECT count(*)::int AS n FROM touches WHERE member_id = $1", [memberId]);
+  const tl = { rows: m.timeline as { at: string; kind: string; by_whom: string | null; summary: string }[] };
+  const total = { rows: [{ n: m.total as number }] };
   return {
     member: {
       memberId: m.id,
@@ -281,7 +288,8 @@ async function loadMember(
       notes: clip(m.notes, NOTES_MAX),
     },
     timeline: tl.rows.map((t) => ({
-      at: iso(t.at),
+      // Read out of JSON, so text: the same instant in the form a timestamp column gives.
+      at: new Date(t.at).toISOString(),
       kind: t.kind,
       by: t.by_whom,
       summary: clip(t.summary, SUMMARY_MAX) as string,
@@ -294,7 +302,7 @@ async function personProfile(db: ClientBase, personId: string, today: string, re
   const r = (
     await db.query(
       `SELECT p.id, p.org_id, p.name, p.title, p.email, p.phone, p.linkedin_url, p.country, p.notes,
-              po.name AS company, po.website, own.id AS own_id, cm.id AS co_id
+              po.name AS company, po.website, own.id AS own_id, cm.id AS co_id, ${STAGES_COLUMN}
          FROM people p
          LEFT JOIN orgs po ON po.id = p.org_id
          LEFT JOIN members own ON own.person_id = p.id
@@ -327,14 +335,14 @@ async function personProfile(db: ClientBase, personId: string, today: string, re
     timeline: loaded?.timeline ?? [],
     timelineTotal: loaded?.total ?? 0,
     people: [],
-    stages: [],
+    stages: stagesOf(r.stages),
   };
 }
 
 async function companyProfile(db: ClientBase, orgId: string, today: string, ready: boolean): Promise<Profile | null> {
   const r = (
     await db.query(
-      `SELECT o.id, o.name, o.country, o.website, o.notes, m.id AS mid
+      `SELECT o.id, o.name, o.country, o.website, o.notes, m.id AS mid, ${STAGES_COLUMN}
          FROM orgs o LEFT JOIN members m ON m.org_id = o.id WHERE o.id = $1`,
       [orgId],
     )
@@ -366,7 +374,7 @@ async function companyProfile(db: ClientBase, orgId: string, today: string, read
     timeline: loaded?.timeline ?? [],
     timelineTotal: loaded?.total ?? 0,
     people: people.rows.map((p) => ({ personId: p.id, name: p.name, title: p.title, email: p.email, phone: p.phone })),
-    stages: [],
+    stages: stagesOf(r.stages),
   };
 }
 
@@ -379,11 +387,18 @@ export async function getProfile(db: ClientBase, target: Target, today: string, 
   const key = (["memberId", "personId", "orgId"] as const).find((k) => target?.[k] !== undefined);
   if (!key || !valid(target[key])) return null;
   const id = target[key] as string;
-  // Outside the read-only transaction below: both of these open their own.
+  // Before the read-only transaction: the check may have to ask the database.
   const ready = await groupsReady(db);
-  const profile = await readProfile(db, key, id, today, ready, opts);
-  if (profile?.member && ready) profile.moveUp = await moveUpFor(db, profile.member.memberId, opts);
-  return profile;
+  // One transaction for the page and its move-up suggestion (the reads inside join it).
+  return readOnly(
+    db,
+    async () => {
+      const profile = await readProfile(db, key, id, today, ready, opts);
+      if (profile?.member && ready) profile.moveUp = await moveUpFor(db, profile.member.memberId, opts);
+      return profile;
+    },
+    opts,
+  );
 }
 
 function readProfile(
@@ -405,9 +420,6 @@ function readProfile(
         if (!m) return null;
         found = m.person_id ? await personProfile(db, m.person_id, today, ready) : await companyProfile(db, m.org_id, today, ready);
       }
-      if (!found) return null;
-      const stages = await db.query("SELECT key, label, terminal FROM stages ORDER BY ord, key");
-      found.stages = stages.rows.map((r) => ({ key: r.key, label: r.label, terminal: r.terminal }));
       return found;
     },
     opts,

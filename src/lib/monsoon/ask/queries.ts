@@ -147,7 +147,11 @@ export async function readOnly<T>(db: ClientBase, fn: () => Promise<T>, opts?: Q
   reading.add(db);
   try {
     const out = await fn();
-    await db.query("COMMIT");
+    // Sent, not waited for: the reads are done and nothing was written, so the answer does not
+    // depend on it, and waiting is one more round trip to a CRM that may be far away. The connection
+    // runs its statements in order, so whatever is asked next comes after it. If it fails the
+    // connection itself has failed, which the next statement on it reports.
+    db.query("COMMIT").catch(() => {});
     return out;
   } catch (err) {
     try {

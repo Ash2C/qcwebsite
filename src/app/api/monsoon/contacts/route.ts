@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAccount } from "@/lib/monsoon/accounts/account";
+import { readOnly } from "@/lib/monsoon/ask/queries";
 import { recentContacts, searchContacts } from "@/lib/monsoon/contacts";
 import { GROUPS, type ContactGroup } from "@/lib/monsoon/group-names";
 import { groupsOn, groupsReady, readSwitches } from "@/lib/monsoon/groups";
@@ -58,36 +59,41 @@ async function get(request: Request) {
 
   try {
     const body = await account.withDb(estate.key, async (db) => {
-      if (imports) return { imports: await listImports(db), stages: await listStages(db) };
-      // Which groups to keep. Below schema version 3 there are none, and nothing is filtered.
-      let groups: ContactGroup[] | undefined;
-      let allShown = false;
-      if (await groupsReady(db)) {
-        if (named) groups = [named];
-        else if (askedGroup !== "all" && !searching && !importing) {
-          const on = groupsOn(await readSwitches(db), "contacts");
-          if (on.length > 0) groups = on;
-          else allShown = true;
+      // Before the read-only transaction: the check may have to ask the database.
+      const ready = await groupsReady(db);
+      // One read-only transaction for the whole answer: the reads inside join it (see readOnly).
+      return readOnly(db, async () => {
+        if (imports) return { imports: await listImports(db), stages: await listStages(db) };
+        // Which groups to keep. Below schema version 3 there are none, and nothing is filtered.
+        let groups: ContactGroup[] | undefined;
+        let allShown = false;
+        if (ready) {
+          if (named) groups = [named];
+          else if (askedGroup !== "all" && !searching && !importing) {
+            const on = groupsOn(await readSwitches(db), "contacts");
+            if (on.length > 0) groups = on;
+            else allShown = true;
+          }
         }
-      }
-      const meta = { groupFilter: groups ?? null, ...(allShown ? { allShown: true } : {}) };
-      const inGroups = groups ? { groups } : {};
-      if (label !== "") return { ...(await listImported(db, { label, ...sift, ...inGroups, today })), ...meta };
-      if (searching) {
-        // A search keeps its own order (best match first) unless a sort was asked for. The filters
-        // run in the query, before its cap of 30.
-        const found = await withWork(
-          db,
-          await searchContacts(db, q, { ...inGroups, ...(high ? { high } : {}), ...(stage !== "" ? { stage } : {}) }),
-          today,
-        );
-        return { contacts: sort === "recent" ? found : sortHits(found, sort, flip), total: found.length, ...meta };
-      }
-      if (!high && sort === "recent" && stage === "") {
-        const recent = await withWork(db, await recentContacts(db, ...(groups ? [{ groups }] : [])), today);
-        return { contacts: recent, total: recent.length, ...meta };
-      }
-      return { ...(await listMembers(db, { ...sift, ...inGroups, today })), ...meta };
+        const meta = { groupFilter: groups ?? null, ...(allShown ? { allShown: true } : {}) };
+        const inGroups = groups ? { groups } : {};
+        if (label !== "") return { ...(await listImported(db, { label, ...sift, ...inGroups, today })), ...meta };
+        if (searching) {
+          // A search keeps its own order (best match first) unless a sort was asked for. The filters
+          // run in the query, before its cap of 30.
+          const found = await withWork(
+            db,
+            await searchContacts(db, q, { ...inGroups, ...(high ? { high } : {}), ...(stage !== "" ? { stage } : {}) }),
+            today,
+          );
+          return { contacts: sort === "recent" ? found : sortHits(found, sort, flip), total: found.length, ...meta };
+        }
+        if (!high && sort === "recent" && stage === "") {
+          const recent = await withWork(db, await recentContacts(db, ...(groups ? [{ groups }] : [])), today);
+          return { contacts: recent, total: recent.length, ...meta };
+        }
+        return { ...(await listMembers(db, { ...sift, ...inGroups, today })), ...meta };
+      });
     });
     return NextResponse.json(body);
   } catch (err) {

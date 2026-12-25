@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import type { Client } from "pg";
 import { requireAccount } from "@/lib/monsoon/accounts/account";
-import { readOnly } from "@/lib/monsoon/ask/queries";
+import { actionTouches, readOnly } from "@/lib/monsoon/ask/queries";
 import { readJson } from "@/lib/monsoon/body";
 import { groupsOn, groupsReady, readSwitches } from "@/lib/monsoon/groups";
-import { listNudges, snoozeNudge } from "@/lib/monsoon/nudges";
+import { pendingNudges, snoozeNudge } from "@/lib/monsoon/nudges";
 import { ensureOwner } from "@/lib/monsoon/owners";
 import { resolveToday } from "@/lib/monsoon/today";
 import {
@@ -12,7 +12,7 @@ import {
   completeTodo,
   dropTodo,
   editTodo,
-  listTodos,
+  pendingTodos,
   reopenTodo,
   setOutcome,
   todosReady,
@@ -94,11 +94,14 @@ async function get(request: Request) {
       const grouped = member === null && (await groupsReady(db));
       // One read-only transaction for the whole answer: the reads inside join it (see readOnly).
       return readOnly(db, async () => {
-        const { open, done } = await listTodos(db, viewer, today, member !== null ? { memberId: member } : undefined);
-        if (member !== null) return { ready: true as const, open, done };
+        const todos = await pendingTodos(db, viewer, today, member !== null ? { memberId: member } : undefined);
+        if (member !== null) return { ready: true as const, ...todos.finish(await actionTouches(db, todos.ids)) };
         // Only the groups switched on for nudges; below schema version 3 there are no groups.
         const groups = grouped ? groupsOn(await readSwitches(db), "nudges") : undefined;
-        return { ready: true as const, open, done, nudges: await listNudges(db, viewer, today, { limit, ...(groups ? { groups } : {}) }) };
+        const nudges = await pendingNudges(db, viewer, today, { limit, ...(groups ? { groups } : {}) });
+        // One touches read for the to-dos and the nudges together.
+        const touches = await actionTouches(db, [...new Set([...todos.ids, ...nudges.ids])]);
+        return { ready: true as const, ...todos.finish(touches), nudges: nudges.finish(touches) };
       });
     });
     return NextResponse.json(body);

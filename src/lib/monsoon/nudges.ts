@@ -4,7 +4,7 @@
 import type { ClientBase } from "pg";
 import { actionTouches, readOnly, type QueryOptions } from "./ask/queries";
 import type { ContactGroup } from "./group-names";
-import { contactFromRow, type TodoContact, type Viewer } from "./todos";
+import { contactFromRow, type Pending, type TodoContact, type Viewer } from "./todos";
 
 export const NUDGE_PAGE = 10;
 export const SNOOZE_DAYS = 14;
@@ -49,29 +49,52 @@ const ORDER = `
   ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 WHEN 'low' THEN 2 ELSE 3 END,
            ord DESC, name, member_id`;
 
-async function page(
+const KINDS = ["no_next_step", "quiet"] as const;
+const FILTER = { no_next_step: "needs_step", quiet: "is_quiet AND NOT needs_step" } as const;
+
+/**
+ * listNudges without the touches read and without a transaction of its own (see Pending). Both
+ * lists come from one statement, so one round trip: each is cut and counted on its own, then the
+ * rows are put back in list order.
+ */
+export async function pendingNudges(
   db: ClientBase,
-  which: "no_next_step" | "quiet",
-  params: unknown[],
-  limit: number,
-  groups?: ContactGroup[],
-): Promise<{ rows: Nudge[]; total: number }> {
-  const filter = which === "no_next_step" ? "needs_step" : "is_quiet AND NOT needs_step";
+  viewer: Viewer,
+  today: string,
+  opts?: { limit?: number; groups?: ContactGroup[] },
+): Promise<Pending<Nudges>> {
+  const wanted = opts?.limit;
+  const limit = typeof wanted === "number" && Number.isFinite(wanted) ? Math.max(0, Math.trunc(wanted)) : NUDGE_PAGE;
+  const groups = opts?.groups;
+  const list = (which: (typeof KINDS)[number]) =>
+    `(SELECT '${which}' AS which, f.*, count(*) OVER ()::int AS total FROM flagged f WHERE ${FILTER[which]} ${ORDER} LIMIT $6::int)`;
   // LIMIT 0 would hide the total, so ask for at least one row and trim.
   const r = await db.query(
     `${candidates(groups !== undefined)}
-     SELECT *, count(*) OVER ()::int AS total FROM flagged WHERE ${filter} ${ORDER} LIMIT $6::int`,
-    [...params, Math.max(limit, 1), ...(groups !== undefined ? [groups] : [])],
+     SELECT * FROM (${list("no_next_step")} UNION ALL ${list("quiet")}) u
+     ORDER BY which, ${ORDER.replace("ORDER BY", "")}`,
+    [today, viewer.solo, viewer.ownerKey, QUIET_DAYS.high, QUIET_DAYS.medium, Math.max(limit, 1), ...(groups !== undefined ? [groups] : [])],
   );
-  const shown = r.rows.slice(0, limit);
-  const touches = await actionTouches(db, shown.map((row) => row.member_id as string));
-  return {
-    rows: shown.map((row) => ({
+  const of = (which: (typeof KINDS)[number]) => {
+    const all = r.rows.filter((row) => row.which === which);
+    return { shown: all.slice(0, limit), total: all.length > 0 ? (all[0].total as number) : 0 };
+  };
+  const first = of("no_next_step");
+  const second = of("quiet");
+  const rows = (which: (typeof KINDS)[number], shown: typeof first.shown, touches: Parameters<Pending<Nudges>["finish"]>[0]): Nudge[] =>
+    shown.map((row) => ({
       kind: which,
       contact: contactFromRow(row, touches.get(row.member_id) ?? []),
       quietDays: which === "quiet" ? (row.quiet_days as number) : null,
-    })),
-    total: r.rows.length > 0 ? (r.rows[0].total as number) : 0,
+    }));
+  return {
+    ids: [...new Set([...first.shown, ...second.shown].map((row) => row.member_id as string))],
+    finish: (touches) => ({
+      noNextStep: rows("no_next_step", first.shown, touches),
+      quiet: rows("quiet", second.shown, touches),
+      noNextStepTotal: first.total,
+      quietTotal: second.total,
+    }),
   };
 }
 
@@ -88,15 +111,11 @@ export function listNudges(
   today: string,
   opts?: QueryOptions & { limit?: number; groups?: ContactGroup[] },
 ): Promise<Nudges> {
-  const wanted = opts?.limit;
-  const limit = typeof wanted === "number" && Number.isFinite(wanted) ? Math.max(0, Math.trunc(wanted)) : NUDGE_PAGE;
-  const params = [today, viewer.solo, viewer.ownerKey, QUIET_DAYS.high, QUIET_DAYS.medium];
   return readOnly(
     db,
     async () => {
-      const first = await page(db, "no_next_step", params, limit, opts?.groups);
-      const second = await page(db, "quiet", params, limit, opts?.groups);
-      return { noNextStep: first.rows, quiet: second.rows, noNextStepTotal: first.total, quietTotal: second.total };
+      const pending = await pendingNudges(db, viewer, today, opts);
+      return pending.finish(await actionTouches(db, pending.ids));
     },
     opts,
   );

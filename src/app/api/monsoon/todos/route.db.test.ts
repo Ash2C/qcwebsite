@@ -93,7 +93,7 @@ describe.skipIf(!testDb.available)("/api/monsoon/todos (real Postgres)", () => {
     expect(seen.filter((s) => s.startsWith("BEGIN"))).toHaveLength(1);
     expect(seen.filter((s) => s === "COMMIT")).toHaveLength(1);
     expect(seen.filter((s) => /schema_migrations/.test(s)).length).toBeLessThanOrEqual(1);
-    expect(seen.length).toBeLessThanOrEqual(11);
+    expect(seen.length).toBeLessThanOrEqual(8);
     expect(seen.some((s) => /\b(INSERT|UPDATE|DELETE)\b/i.test(s))).toBe(false);
   });
 

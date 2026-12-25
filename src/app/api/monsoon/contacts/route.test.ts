@@ -30,7 +30,8 @@ import type { Account } from "@/lib/monsoon/accounts/account";
 import { fakeAccount, signInAs, signOut } from "@/lib/monsoon/testing/account";
 import { GET } from "./route";
 
-const fakeDb = { fake: true };
+// The route wraps its reads in one read-only transaction, so the fake answers BEGIN and COMMIT.
+const fakeDb = { fake: true, query: async () => ({ rows: [], rowCount: 0 }) };
 const PIPELINES = [
   { key: "traxo", label: "Traxo", defaultRole: "lp_prospect", connected: true },
   { key: "zeroone", label: "Zero One", defaultRole: "investor", connected: true },

@@ -104,7 +104,27 @@ export function contactFromRow(row: Record<string, any>, touches: ActionTouch[])
   };
 }
 
-/** Runs a to-do SELECT with `where`/`order`/`limit` after it and builds the Todo values. No transaction of its own. */
+/**
+ * Rows that are read but still lack their contacts' last actions: `ids` are the members to read
+ * touches for, `finish` builds the answer from them. It lets one touches read (one round trip to the
+ * CRM) serve several lists.
+ */
+export type Pending<T> = { ids: string[]; finish(touches: Map<string, ActionTouch[]>): T };
+
+/** Runs a to-do SELECT with `where`/`order`/`limit` after it; the Todo values are built by `finish`. No transaction of its own. */
+async function todoRows(
+  db: ClientBase,
+  viewer: Viewer,
+  today: string,
+  tail: string,
+  params: unknown[],
+): Promise<Pending<Todo[]>> {
+  const r = await db.query(`${TODO_SELECT} ${tail}`, params);
+  const ids = [...new Set(r.rows.filter((row) => row.member_id).map((row) => row.member_id as string))];
+  return { ids, finish: (touches) => buildTodos(r.rows, touches, viewer, today) };
+}
+
+/** todoRows and the touches read for them. No transaction of its own. */
 async function loadTodos(
   db: ClientBase,
   viewer: Viewer,
@@ -112,10 +132,13 @@ async function loadTodos(
   tail: string,
   params: unknown[],
 ): Promise<Todo[]> {
-  const r = await db.query(`${TODO_SELECT} ${tail}`, params);
-  const ids = [...new Set(r.rows.filter((row) => row.member_id).map((row) => row.member_id as string))];
-  const touches = await actionTouches(db, ids);
-  return r.rows.map((row) => {
+  const pending = await todoRows(db, viewer, today, tail, params);
+  return pending.finish(await actionTouches(db, pending.ids));
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function buildTodos(rows: any[], touches: Map<string, ActionTouch[]>, viewer: Viewer, today: string): Todo[] {
+  return rows.map((row) => {
     let contact: TodoContact | null = null;
     if (row.member_id) {
       contact = contactFromRow(row, touches.get(row.member_id) ?? []);
@@ -167,32 +190,46 @@ export function listTodos(
   return readOnly(
     db,
     async () => {
-      if (opts?.memberId !== undefined && !UUID_RE.test(opts.memberId)) return { open: [], done: [] };
-      const params: unknown[] = [];
-      const where = scopeOf(viewer, opts?.memberId, params);
-      const scope = where.length ? `${where.join(" AND ")} AND ` : "";
-      const open = await loadTodos(
-        db,
-        viewer,
-        today,
-        `WHERE ${scope}t.status = 'open' ORDER BY t.due_date NULLS LAST, t.created_at, t.id`,
-        params,
-      );
-      const days = Number.isFinite(opts?.doneDays) ? Math.max(0, Math.trunc(opts?.doneDays as number)) : DEFAULT_DONE_DAYS;
-      const doneParams = [...params];
-      doneParams.push(days);
-      const done = await loadTodos(
-        db,
-        viewer,
-        today,
-        `WHERE ${scope}t.status = 'done' AND t.closed_at > clock_timestamp() - ($${doneParams.length}::int * interval '1 day')
-         ORDER BY t.closed_at DESC, t.id LIMIT ${DONE_LIMIT}`,
-        doneParams,
-      );
-      return { open, done };
+      const pending = await pendingTodos(db, viewer, today, opts);
+      return pending.finish(await actionTouches(db, pending.ids));
     },
     opts,
   );
+}
+
+/** listTodos without the touches read and without a transaction of its own (see Pending). */
+export async function pendingTodos(
+  db: ClientBase,
+  viewer: Viewer,
+  today: string,
+  opts?: { memberId?: string; doneDays?: number },
+): Promise<Pending<{ open: Todo[]; done: Todo[] }>> {
+  if (opts?.memberId !== undefined && !UUID_RE.test(opts.memberId)) return { ids: [], finish: () => ({ open: [], done: [] }) };
+  const params: unknown[] = [];
+  const where = scopeOf(viewer, opts?.memberId, params);
+  const scope = where.length ? `${where.join(" AND ")} AND ` : "";
+  const open = await todoRows(
+    db,
+    viewer,
+    today,
+    `WHERE ${scope}t.status = 'open' ORDER BY t.due_date NULLS LAST, t.created_at, t.id`,
+    params,
+  );
+  const days = Number.isFinite(opts?.doneDays) ? Math.max(0, Math.trunc(opts?.doneDays as number)) : DEFAULT_DONE_DAYS;
+  const doneParams = [...params];
+  doneParams.push(days);
+  const done = await todoRows(
+    db,
+    viewer,
+    today,
+    `WHERE ${scope}t.status = 'done' AND t.closed_at > clock_timestamp() - ($${doneParams.length}::int * interval '1 day')
+     ORDER BY t.closed_at DESC, t.id LIMIT ${DONE_LIMIT}`,
+    doneParams,
+  );
+  return {
+    ids: [...new Set([...open.ids, ...done.ids])],
+    finish: (touches) => ({ open: open.finish(touches), done: done.finish(touches) }),
+  };
 }
 
 /**
