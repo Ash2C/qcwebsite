@@ -399,6 +399,23 @@ describe("the left pane follows the conversation", () => {
     expect(await within(left()).findByText("From Ask:")).toBeInTheDocument();
   });
 
+  it("Ask about this contact puts the contact's line in the question box without sending, and only once", async () => {
+    const user = userEvent.setup();
+    m.loadProfile.mockResolvedValue({ status: 200, body: { profile: PROFILE } } as never);
+    m.askCrm.mockResolvedValueOnce(withView("Here is Jane.", { kind: "contact", note: "Opened Jane Tan on the left", label: "Jane Tan", ref: JANE_REF }));
+    render(<MonsoonApp />);
+    await ready();
+    await askIt(user, "Open Jane");
+    await within(left()).findByRole("heading", { name: "Jane Tan" });
+    await user.type(askBox(), "Who is warm?");
+    const about = await within(left()).findByRole("button", { name: "Ask about this contact" });
+    await user.click(about);
+    expect(askBox()).toHaveValue("Who is warm?\nAbout Jane Tan: ");
+    await user.click(about);
+    expect(askBox()).toHaveValue("Who is warm?\nAbout Jane Tan: ");
+    expect(m.askCrm).toHaveBeenCalledTimes(1);
+  });
+
   it("a to-do view opens To do with the rows highlighted", async () => {
     const user = userEvent.setup();
     const row = (id: string, title: string) => ({ id, title, dueDate: null, firstDueDate: null, movedCount: 0, status: "open", outcome: null, closedAt: null, owner: null, mine: true, due: "undated", contact: null });

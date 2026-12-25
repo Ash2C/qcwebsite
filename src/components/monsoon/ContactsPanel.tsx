@@ -421,7 +421,8 @@ export default function ContactsPanel({
             onUnauthorized={onUnauthorized}
             onBusy={onBusy}
             setViewBusy={setViewBusy}
-            onAsk={onAsk}
+            // Full screen, Ask is in the contact's top row; the button under the actions is left out.
+            onAsk={fullBleed ? undefined : onAsk}
             autoResearch={state.autoResearch === true}
             onAutoResearchDone={() => onChange((s) => (s.autoResearch ? { ...s, autoResearch: false } : s))}
             draftKey={targetKey(open)}

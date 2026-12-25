@@ -221,7 +221,7 @@ async function openAnna(user: User) {
   await user.click(screen.getByRole("button", { name: "Contacts" }));
   await toList(user);
   await user.click(await screen.findByRole("button", { name: /Anna Lee/ }));
-  await screen.findByRole("button", { name: "Ask about this contact" });
+  await screen.findByRole("button", { name: "Add note" });
 }
 
 /** Minimised: the conversation is kept but hidden, the bar shows, and the pill row is back. */
@@ -509,18 +509,14 @@ describe("Ask as a floating window over a live page", () => {
 
     // Where the voice pill shows (useIsPhone) the window opening by itself (a spoken answer with a card)
     // leaves the box unfocused: see MonsoonApp.voice.test.tsx. Where the Ask button shows instead, a coarse
-    // pointer changes nothing: the Ask button and Ask about this contact both focus the box.
-    it("with the Ask button shown, a coarse pointer still focuses the question box from the button and Ask about this contact", async () => {
+    // pointer changes nothing: the Ask button focuses the box.
+    it("with the Ask button shown, a coarse pointer still focuses the question box from the button", async () => {
       pointer(true);
       const user = userEvent.setup();
       await start();
       await openAnna(user);
       await openAsk(user);
       expect(questionBox()).toHaveFocus();
-      await user.click(screen.getByRole("button", { name: "Minimise Ask and keep reading" }));
-      await user.click(screen.getByRole("button", { name: "Ask about this contact" }));
-      expect(await screen.findByRole("textbox", { name: "Your question" })).toHaveFocus();
-      expect(questionBox()).toHaveValue("About Anna Lee: ");
     });
   });
 });

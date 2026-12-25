@@ -1889,7 +1889,7 @@ describe("Profile actions and links", () => {
     await user.click(screen.getByRole("button", { name: "Contacts" }));
     await toList(user);
     await user.click(await screen.findByRole("button", { name: /Jane Tan/ }));
-    await screen.findByRole("button", { name: "Ask about this contact" });
+    await screen.findByRole("button", { name: "Add note" });
   }
 
   it("a chip under an answer opens that profile in Contacts and keeps the conversation", async () => {
@@ -2299,41 +2299,13 @@ describe("Profile actions and links", () => {
     expect(m.researchContact).toHaveBeenCalledTimes(1);
   });
 
-  it("Ask about this contact switches to Ask with the draft and focuses the box, without sending", async () => {
+  it("the full-screen contact has no Ask about this contact button: Ask is in its top row and opens empty", async () => {
     const user = userEvent.setup();
     await openJane(user);
-    await user.click(screen.getByRole("button", { name: "Ask about this contact" }));
-    const box = await screen.findByRole("textbox", { name: "Your question" });
-    expect(box).toHaveValue("About Jane Tan: ");
-    expect(box).toHaveFocus();
-    expect(m.askCrm).not.toHaveBeenCalled();
-  });
-
-  it("Ask about this contact keeps a draft that is already typed, adding the line below it", async () => {
-    const user = userEvent.setup();
-    await openJane(user);
+    expect(screen.queryByRole("button", { name: "Ask about this contact" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Ask Monsoon" }));
-    await user.type(await screen.findByRole("textbox", { name: "Your question" }), "Who is warm?");
-    await user.click(screen.getByRole("button", { name: "Close" }));
-    await user.click(await screen.findByRole("button", { name: "Ask about this contact" }));
-    expect(await screen.findByRole("textbox", { name: "Your question" })).toHaveValue("Who is warm?\nAbout Jane Tan: ");
-  });
-
-  it("Ask about this contact does not add the line again when the draft already has it", async () => {
-    const user = userEvent.setup();
-    await openJane(user);
-    await user.click(screen.getByRole("button", { name: "Ask about this contact" }));
-    const box = await screen.findByRole("textbox", { name: "Your question" });
-    await user.type(box, "is she warm?");
-    await user.click(screen.getByRole("button", { name: "Close" }));
-    await user.click(await screen.findByRole("button", { name: "Ask about this contact" }));
-    expect(await screen.findByRole("textbox", { name: "Your question" })).toHaveValue("About Jane Tan: is she warm?");
-    // A bare line without the trailing space counts too.
-    await user.clear(screen.getByRole("textbox", { name: "Your question" }));
-    await user.type(screen.getByRole("textbox", { name: "Your question" }), "Who?{Shift>}{Enter}{/Shift}About Jane Tan:");
-    await user.click(screen.getByRole("button", { name: "Close" }));
-    await user.click(await screen.findByRole("button", { name: "Ask about this contact" }));
-    expect(await screen.findByRole("textbox", { name: "Your question" })).toHaveValue("Who?\nAbout Jane Tan:");
+    expect(await screen.findByRole("textbox", { name: "Your question" })).toHaveValue("");
+    expect(screen.getByText(/Looking at Jane Tan/)).toBeInTheDocument();
   });
 
   it("keeps the edit form's typing through a 401 and the passcode screen", async () => {
