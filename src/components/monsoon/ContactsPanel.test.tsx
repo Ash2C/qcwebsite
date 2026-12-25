@@ -1167,8 +1167,17 @@ describe("ContactsPanel: the Monsoon view", () => {
     swipe(screen.getByRole("button", { name: "‹ Contacts" }), 300, 100);
     await advance(0);
     expect(m.loadProfile).toHaveBeenLastCalledWith("traxo", { personId: "p2" }, expect.any(String));
-    // And a swipe to the right still goes back to the view.
+    // A quick swipe to the right goes to the dot before, sliding in from the left.
     swipe(screen.getByRole("button", { name: "‹ Contacts" }), 100, 300);
+    await advance(0);
+    expect(m.loadProfile).toHaveBeenLastCalledWith("traxo", { personId: "p1" }, expect.any(String));
+    expect(document.querySelector(".motion-safe\\:animate-ms-in-left")).not.toBeNull();
+    // Resting the finger and then dragging right goes back to the view.
+    const back = screen.getByRole("button", { name: "‹ Contacts" });
+    fireEvent.touchStart(back, { touches: [{ clientX: 100, clientY: 300 }] });
+    await advance(400);
+    fireEvent.touchMove(back, { touches: [{ clientX: 130, clientY: 301 }] });
+    fireEvent.touchEnd(back, { changedTouches: [{ clientX: 300, clientY: 305 }] });
     await advance(0);
     expect(screen.getByRole("region", { name: "Monsoon view" })).toBeInTheDocument();
   });

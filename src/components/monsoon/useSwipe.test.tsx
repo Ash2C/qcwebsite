@@ -4,9 +4,9 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useSwipe } from "./useSwipe";
 
-function Pad({ onLeft, onRight }: { onLeft?: () => void; onRight?: () => void }) {
+function Pad({ onLeft, onRight, onHoldRight }: { onLeft?: () => void; onRight?: () => void; onHoldRight?: () => void }) {
   return (
-    <div data-testid="pad" {...useSwipe({ onLeft, onRight })}>
+    <div data-testid="pad" {...useSwipe({ onLeft, onRight, onHoldRight })}>
       <span data-testid="text">text</span>
       <textarea data-testid="box" />
     </div>
@@ -46,6 +46,38 @@ describe("useSwipe", () => {
     screen.getByTestId("box").focus();
     swipe(screen.getByTestId("text"), [40, 300], [240, 300]);
     expect(onRight).not.toHaveBeenCalled();
+  });
+
+  it("a finger that rests and then drags right is a hold-drag, not a swipe; a quick one is still a swipe", () => {
+    const onRight = vi.fn();
+    const onLeft = vi.fn();
+    const onHoldRight = vi.fn();
+    render(<Pad onRight={onRight} onLeft={onLeft} onHoldRight={onHoldRight} />);
+    const el = screen.getByTestId("text");
+    vi.useFakeTimers();
+    const drag = (rest: number, to: number) => {
+      fireEvent.touchStart(el, { touches: [{ clientX: 150, clientY: 300 }] });
+      vi.advanceTimersByTime(rest);
+      fireEvent.touchMove(el, { touches: [{ clientX: 150 + Math.sign(to - 150) * 30, clientY: 302 }] });
+      vi.advanceTimersByTime(600);
+      fireEvent.touchEnd(el, { changedTouches: [{ clientX: to, clientY: 305 }] });
+    };
+    drag(400, 330);
+    expect(onHoldRight).toHaveBeenCalledTimes(1);
+    expect(onRight).not.toHaveBeenCalled();
+    // Resting and then dragging left is nothing.
+    drag(400, 10);
+    expect(onLeft).not.toHaveBeenCalled();
+    expect(onHoldRight).toHaveBeenCalledTimes(1);
+    // A quick one.
+    fireEvent.touchStart(el, { touches: [{ clientX: 150, clientY: 300 }] });
+    vi.advanceTimersByTime(40);
+    fireEvent.touchMove(el, { touches: [{ clientX: 190, clientY: 301 }] });
+    vi.advanceTimersByTime(120);
+    fireEvent.touchEnd(el, { changedTouches: [{ clientX: 330, clientY: 303 }] });
+    vi.useRealTimers();
+    expect(onRight).toHaveBeenCalledTimes(1);
+    expect(onHoldRight).toHaveBeenCalledTimes(1);
   });
 
   it("leaves a slow drag and a two-finger touch alone", () => {

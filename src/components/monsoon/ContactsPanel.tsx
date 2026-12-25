@@ -335,9 +335,17 @@ export default function ContactsPanel({
     arrived.current = state.view === "monsoon" && arrived.current === "opened" ? "back" : null;
     onChange((s) => withOpen(s, null));
   };
-  // A swipe to the right on a contact goes back, as the Contacts button does.
+  // On a contact opened from the Monsoon view, a quick swipe steps through that stage's contacts (left
+  // for the next dot, right for the one before) and resting the finger, then dragging right, goes
+  // back to the view. Opened from the list, either swipe to the right goes back.
   const nextSwipe = useRef<(() => void) | undefined>(undefined);
-  const backSwipe = useSwipe({ onRight: goBack, onLeft: () => nextSwipe.current?.() });
+  const prevSwipe = useRef<(() => void) | undefined>(undefined);
+  const cameFrom = useRef<"left" | "right">("right");
+  const backSwipe = useSwipe({
+    onRight: () => (prevSwipe.current ?? goBack)(),
+    onLeft: () => nextSwipe.current?.(),
+    onHoldRight: goBack,
+  });
 
   const rows = estateChanged ? [] : hits;
   if (state.open && !estateChanged) {
@@ -356,12 +364,19 @@ export default function ContactsPanel({
         {...backSwipe}
         onTouchEnd={(e) => {
           // Opened from the Monsoon view, a swipe to the left goes on to the next contact of that stage.
-          nextSwipe.current = fromView ? stepTo(at + 1) : undefined;
+          const next = fromView ? stepTo(at + 1) : undefined;
+          const prev = fromView ? stepTo(at - 1) : undefined;
+          nextSwipe.current = next && (() => ((cameFrom.current = "right"), next()));
+          // Before the first contact of the stage there is only the view to go back to.
+          prevSwipe.current = prev && (() => ((cameFrom.current = "left"), prev()));
           backSwipe.onTouchEnd(e);
         }}
         className={fromView ? "-mx-1 overflow-x-clip px-1" : undefined}
       >
-      <div key={fromView ? targetKey(open) : "profile"} className={fromView ? "motion-safe:animate-ms-in-right" : undefined}>
+      <div
+        key={fromView ? targetKey(open) : "profile"}
+        className={fromView ? (cameFrom.current === "left" ? "motion-safe:animate-ms-in-left" : "motion-safe:animate-ms-in-right") : undefined}
+      >
       <ProfileView
         key={targetKey(open)}
         step={at >= 0 ? { prev: stepTo(at - 1), next: stepTo(at + 1) } : undefined}
@@ -585,6 +600,7 @@ export default function ContactsPanel({
           slideIn={arrived.current === "back"}
           onOpen={(target, stage) => {
             arrived.current = "opened";
+            cameFrom.current = "right";
             stageStops.current = stage;
             onChange((s) => withOpen(s, target));
           }}
