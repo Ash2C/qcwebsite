@@ -3,6 +3,13 @@
 // down), answers with a Server-Timing header and writes one log line. Durations and counts only:
 // never a query, an address or anything a person typed.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomBytes } from "node:crypto";
+
+// Which running copy of the server answered, how long it has been up and how many requests it has
+// taken: kept connections live in one copy, so this says whether a request could have reused one.
+const INSTANCE = randomBytes(3).toString("hex");
+const BORN = Date.now();
+let served = 0;
 
 type Step = { ms: number; n: number };
 type Marks = { steps: Map<string, Step> };
@@ -64,7 +71,11 @@ export function timedRoute(label: string, handler: Handler): Handler {
       } catch {
         // A response with fixed headers still gets its log line.
       }
-      if (!process.env.VITEST) console.log(`monsoon: timing ${request.method} ${label} ${response.status} ${value}`);
+      served += 1;
+      if (!process.env.VITEST) {
+        const age = Math.round((Date.now() - BORN) / 1000);
+        console.log(`monsoon: timing ${request.method} ${label} ${response.status} ${value} inst=${INSTANCE} age=${age}s n=${served}`);
+      }
       return response;
     });
   };

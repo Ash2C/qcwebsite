@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ContactHit } from "@/lib/monsoon/contacts";
 import type { ShownContact } from "@/lib/monsoon/ask/show";
 import type { ImportInfo, SiftHit, Sort, StageInfo } from "@/lib/monsoon/sift";
@@ -218,11 +218,27 @@ export default function ContactsPanel({
   unauthorizedRef.current = onUnauthorized;
   // The estate this panel last showed; on a change the old rows and any open profile (whose ids
   // belong to the old estate) are dropped before anything is rendered or requested for the new one.
+  // How far down the page the list was when a contact was opened from it; going back to the list
+  // returns there. Stepping between contacts does not change it; another CRM starts at the top.
+  const listScroll = useRef(0);
+  const hadOpen = useRef(state.open !== null);
+  useLayoutEffect(() => {
+    const open = state.open !== null;
+    if (hadOpen.current && !open && listScroll.current > 0) {
+      try {
+        window.scrollTo(0, listScroll.current);
+      } catch {
+        // No scrolling here: the list just starts at the top.
+      }
+    }
+    hadOpen.current = open;
+  }, [state.open]);
   const shownEstate = useRef(estate.key);
   const estateChanged = shownEstate.current !== estate.key;
   useEffect(() => {
     if (shownEstate.current === estate.key) return;
     shownEstate.current = estate.key;
+    listScroll.current = 0;
     // The other CRM's kept plain list, when the plain list is what will be asked for (the filters
     // below are cleared on the change; priority, order and the search text stay).
     const next = !high && sort === "recent" && state.query.trim().length < 2 ? readKeptContacts(estate.key) : null;
@@ -559,7 +575,11 @@ export default function ContactsPanel({
                 {target ? (
                   <button
                     type="button"
-                    onClick={() => onChange((s) => withOpen(s, target))}
+                    onClick={() => {
+                      // Where the list was, so going back to it lands on the same rows.
+                      listScroll.current = typeof window === "undefined" ? 0 : window.scrollY;
+                      onChange((s) => withOpen(s, target));
+                    }}
                     className={`${rowClass} active:bg-neutral-100 dark:active:bg-white/10`}
                   >
                     {body}

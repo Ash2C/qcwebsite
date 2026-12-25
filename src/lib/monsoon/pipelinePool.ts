@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Client } from "pg";
+import { counted } from "./timing";
 
 // Keeps a request's CRM connection open for the next request on the same warm server.
 //
@@ -58,6 +59,7 @@ async function checkout(key: string, deps: PoolDeps): Promise<Client> {
     const { client, since } = list.pop()!;
     const age = deps.now() - since;
     if (broken.has(client) || age > MAX_IDLE_MS) {
+      counted(broken.has(client) ? "conn-broken" : "conn-expired");
       close(client);
       continue;
     }
@@ -65,14 +67,17 @@ async function checkout(key: string, deps: PoolDeps): Promise<Client> {
       try {
         await client.query("SELECT 1");
       } catch {
+        counted("conn-dead");
         close(client);
         continue;
       }
       if (broken.has(client)) {
+        counted("conn-dead");
         close(client);
         continue;
       }
     }
+    counted("conn-reused");
     return client;
   }
   return watch(await deps.connect());

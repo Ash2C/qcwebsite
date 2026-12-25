@@ -429,6 +429,43 @@ describe("ContactsPanel: stepping between the listed contacts", () => {
     }) as never);
   });
 
+  it("going back to the list returns to where it was scrolled, even after stepping to another contact", async () => {
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    Object.defineProperty(window, "scrollY", { value: 640, configurable: true });
+    try {
+      render(<Harness />);
+      await advance(0);
+      fireEvent.click(screen.getByRole("button", { name: /Jane Tan/ }));
+      await advance(0);
+      // The contact page is shorter, so the browser has moved; stepping must not record that.
+      Object.defineProperty(window, "scrollY", { value: 0, configurable: true });
+      fireEvent.click(nextBtn()!);
+      await advance(0);
+      expect(scrollTo).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: /Contacts/ }));
+      await advance(0);
+      expect(scrollTo).toHaveBeenCalledWith(0, 640);
+    } finally {
+      Object.defineProperty(window, "scrollY", { value: 0, configurable: true });
+      scrollTo.mockRestore();
+    }
+  });
+
+  it("a list that was at the top is not scrolled on the way back", async () => {
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    try {
+      render(<Harness />);
+      await advance(0);
+      fireEvent.click(screen.getByRole("button", { name: /Jane Tan/ }));
+      await advance(0);
+      fireEvent.click(screen.getByRole("button", { name: /Contacts/ }));
+      await advance(0);
+      expect(scrollTo).not.toHaveBeenCalled();
+    } finally {
+      scrollTo.mockRestore();
+    }
+  });
+
   it("opening a contact from the list shows Previous and Next", async () => {
     render(<Harness />);
     await advance(0);
