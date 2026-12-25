@@ -4,9 +4,9 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useSwipe } from "./useSwipe";
 
-function Pad({ onLeft, onRight, onHoldRight }: { onLeft?: () => void; onRight?: () => void; onHoldRight?: () => void }) {
+function Pad({ onLeft, onRight, onDown }: { onLeft?: () => void; onRight?: () => void; onDown?: () => void }) {
   return (
-    <div data-testid="pad" {...useSwipe({ onLeft, onRight, onHoldRight })}>
+    <div data-testid="pad" {...useSwipe({ onLeft, onRight, onDown })}>
       <span data-testid="text">text</span>
       <textarea data-testid="box" />
     </div>
@@ -48,36 +48,22 @@ describe("useSwipe", () => {
     expect(onRight).not.toHaveBeenCalled();
   });
 
-  it("a finger that rests and then drags right is a hold-drag, not a swipe; a quick one is still a swipe", () => {
+  it("a quick swipe down with the page at its top calls onDown; scrolled down the page, it is scrolling", () => {
+    const onDown = vi.fn();
     const onRight = vi.fn();
-    const onLeft = vi.fn();
-    const onHoldRight = vi.fn();
-    render(<Pad onRight={onRight} onLeft={onLeft} onHoldRight={onHoldRight} />);
+    render(<Pad onDown={onDown} onRight={onRight} onLeft={onRight} />);
     const el = screen.getByTestId("text");
-    vi.useFakeTimers();
-    const drag = (rest: number, to: number) => {
-      fireEvent.touchStart(el, { touches: [{ clientX: 150, clientY: 300 }] });
-      vi.advanceTimersByTime(rest);
-      fireEvent.touchMove(el, { touches: [{ clientX: 150 + Math.sign(to - 150) * 30, clientY: 302 }] });
-      vi.advanceTimersByTime(600);
-      fireEvent.touchEnd(el, { changedTouches: [{ clientX: to, clientY: 305 }] });
-    };
-    drag(400, 330);
-    expect(onHoldRight).toHaveBeenCalledTimes(1);
+    swipe(el, [200, 200], [205, 320]);
+    expect(onDown).toHaveBeenCalledTimes(1);
+    // Too short, or more sideways than down.
+    swipe(el, [200, 200], [200, 250]);
+    swipe(el, [200, 200], [280, 290]);
+    expect(onDown).toHaveBeenCalledTimes(1);
+    Object.defineProperty(window, "scrollY", { value: 140, configurable: true });
+    swipe(el, [200, 200], [205, 320]);
+    Object.defineProperty(window, "scrollY", { value: 0, configurable: true });
+    expect(onDown).toHaveBeenCalledTimes(1);
     expect(onRight).not.toHaveBeenCalled();
-    // Resting and then dragging left is nothing.
-    drag(400, 10);
-    expect(onLeft).not.toHaveBeenCalled();
-    expect(onHoldRight).toHaveBeenCalledTimes(1);
-    // A quick one.
-    fireEvent.touchStart(el, { touches: [{ clientX: 150, clientY: 300 }] });
-    vi.advanceTimersByTime(40);
-    fireEvent.touchMove(el, { touches: [{ clientX: 190, clientY: 301 }] });
-    vi.advanceTimersByTime(120);
-    fireEvent.touchEnd(el, { changedTouches: [{ clientX: 330, clientY: 303 }] });
-    vi.useRealTimers();
-    expect(onRight).toHaveBeenCalledTimes(1);
-    expect(onHoldRight).toHaveBeenCalledTimes(1);
   });
 
   it("leaves a slow drag and a two-finger touch alone", () => {

@@ -117,8 +117,9 @@ describe("MonsoonView", () => {
     );
     m.loadBoard.mockResolvedValue(ok(moved));
     view();
-    const cara = await screen.findByRole("button", { name: "Cara Low" });
-    expect(within(stage("Client").parentElement as HTMLElement).getByRole("button", { name: "Cara Low" })).toBe(cara);
+    // The last picture shows first, with her where she was; the fresh one moves her.
+    await waitFor(() => expect(within(stage("Client").parentElement as HTMLElement).queryByRole("button", { name: "Cara Low" })).not.toBeNull());
+    const cara = screen.getByRole("button", { name: "Cara Low" });
     expect(cara).toHaveAttribute("data-dropped");
     expect(screen.getByRole("button", { name: "Abe High" })).not.toHaveAttribute("data-dropped");
   });
@@ -187,6 +188,27 @@ describe("MonsoonView", () => {
     await screen.findByRole("button", { name: "Cara Low" });
     expect(m.loadBoard).toHaveBeenLastCalledWith("zeroone", "default", undefined, "2026-12-25T11:00:00.000Z");
     expect(screen.getByRole("button", { name: "Cara Low" })).not.toHaveAttribute("data-dropped");
+  });
+
+  it("come back to, it shows the last picture at once while the fresh one is read, and keeps it if that read fails", async () => {
+    m.loadBoard.mockResolvedValue(ok());
+    const first = view();
+    await screen.findByRole("button", { name: "Abe High" });
+    first.unmount();
+    let land: (v: never) => void = () => {};
+    m.loadBoard.mockReturnValue(new Promise((r) => (land = r as never)) as never);
+    const second = view();
+    expect(screen.getByRole("button", { name: "Abe High" })).toBeInTheDocument();
+    expect(screen.queryByText("Loading…")).toBeNull();
+    const fresh = BOARD.map((s) => (s.key === "engaged" ? { ...s, count: 3, dots: [...s.dots, dot("n", "New Nell")] } : s));
+    land(ok(fresh));
+    expect(await screen.findByRole("button", { name: "New Nell" })).toBeInTheDocument();
+    second.unmount();
+    m.loadBoard.mockResolvedValue({ status: 502, body: { error: "x" } } as never);
+    view();
+    await waitFor(() => expect(m.loadBoard).toHaveBeenCalledTimes(3));
+    expect(screen.getByRole("button", { name: "New Nell" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("says so when the board cannot be read, and Retry reads it again", async () => {

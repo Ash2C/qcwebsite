@@ -343,15 +343,16 @@ export default function ContactsPanel({
     onChange((s) => withOpen(s, null));
   };
   // On a contact opened from the Monsoon view, a quick swipe steps through that stage's contacts (left
-  // for the next dot, right for the one before) and resting the finger, then dragging right, goes
-  // back to the view. Opened from the list, either swipe to the right goes back.
+  // for the next dot, right for the one before). A swipe down from the top of the contact goes back
+  // to the view or the list, as a swipe down closes Ask. Opened from the list, a swipe to the right
+  // goes back too.
   const nextSwipe = useRef<(() => void) | undefined>(undefined);
   const prevSwipe = useRef<(() => void) | undefined>(undefined);
   const cameFrom = useRef<"left" | "right">("right");
   const backSwipe = useSwipe({
     onRight: () => (prevSwipe.current ?? goBack)(),
     onLeft: () => nextSwipe.current?.(),
-    onHoldRight: goBack,
+    onDown: goBack,
   });
 
   const rows = estateChanged ? [] : hits;

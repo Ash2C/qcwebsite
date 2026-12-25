@@ -16,9 +16,13 @@ const OPEN_MAX = 30;
 // can be shown dropping into its new stage. Kept while the app is open (the view itself is taken
 // off screen whenever a contact is opened).
 const lastSeen = new Map<string, Map<string, string>>();
+// The board as last read, per pipeline, group and role, kept while the app is open: coming back to
+// the view shows it at once and the fresh read replaces it when it arrives.
+const lastBoard = new Map<string, BoardStage[]>();
 /** For tests: forget what was seen. */
 export function forgetBoards(): void {
   lastSeen.clear();
+  lastBoard.clear();
 }
 
 const storeKey = (estate: string) => `monsoon.view.${estate}`;
@@ -83,7 +87,8 @@ export default function MonsoonView({
   onUnauthorized(): void;
   reloadSignal?: number;
 }) {
-  const [stages, setStages] = useState<BoardStage[] | null>(null);
+  const lookKey = `${estate.key}|${group}|${role ?? ""}`;
+  const [stages, setStages] = useState<BoardStage[] | null>(() => lastBoard.get(lookKey) ?? null);
   const [failed, setFailed] = useState(false);
   const [tick, setTick] = useState(0);
   const [choices, setChoices] = useState<Record<string, boolean>>(() => readChoices(estate.key));
@@ -111,13 +116,14 @@ export default function MonsoonView({
   useEffect(() => {
     let live = true;
     setFailed(false);
+    // Another group or role: what is kept for it shows meanwhile, or the loader if nothing is.
+    setStages(lastBoard.get(lookKey) ?? null);
     loadBoard(estate.key, group, role || undefined, readSeen(estate.key)).then(
       (res) => {
         if (!live) return;
         if (res.status === 401) return unauthorizedRef.current();
         if (res.status === 200 && res.body && "board" in res.body) {
           const board = res.body.board;
-          const lookKey = `${estate.key}|${group}|${role ?? ""}`;
           const before = lastSeen.get(lookKey);
           const now = new Map<string, string>();
           const moved = new Set<string>();
@@ -130,6 +136,7 @@ export default function MonsoonView({
             }
           }
           lastSeen.set(lookKey, now);
+          lastBoard.set(lookKey, board);
           if (res.body.asOf) {
             try {
               window.localStorage.setItem(seenKey(estate.key), res.body.asOf);
@@ -142,16 +149,19 @@ export default function MonsoonView({
           setStages(board);
           return;
         }
-        setFailed(true);
+        // With an earlier picture on screen a failed refresh is silent: the picture stays.
+        if (!lastBoard.has(lookKey)) setFailed(true);
       },
       () => {
-        if (live) setFailed(true);
+        if (live && !lastBoard.has(lookKey)) setFailed(true);
       },
     );
     return () => {
       live = false;
     };
-  }, [estate.key, group, role, tick, reloadSignal]);
+    // lookKey is estate, group and role together.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lookKey, tick, reloadSignal]);
 
   // A swipe to the left opens the contact whose dot is picked; with none picked, the first contact of
   // the stage the swipe was made on (the dots run high priority first).
