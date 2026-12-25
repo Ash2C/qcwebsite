@@ -340,6 +340,25 @@ describe("to-dos as cards", () => {
     expect(container.querySelector("[data-full-bleed]")).toContainElement(bar);
   });
 
+  it("a left swipe anywhere on the page opens the first to-do, but not one that starts on what stands over the page", async () => {
+    const t = five();
+    m.loadTodos.mockResolvedValue(reply(t.all));
+    render(
+      <>
+        <main data-testid="page">
+          <Harness />
+        </main>
+        <nav data-testid="bar" />
+      </>,
+    );
+    await screen.findByRole("region", { name: "To do view" });
+    swipe(screen.getByTestId("bar"), [300, 700], [100, 705]);
+    expect(screen.queryByRole("article")).toBeNull();
+    // The page's own padding, outside the view and its panel.
+    swipe(screen.getByTestId("page"), [300, 700], [100, 705]);
+    expect(screen.getByRole("article", { name: "Chase the NDA" })).toBeInTheDocument();
+  });
+
   it("the cross goes back to the view", async () => {
     const t = five();
     const user = await openFirst(t.all);

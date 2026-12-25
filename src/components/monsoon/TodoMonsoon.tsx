@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Todo } from "./api";
 import { card } from "./styles";
 import type { TodoBucket } from "./todoDates";
@@ -36,8 +36,8 @@ function keepChoices(estate: string, choices: Record<string, boolean>): void {
 
 // The open to-dos drawn as the Monsoon view draws the pipeline: a line for each stretch of time
 // (overdue first), its count, and a dot for every to-do. A tap on a dot names the to-do; a swipe to
-// the left anywhere on the view, or in the space under it, opens the picked to-do, else the very
-// first one (the most overdue), as a card.
+// the left anywhere on the page (the view, the space under it down to the bottom bar, the top row)
+// opens the picked to-do, else the very first one (the most overdue), as a card.
 export default function TodoMonsoon({
   estateKey,
   groups,
@@ -85,6 +85,30 @@ export default function TodoMonsoon({
       if (first) onOpen(first.id);
     },
   });
+  // The swipe is listened for on the whole page, not only on the view: the page's own padding lies
+  // between the view and the bottom bar, and the thumb should not have to find a line. What stands
+  // over the page (the bottom bar, the Ask window, a menu) is outside it and keeps its own touches.
+  const swipeRef = useRef(swipe);
+  swipeRef.current = swipe;
+  useEffect(() => {
+    const onPage = (e: TouchEvent) => {
+      const page = document.querySelector("main");
+      return !page || (e.target instanceof Node && page.contains(e.target));
+    };
+    const start = (e: TouchEvent) => {
+      if (onPage(e)) swipeRef.current.onTouchStart(e as never);
+    };
+    const end = (e: TouchEvent) => swipeRef.current.onTouchEnd(e as never);
+    const cancel = () => swipeRef.current.onTouchCancel();
+    document.addEventListener("touchstart", start, { passive: true });
+    document.addEventListener("touchend", end, { passive: true });
+    document.addEventListener("touchcancel", cancel, { passive: true });
+    return () => {
+      document.removeEventListener("touchstart", start);
+      document.removeEventListener("touchend", end);
+      document.removeEventListener("touchcancel", cancel);
+    };
+  }, []);
 
   const fullest = Math.max(1, ...groups.map((g) => g.todos.length));
   const isOpen = (g: TodoGroup) =>
@@ -97,9 +121,7 @@ export default function TodoMonsoon({
   };
 
   return (
-    // The swipe is taken on everything from the view down to the bottom bar (the panel fills the
-    // rest of the screen), so the thumb need not be on a line; at least half the screen in any case.
-    <div {...swipe} data-swipe-area className="flex min-h-[55dvh] flex-1 flex-col">
+    <div data-swipe-area className="flex min-h-[55dvh] flex-1 flex-col">
       <section
         ref={boardRef}
         aria-label="To do view"
