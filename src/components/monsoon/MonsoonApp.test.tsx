@@ -144,6 +144,13 @@ async function pickPhoto(user: User) {
 }
 
 async function ready() {
+  // The phone opens on To do; these tests start from the capture screen, behind Add in the bottom bar.
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Save" }) ?? screen.queryByRole("navigation", { name: "Main" })).not.toBeNull());
+  if (!screen.queryByRole("button", { name: "Save" })) {
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", { name: "Add" }));
+    const item = screen.queryByRole("menuitem", { name: "New contact" });
+    if (item) fireEvent.click(item);
+  }
   await screen.findByRole("button", { name: "Save" });
 }
 
@@ -1994,6 +2001,16 @@ describe("Profile actions and links", () => {
       expect(m.loadTodos).toHaveBeenCalledWith("traxo");
     });
 
+    it("the phone opens on To do, on its Monsoon view, not on the capture screen", async () => {
+      signedIn();
+      m.loadTodos.mockResolvedValue(listed(ROW));
+      render(<MonsoonApp />);
+      const bar = within(await screen.findByRole("navigation", { name: "Main" }));
+      expect(bar.getByRole("button", { name: "To do" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+      expect(await screen.findByRole("region", { name: "To do view" })).toBeInTheDocument();
+    });
+
     it("reads the list in the background on opening, so it shows at once when To do is tapped", async () => {
       const user = userEvent.setup();
       signedIn();
@@ -2006,7 +2023,7 @@ describe("Profile actions and links", () => {
       m.loadTodos.mockReturnValue(new Promise(() => {}) as never);
       await user.click(screen.getByRole("button", { name: "To do" }));
       await todoList(user);
-      expect(screen.getByText("Send deck")).toBeInTheDocument();
+      expect(await screen.findByText("Send deck")).toBeInTheDocument();
       expect(screen.getByText("Send deck").closest("section")).not.toHaveClass("opacity-60");
     });
 
@@ -2165,9 +2182,7 @@ describe("Profile actions and links", () => {
       signedIn();
       m.loadTodos.mockResolvedValue({ status: 401, body: { error: "unauthorized" } } as never);
       render(<MonsoonApp />);
-      await ready();
-      await user.click(screen.getByRole("button", { name: "To do" }));
-      await todoList(user);
+      // The phone opens on To do, so the list is read at once.
       expect(await screen.findByLabelText("Passcode")).toBeInTheDocument();
     });
   });
@@ -3054,7 +3069,9 @@ describe("The user's own page", () => {
       body: { page: { ...PAGE, person: { name: "Bo Chen", phone: null, email: null }, notes: [], notesTotal: 0 } },
     });
     await lockAndUnlock(user);
-    await screen.findByText("Snap or choose a photo");
+    // The next person starts where the phone always starts, on To do; the capture screen is behind Add.
+    await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", { name: "To do" })).toHaveAttribute("aria-pressed", "true"));
+    await ready();
     expect(pageHeading()).toBeNull();
     await openPage(user, "Bo Chen");
     expect(screen.getByLabelText("Name")).toHaveValue("Bo Chen");
@@ -3087,7 +3104,9 @@ describe("The user's own page", () => {
     await user.type(await screen.findByLabelText("Passcode"), "a-long-passcode-here");
     m.signIn.mockResolvedValue({ status: 200, body: { ok: true } });
     await user.click(screen.getByRole("button", { name: "Unlock" }));
-    await screen.findByText("Snap or choose a photo");
+    // The next person starts where the phone always starts, on To do; the capture screen is behind Add.
+    await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", { name: "To do" })).toHaveAttribute("aria-pressed", "true"));
+    await ready();
     // Back on Capture with no sheet: nothing of the last person's is on screen.
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByText("Given your objective, chase Jane.")).toBeNull();
@@ -3275,7 +3294,9 @@ describe("Importing contacts", () => {
     await importUntilSignedOut(user);
     as(BO);
     await unlock(user);
-    await screen.findByText("Snap or choose a photo");
+    // The next person starts where the phone always starts, on To do; the capture screen is behind Add.
+    await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", { name: "To do" })).toHaveAttribute("aria-pressed", "true"));
+    await ready();
     await user.click(await screen.findByRole("button", { name: "Bo Chen, your page" }));
     await screen.findByRole("heading", { name: "You" });
     expect(screen.queryByRole("heading", { name: "Import contacts" })).toBeNull();

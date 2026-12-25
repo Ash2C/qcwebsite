@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MonsoonApp from "./MonsoonApp";
@@ -195,6 +195,13 @@ afterEach(() => {
 
 async function start() {
   render(<MonsoonApp />);
+  // The phone opens on To do; these tests start from the capture screen, behind Add in the bottom bar.
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Save" }) ?? screen.queryByRole("navigation", { name: "Main" })).not.toBeNull());
+  if (!screen.queryByRole("button", { name: "Save" })) {
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", { name: "Add" }));
+    const item = screen.queryByRole("menuitem", { name: "New contact" });
+    if (item) fireEvent.click(item);
+  }
   await screen.findByRole("button", { name: "Save" });
 }
 

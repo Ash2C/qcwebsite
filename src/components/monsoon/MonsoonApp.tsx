@@ -46,7 +46,7 @@ import AskPane from "./AskPane";
 import DesktopHeader, { type Mode } from "./DesktopHeader";
 import DesktopShell from "./DesktopShell";
 import { keepOrStartImport } from "./importStart";
-import { useWide } from "./useWide";
+import { useWide, WIDE_QUERY } from "./useWide";
 import type { Screen } from "@/lib/monsoon/ask/loop";
 import type { ShownContact, TodoDue, View } from "@/lib/monsoon/ask/show";
 import { refTarget } from "./AskPanel";
@@ -208,6 +208,8 @@ export default function MonsoonApp() {
   // it survives closing the window and the passcode screen. Its request logic (useAsk) lives here too, so
   // a question can be sent while the window is not on screen; askBusy is worked out here from both.
   const [mode, setMode] = useState<"capture" | "todo" | "contacts">("capture");
+  // The phone opens on To do (its Monsoon view) once the CRM is known; the desktop on the capture screen.
+  const started = useRef(false);
   // The phone's Add button, in the bottom bar: its two choices are showing.
   const [addOpen, setAddOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
@@ -539,6 +541,7 @@ export default function MonsoonApp() {
       setContacts(START_CONTACTS);
       setTodos(EMPTY_TODOS);
       setMode("capture");
+      started.current = false;
       setKeyOpen(false);
       // Nor the Monsoon view kept in memory.
       forgetBoards();
@@ -546,6 +549,12 @@ export default function MonsoonApp() {
     personIdRef.current = personId;
     setClaude(body.claude?.status ?? null);
     if (pick) {
+      // Set with the CRM itself, so the capture screen never shows first.
+      if (!started.current) {
+        started.current = true;
+        const desktop = typeof window.matchMedia === "function" && window.matchMedia(WIDE_QUERY).matches;
+        if (!desktop && pick.available && pick.todos) setMode("todo");
+      }
       setEstateKey(pick.key);
       // A reload keeps the role the user already chose when this estate still offers it.
       setRole((current) => (pick.roles.some((r) => r.key === current) ? current : startRole(pick)));
