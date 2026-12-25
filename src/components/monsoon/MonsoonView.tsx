@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BoardDot, BoardStage } from "@/lib/monsoon/sift";
 import { loadBoard, type EstateInfo, type GroupChoice } from "./api";
 import type { ContactTarget } from "./ContactsPanel";
@@ -75,6 +75,22 @@ export default function MonsoonView({
   const [tick, setTick] = useState(0);
   const [choices, setChoices] = useState<Record<string, boolean>>(() => readChoices(estate.key));
   const [picked, setPicked] = useState<string | null>(null);
+  // How far the picked dot's name is moved sideways from its dot, so the whole name stays on the card;
+  // null until it has been measured (the name then sits centred under the dot).
+  const [nudge, setNudge] = useState<number | null>(null);
+  const boardRef = useRef<HTMLElement>(null);
+  const nameRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const name = nameRef.current;
+    const board = boardRef.current?.getBoundingClientRect();
+    const dot = name?.parentElement?.getBoundingClientRect();
+    if (!name || !board || !dot || board.width === 0) return setNudge(null);
+    const width = name.getBoundingClientRect().width;
+    const centred = dot.width / 2 - width / 2;
+    const least = board.left + 8 - dot.left;
+    const most = board.right - 8 - width - dot.left;
+    setNudge(Math.max(least, Math.min(centred, most)));
+  }, [picked]);
   const [dropped, setDropped] = useState<Set<string>>(() => new Set());
   const unauthorizedRef = useRef(onUnauthorized);
   unauthorizedRef.current = onUnauthorized;
@@ -151,13 +167,13 @@ export default function MonsoonView({
 
   return (
     <section
+      ref={boardRef}
       aria-label="Monsoon view"
       {...swipe}
-      className={`${card} divide-y divide-black/5 overflow-hidden dark:divide-white/10 ${slideIn ? "motion-safe:animate-ms-in-left" : ""}`}
+      className={`${card} divide-y divide-black/5 dark:divide-white/10 ${slideIn ? "motion-safe:animate-ms-in-left" : ""}`}
     >
-      {stages.map((s) => {
+      {stages.map((s, i) => {
         const open = isOpen(s);
-        const chosen = open ? (s.dots.find((d) => d.memberId === picked) ?? null) : null;
         const more = s.count - s.dots.length;
         return (
           <div key={s.key}>
@@ -166,7 +182,9 @@ export default function MonsoonView({
               aria-expanded={open}
               aria-label={`${s.label}, ${s.count} ${s.count === 1 ? "contact" : "contacts"}`}
               onClick={() => toggle(s)}
-              className="flex min-h-[48px] w-full items-center gap-3 px-4 py-2 text-left active:bg-neutral-100 dark:active:bg-white/10"
+              className={`flex min-h-[48px] w-full items-center gap-3 px-4 py-2 text-left active:bg-neutral-100 dark:active:bg-white/10 ${
+                i === 0 ? "rounded-t-2xl" : ""
+              } ${i === stages.length - 1 && !(open && s.count > 0) ? "rounded-b-2xl" : ""}`}
             >
               <span className="w-[7.5rem] shrink-0 break-words text-[16px] font-semibold text-neutral-900 dark:text-white">{s.label}</span>
               <span className="w-10 shrink-0 text-right text-[16px] tabular-nums text-neutral-600 dark:text-neutral-300">{s.count}</span>
@@ -186,28 +204,44 @@ export default function MonsoonView({
             {open && s.count > 0 ? (
               <div className="flex flex-wrap items-center justify-center gap-0.5 px-4 pb-3">
                 {s.dots.map((d) => (
-                  <button
-                    key={d.memberId}
-                    type="button"
-                    aria-label={d.name}
-                    aria-pressed={d.memberId === picked}
-                    title={d.company ? `${d.name} · ${d.company}` : d.name}
-                    {...(dropped.has(d.memberId) ? { "data-dropped": "" } : {})}
-                    onClick={() => setPicked(d.memberId === picked ? null : d.memberId)}
-                    className={`relative flex h-8 w-8 items-center justify-center rounded-full ${
-                      dropped.has(d.memberId) ? "motion-safe:animate-ms-drop" : ""
-                    } ${d.memberId === picked ? "bg-neutral-200 dark:bg-white/15" : ""}`}
-                  >
-                    {dropped.has(d.memberId) ? (
-                      <span aria-hidden="true" className="absolute h-4 w-4 rounded-full border-2 border-ms-blue opacity-0 motion-safe:animate-ms-ripple dark:border-ms-marigold" />
+                  <span key={d.memberId} className="relative flex">
+                    <button
+                      type="button"
+                      aria-label={d.name}
+                      aria-pressed={d.memberId === picked}
+                      title={d.company ? `${d.name} · ${d.company}` : d.name}
+                      {...(dropped.has(d.memberId) ? { "data-dropped": "" } : {})}
+                      onClick={() => setPicked(d.memberId === picked ? null : d.memberId)}
+                      className={`relative flex h-8 w-8 items-center justify-center rounded-full ${
+                        dropped.has(d.memberId) ? "motion-safe:animate-ms-drop" : ""
+                      } ${d.memberId === picked ? "bg-neutral-200 dark:bg-white/15" : ""}`}
+                    >
+                      {dropped.has(d.memberId) ? (
+                        <span aria-hidden="true" className="absolute h-4 w-4 rounded-full border-2 border-ms-blue opacity-0 motion-safe:animate-ms-ripple dark:border-ms-marigold" />
+                      ) : null}
+                      <span
+                        {...(d.high ? { "data-high": "" } : {})}
+                        className={`block h-4 w-4 rounded-full ${
+                          d.high ? "bg-ms-blue dark:bg-ms-marigold" : "bg-ms-blue/30 dark:bg-white/45"
+                        }`}
+                      />
+                    </button>
+                    {/* The picked dot's name floats just under it; a tap on the name opens the contact, as a swipe to the left does. */}
+                    {d.memberId === picked ? (
+                      <button
+                        ref={nameRef}
+                        type="button"
+                        style={nudge === null ? undefined : { left: nudge }}
+                        aria-label={`Open ${d.name}`}
+                        onClick={() => onOpen(targetOfDot(d))}
+                        className={`absolute top-full z-10 max-w-[16rem] truncate rounded-full bg-white px-3 py-1 text-[14px] font-semibold text-neutral-900 shadow-md ring-1 ring-black/10 dark:bg-ms-night-line dark:text-white dark:ring-white/20 ${
+                          nudge === null ? "left-1/2 -translate-x-1/2" : ""
+                        }`}
+                      >
+                        {d.company ? `${d.name} · ${d.company}` : d.name}
+                      </button>
                     ) : null}
-                    <span
-                      {...(d.high ? { "data-high": "" } : {})}
-                      className={`block h-4 w-4 rounded-full ${
-                        d.high ? "bg-ms-blue dark:bg-ms-marigold" : "bg-ms-blue/30 dark:bg-white/45"
-                      }`}
-                    />
-                  </button>
+                  </span>
                 ))}
                 {more > 0 ? (
                   <button
@@ -218,21 +252,6 @@ export default function MonsoonView({
                     {`+ ${more} more`}
                   </button>
                 ) : null}
-              </div>
-            ) : null}
-            {chosen ? (
-              <div className="flex items-center justify-between gap-3 px-4 pb-3">
-                <span className="min-w-0 break-words text-[16px] font-semibold text-neutral-900 dark:text-white">
-                  {chosen.company ? `${chosen.name} · ${chosen.company}` : chosen.name}
-                </span>
-                <button
-                  type="button"
-                  aria-label={`Open ${chosen.name}`}
-                  onClick={() => onOpen(targetOfDot(chosen))}
-                  className="flex h-10 shrink-0 items-center rounded-full bg-ms-blue px-4 text-[15px] font-semibold text-white active:bg-ms-blue-deep dark:bg-ms-marigold dark:text-ms-on-marigold dark:active:bg-ms-marigold-deep"
-                >
-                  Open
-                </button>
               </div>
             ) : null}
           </div>
