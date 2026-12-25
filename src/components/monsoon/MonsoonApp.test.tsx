@@ -3091,3 +3091,61 @@ describe("Importing contacts", () => {
     expect(await screen.findByLabelText("Choose a file")).toBeInTheDocument();
   });
 });
+
+describe("Opening on what was kept from last time", () => {
+  const KEY = "monsoon.boot.v1";
+  const KEPT = { estates: [ESTATES.estates[0]], person: { id: "p1", name: "Dana Lee" } };
+  const never = () => new Promise<never>(() => {});
+
+  it("a normal load keeps the answer for next time", async () => {
+    m.loadEstates.mockResolvedValue({ status: 200, body: { ...ESTATES, person: { id: "p1", name: "Dana Lee" } } });
+    render(<MonsoonApp />);
+    await ready();
+    const kept = JSON.parse(localStorage.getItem(KEY) ?? "null");
+    expect(kept.estates.map((e: { key: string }) => e.key)).toEqual(ESTATES.estates.map((e) => e.key));
+    expect(kept.person).toEqual({ id: "p1", name: "Dana Lee" });
+  });
+
+  it("shows the app at once, before the server has answered", async () => {
+    localStorage.setItem(KEY, JSON.stringify(KEPT));
+    m.loadEstates.mockImplementation(never);
+    render(<MonsoonApp />);
+    await ready();
+    expect(m.loadEstates).toHaveBeenCalledTimes(1);
+    // The To do list is asked for straight away too, without waiting for the CRM list.
+    await waitFor(() => expect(m.loadTodos).toHaveBeenCalledWith("traxo"));
+  });
+
+  it("the fresh answer replaces what was kept", async () => {
+    localStorage.setItem(KEY, JSON.stringify(KEPT));
+    m.loadEstates.mockResolvedValue({ status: 200, body: { ...ESTATES, person: { id: "p1", name: "Dana Lee" } } });
+    render(<MonsoonApp />);
+    await ready();
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY) ?? "null").estates).toHaveLength(ESTATES.estates.length));
+  });
+
+  it("a session that has ended shows the passcode screen and drops what was kept", async () => {
+    localStorage.setItem(KEY, JSON.stringify(KEPT));
+    m.loadEstates.mockResolvedValue({ status: 401, body: { error: "unauthorized" } });
+    render(<MonsoonApp />);
+    expect(await screen.findByLabelText("Passcode")).toBeInTheDocument();
+    await waitFor(() => expect(localStorage.getItem(KEY)).toBeNull());
+  });
+
+  it("a refresh that fails leaves the app up instead of the Retry screen", async () => {
+    localStorage.setItem(KEY, JSON.stringify(KEPT));
+    m.loadEstates.mockRejectedValue(new Error("offline"));
+    render(<MonsoonApp />);
+    await ready();
+    await waitFor(() => expect(m.loadEstates).toHaveBeenCalled());
+    expect(screen.queryByText("Could not load. Check signal.")).not.toBeInTheDocument();
+    expect(localStorage.getItem(KEY)).not.toBeNull();
+  });
+
+  it("something stored in the wrong shape is ignored", async () => {
+    localStorage.setItem(KEY, JSON.stringify({ estates: [{ key: 4 }] }));
+    m.loadEstates.mockResolvedValueOnce({ status: 502, body: { error: "x" } });
+    render(<MonsoonApp />);
+    expect(await screen.findByText("Could not load. Check signal.")).toBeInTheDocument();
+  });
+});

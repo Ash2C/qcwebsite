@@ -5,6 +5,7 @@ import type { ClientBase } from "pg";
 import { resolve, transaction, type Target } from "./ask/actions";
 import { actionTouches, readOnly, type ActionTouch, type MemberKind, type QueryOptions } from "./ask/queries";
 import { ensureOwner } from "./owners";
+import { schemaAtLeast } from "./schema-version";
 import { dueBucket, lastAction, type DueBucket } from "./rules";
 
 export const MAX_TODO_TITLE = 300;
@@ -63,14 +64,8 @@ export function validDay(value: string): boolean {
  * True when the CRM is at schema version 2 or later, so the to-do table exists. False only when the
  * version table itself is missing (42P01); any other error is the caller's to handle, not "not ready".
  */
-export async function todosReady(db: ClientBase): Promise<boolean> {
-  try {
-    const r = await db.query("SELECT coalesce(max(version), 0)::int AS v FROM schema_migrations");
-    return r.rows[0].v >= 2;
-  } catch (err) {
-    if ((err as { code?: unknown })?.code === "42P01") return false;
-    throw err;
-  }
+export function todosReady(db: ClientBase): Promise<boolean> {
+  return schemaAtLeast(db, 2);
 }
 
 // --- reading -----------------------------------------------------------------------------------

@@ -88,7 +88,7 @@ describe.skipIf(!testDb.available)("readSubject (real Postgres)", () => {
     const seen: string[] = [];
     const spy = { query: (sql: string, p?: unknown[]) => (seen.push(sql), db.query(sql, p)) } as unknown as Client;
     await readSubject(spy, { personId: id.jane });
-    expect(seen[0]).toBe("BEGIN TRANSACTION READ ONLY");
+    expect(seen[0]).toBe("BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout = '8s'");
     expect(seen[seen.length - 1]).toBe("COMMIT");
     expect(seen.some((s) => /\b(INSERT|UPDATE|DELETE)\b/i.test(s))).toBe(false);
   });

@@ -17,6 +17,7 @@ import type { CardMatch } from "@/lib/monsoon/match";
 import type { CaptureResult } from "@/lib/monsoon/capture";
 import type { OfferedTodo, RefineOutput } from "@/lib/monsoon/refine";
 import { loadEstates, loadSignInOptions, loadTodos, readCards, saveCard, signIn, type EstateInfo, type SaveBody, type Todo } from "./api";
+import { clearBoot, readBoot, storeBoot, type Boot } from "./bootCache";
 import { shortDate } from "./todoDates";
 import { downsizeImage } from "./image";
 import AskPanel, { DESKTOP_STARTERS, DESKTOP_STARTERS_NO_TODOS, EMPTY_ASK, lookingLine, prepareMessage, type AskState, type AskViewing } from "./AskPanel";
@@ -470,46 +471,54 @@ export default function MonsoonApp() {
   phoneRef.current = voice.phone;
   const batchStarted = batch?.rows.some((r) => r.status === "saved") ?? false;
 
+  // Puts an answer from /estates on screen: the fresh one, or the one kept from last time (bootCache).
+  const applyBoot = useCallback((body: Boot) => {
+    const list = body.estates;
+    const stored = readStoredEstate();
+    const kept = batchEstateRef.current;
+    const pick =
+      (kept ? list.find((e) => e.key === kept) : undefined) ??
+      list.find((e) => e.key === stored && e.available) ??
+      list.find((e) => e.available) ??
+      list[0];
+    setEstates(list);
+    setPersonName(body.person?.name ?? null);
+    // Someone else has signed in: nothing of the last person's page is left for them to see.
+    const personId = body.person?.id ?? null;
+    if (personIdRef.current !== null && personIdRef.current !== personId) {
+      setUserOpen(false);
+      setUserDraft(EMPTY_USER_DRAFT);
+      setImportJob(null);
+      setTodoFocus(null);
+      // Nor their Ask conversation (its answers can restate their page), draft or open contact.
+      setAsk(EMPTY_ASK);
+      setAskOpen(false);
+      setAskCollapsed(false);
+      setPrepared(null);
+      setSendRequest(null);
+      setContacts(EMPTY_CONTACTS);
+      setTodos(EMPTY_TODOS);
+      setMode("capture");
+      setKeyOpen(false);
+    }
+    personIdRef.current = personId;
+    setClaude(body.claude?.status ?? null);
+    if (pick) {
+      setEstateKey(pick.key);
+      // A reload keeps the role the user already chose when this estate still offers it.
+      setRole((current) => (pick.roles.some((r) => r.key === current) ? current : startRole(pick)));
+    }
+    setPhase("app");
+  }, []);
+
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
   const load = useCallback(async () => {
     try {
       const res = await loadEstates();
       if (res.status === 200 && "estates" in res.body) {
-        const list = res.body.estates;
-        const stored = readStoredEstate();
-        const kept = batchEstateRef.current;
-        const pick =
-          (kept ? list.find((e) => e.key === kept) : undefined) ??
-          list.find((e) => e.key === stored && e.available) ??
-          list.find((e) => e.available) ??
-          list[0];
-        setEstates(list);
-        setPersonName(res.body.person?.name ?? null);
-        // Someone else has signed in: nothing of the last person's page is left for them to see.
-        const personId = res.body.person?.id ?? null;
-        if (personIdRef.current !== null && personIdRef.current !== personId) {
-          setUserOpen(false);
-          setUserDraft(EMPTY_USER_DRAFT);
-          setImportJob(null);
-          setTodoFocus(null);
-          // Nor their Ask conversation (its answers can restate their page), draft or open contact.
-          setAsk(EMPTY_ASK);
-          setAskOpen(false);
-          setAskCollapsed(false);
-          setPrepared(null);
-          setSendRequest(null);
-          setContacts(EMPTY_CONTACTS);
-          setTodos(EMPTY_TODOS);
-          setMode("capture");
-          setKeyOpen(false);
-        }
-        personIdRef.current = personId;
-        setClaude(res.body.claude?.status ?? null);
-        if (pick) {
-          setEstateKey(pick.key);
-          // A reload keeps the role the user already chose when this estate still offers it.
-          setRole((current) => (pick.roles.some((r) => r.key === current) ? current : startRole(pick)));
-        }
-        setPhase("app");
+        storeBoot(res.body);
+        applyBoot(res.body);
         return;
       }
       if (res.status === 401) {
@@ -519,12 +528,21 @@ export default function MonsoonApp() {
     } catch {
       // network error: fall through to the retry screen
     }
-    setPhase("failed");
-  }, []);
+    // With last time's answer already on screen the app stays up: each screen reports its own failure.
+    if (phaseRef.current !== "app") setPhase("failed");
+  }, [applyBoot]);
 
+  // Opening: last time's answer shows at once (when there is one) and the fresh one replaces it.
   useEffect(() => {
+    const kept = readBoot();
+    if (kept) applyBoot(kept);
     void load();
-  }, [load]);
+  }, [load, applyBoot]);
+
+  // The passcode screen means the session is over: nothing kept from it is shown again.
+  useEffect(() => {
+    if (phase === "locked") clearBoot();
+  }, [phase]);
 
   // The passcode screen asks the server whether Sign in with Google is on. Until it clearly says
   // yes (and if it never answers) the screen is the passcode screen alone.

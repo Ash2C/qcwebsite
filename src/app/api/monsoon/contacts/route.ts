@@ -5,6 +5,7 @@ import { GROUPS, type ContactGroup } from "@/lib/monsoon/group-names";
 import { groupsOn, groupsReady, readSwitches } from "@/lib/monsoon/groups";
 import { listImported, listImports, listMembers, listStages, sortHits, withWork, SORTS, type Sort } from "@/lib/monsoon/sift";
 import { resolveToday } from "@/lib/monsoon/today";
+import { timedRoute } from "@/lib/monsoon/timing";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,7 +32,7 @@ const MAX_STAGE = 60;
  * unless a group or `all` was asked for. `groupFilter` answers which groups were kept (null: none filtered, and
  * always null on a CRM below schema version 3, where `group` has no effect).
  */
-export async function GET(request: Request) {
+async function get(request: Request) {
   const auth = await requireAccount(request);
   if (!auth.ok) return auth.response;
   const { account } = auth;
@@ -99,3 +100,5 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: `Could not reach the ${estate.label} CRM` }, { status: 502 });
   }
 }
+
+export const GET = timedRoute("/api/monsoon/contacts", get);

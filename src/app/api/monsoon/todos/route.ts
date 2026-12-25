@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { Client } from "pg";
 import { requireAccount } from "@/lib/monsoon/accounts/account";
+import { readOnly } from "@/lib/monsoon/ask/queries";
 import { readJson } from "@/lib/monsoon/body";
 import { groupsOn, groupsReady, readSwitches } from "@/lib/monsoon/groups";
 import { listNudges, snoozeNudge } from "@/lib/monsoon/nudges";
@@ -18,6 +19,7 @@ import {
   type Viewer,
   type WriteResult,
 } from "@/lib/monsoon/todos";
+import { timedRoute } from "@/lib/monsoon/timing";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -71,7 +73,7 @@ function unreachable(estate: { key: string; label: string }, err: unknown) {
 }
 
 /** The list and the nudges; with `member`, only that contact's to-dos. `{ ready: false }` below CRM version 2. */
-export async function GET(request: Request) {
+async function get(request: Request) {
   const auth = await requireAccount(request);
   if (!auth.ok) return auth.response;
   const { account } = auth;
@@ -84,14 +86,20 @@ export async function GET(request: Request) {
   const limit = params.get("nudges") === "all" ? ALL_NUDGES : undefined;
 
   try {
-    const viewer = await account.viewer();
+    // Asked for while the CRM connection opens, not before it: the two do not depend on each other.
+    const viewerAsked = account.viewer();
     const body = await account.withDb(estate.key, async (db) => {
+      const viewer = await viewerAsked;
       if (!(await todosReady(db))) return { ready: false as const };
-      const { open, done } = await listTodos(db, viewer, today, member !== null ? { memberId: member } : undefined);
-      if (member !== null) return { ready: true as const, open, done };
-      // Only the groups switched on for nudges; below schema version 3 there are no groups.
-      const groups = (await groupsReady(db)) ? groupsOn(await readSwitches(db), "nudges") : undefined;
-      return { ready: true as const, open, done, nudges: await listNudges(db, viewer, today, { limit, ...(groups ? { groups } : {}) }) };
+      const grouped = member === null && (await groupsReady(db));
+      // One read-only transaction for the whole answer: the reads inside join it (see readOnly).
+      return readOnly(db, async () => {
+        const { open, done } = await listTodos(db, viewer, today, member !== null ? { memberId: member } : undefined);
+        if (member !== null) return { ready: true as const, open, done };
+        // Only the groups switched on for nudges; below schema version 3 there are no groups.
+        const groups = grouped ? groupsOn(await readSwitches(db), "nudges") : undefined;
+        return { ready: true as const, open, done, nudges: await listNudges(db, viewer, today, { limit, ...(groups ? { groups } : {}) }) };
+      });
     });
     return NextResponse.json(body);
   } catch (err) {
@@ -166,7 +174,7 @@ function plan(b: Record<string, unknown>, today: string): Run | Response {
   return bad("Unknown action");
 }
 
-export async function POST(request: Request) {
+async function post(request: Request) {
   const auth = await requireAccount(request);
   if (!auth.ok) return auth.response;
   const { account } = auth;
@@ -202,3 +210,6 @@ export async function POST(request: Request) {
     return unreachable(estate, err);
   }
 }
+
+export const GET = timedRoute("/api/monsoon/todos", get);
+export const POST = timedRoute("/api/monsoon/todos", post);

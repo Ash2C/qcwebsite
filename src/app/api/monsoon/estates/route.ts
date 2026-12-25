@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { CRM_SCHEMA_VERSION, requireAccount } from "@/lib/monsoon/accounts/account";
 import { loadClaudeKeyState } from "@/lib/monsoon/accounts/claude-key";
+import { timedRoute } from "@/lib/monsoon/timing";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,7 +10,7 @@ export const maxDuration = 30;
 type Role = { key: string; label: string };
 type Reason = "not_connected" | "unreachable" | "needs_update";
 
-export async function GET(request: Request) {
+async function get(request: Request) {
   const auth = await requireAccount(request);
   if (!auth.ok) return auth.response;
   const { account } = auth;
@@ -50,3 +51,5 @@ export async function GET(request: Request) {
     customer: { name: account.customer.name },
   });
 }
+
+export const GET = timedRoute("/api/monsoon/estates", get);

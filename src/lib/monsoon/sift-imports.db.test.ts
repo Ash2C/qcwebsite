@@ -134,8 +134,10 @@ describe.skipIf(!testDb.available)("the Imports filter (real Postgres)", () => {
     } finally {
       (db as unknown as { query: unknown }).query = orig;
     }
-    expect(seen.filter((s) => s === "BEGIN TRANSACTION READ ONLY")).toHaveLength(2);
-    // listImported first asks whether the CRM has groups (one plain query, outside the read-only transaction).
-    expect(seen).toHaveLength(9);
+    expect(seen.filter((s) => s.startsWith("BEGIN TRANSACTION READ ONLY;"))).toHaveLength(2);
+    // Two transactions of three statements each (BEGIN with its timeout, the read, COMMIT), plus at most
+    // one plain query: listImported asks whether the CRM has groups, once per connection.
+    expect(seen.length).toBeGreaterThanOrEqual(6);
+    expect(seen.length).toBeLessThanOrEqual(7);
   });
 });

@@ -131,9 +131,10 @@ describe.skipIf(!testDb.available)("classifyRows (real Postgres)", () => {
       expect(out).toHaveLength(200);
       expect(out[7].class).toBe("existing");
       expect(out.filter((r) => r.class === "new")).toHaveLength(199);
-      expect(seen).toHaveLength(4);
-      expect(seen[0]).toBe("BEGIN TRANSACTION READ ONLY");
-      expect(seen[3]).toBe("COMMIT");
+      // BEGIN and the statement timeout go out together: three round trips, not four.
+      expect(seen).toHaveLength(3);
+      expect(seen[0]).toBe("BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout = '8s'");
+      expect(seen[2]).toBe("COMMIT");
     } finally {
       (db as unknown as { query: unknown }).query = orig;
     }

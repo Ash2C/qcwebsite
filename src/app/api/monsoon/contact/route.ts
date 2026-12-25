@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAccount } from "@/lib/monsoon/accounts/account";
 import { getProfile } from "@/lib/monsoon/contacts";
 import { resolveToday } from "@/lib/monsoon/today";
+import { timedRoute } from "@/lib/monsoon/timing";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,7 +10,7 @@ export const maxDuration = 30;
 
 const ID_KEYS = ["memberId", "personId", "orgId"] as const;
 
-export async function GET(request: Request) {
+async function get(request: Request) {
   const startedAt = Date.now();
   const auth = await requireAccount(request);
   if (!auth.ok) return auth.response;
@@ -38,3 +39,5 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: `Could not reach the ${estate.label} CRM` }, { status: 502 });
   }
 }
+
+export const GET = timedRoute("/api/monsoon/contact", get);

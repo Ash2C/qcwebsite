@@ -2,6 +2,7 @@
 // sign-in attempts and activity. Holds no contact data. Nothing here decrypts anything.
 import { Client } from "pg";
 import { clientConfig } from "../db";
+import { noted } from "../timing";
 
 export type ActivityAction =
   | "sign_in"
@@ -94,10 +95,13 @@ export async function withAccountsDb<T>(fn: (db: Client) => Promise<T>): Promise
   const url = process.env.MONSOON_ACCOUNTS_DATABASE_URL;
   if (!url) throw new Error("MONSOON_ACCOUNTS_DATABASE_URL is not set");
   const client = new Client(clientConfig(url));
+  const start = performance.now();
   try {
     await client.connect();
     return await fn(client);
   } finally {
+    // The whole visit to the accounts database, connection included (see timing).
+    noted("accounts", performance.now() - start);
     try {
       await client.end();
     } catch {

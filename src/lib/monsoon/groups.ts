@@ -4,6 +4,7 @@
 import type { ClientBase } from "pg";
 import { transaction } from "./ask/actions";
 import { readOnly, type QueryOptions } from "./ask/queries";
+import { schemaAtLeast } from "./schema-version";
 import { DEFAULT_SWITCHES, GROUPS, PROCESSES, type ContactGroup, type GroupProcess, type GroupSwitches, type MoveUp } from "./group-names";
 
 export { DEFAULT_SWITCHES, GROUPS, PROCESSES };
@@ -18,14 +19,8 @@ function freshDefaults(): GroupSwitches {
 }
 
 /** True when the CRM is at schema version 3 or later. False only when the version table is missing (42P01). */
-export async function groupsReady(db: ClientBase): Promise<boolean> {
-  try {
-    const r = await db.query("SELECT coalesce(max(version), 0)::int AS v FROM schema_migrations");
-    return r.rows[0].v >= 3;
-  } catch (err) {
-    if ((err as { code?: unknown })?.code === "42P01") return false;
-    throw err;
-  }
+export function groupsReady(db: ClientBase): Promise<boolean> {
+  return schemaAtLeast(db, 3);
 }
 
 export async function readSwitches(db: ClientBase): Promise<GroupSwitches> {

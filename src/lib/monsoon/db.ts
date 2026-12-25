@@ -1,6 +1,7 @@
 import { Client, type ClientConfig } from "pg";
 import { SHARED_SCHEMA, parseAllowedDbUrl } from "./accounts/address";
 import { poolKey, withReusedConnection } from "./pipelinePool";
+import { counted, timed } from "./timing";
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
@@ -109,7 +110,7 @@ export async function withReusedPipelineDb<T>(
     async connect() {
       const client = new Client(pipelineClientConfig(dbUrl));
       try {
-        await client.connect();
+        await timed("connect", () => client.connect());
         // The name passed the pattern above: lower-case hex and an underscore, nothing to quote.
         // Set once per connection; the key below includes the schema, so a reused one already has it.
         if (sharedSchema !== undefined) await client.query(`SET search_path TO ${sharedSchema}`);
@@ -121,5 +122,21 @@ export async function withReusedPipelineDb<T>(
     },
     now: () => Date.now(),
   };
-  return withReusedConnection(poolKey([dbUrl, sharedSchema ?? ""]), deps, fn);
+  return timed("crm", () => withReusedConnection(poolKey([dbUrl, sharedSchema ?? ""]), deps, (db) => countingQueries(db, fn)));
+}
+
+/** Runs fn and reports how many queries it sent (see timing): each one is a round trip to the CRM. */
+async function countingQueries<T>(db: Client, fn: (db: Client) => Promise<T>): Promise<T> {
+  const original = db.query;
+  let sent = 0;
+  db.query = function (this: Client, ...args: unknown[]) {
+    sent += 1;
+    return (original as (...a: unknown[]) => unknown).apply(this, args);
+  } as Client["query"];
+  try {
+    return await fn(db);
+  } finally {
+    db.query = original;
+    counted("queries", sent);
+  }
 }

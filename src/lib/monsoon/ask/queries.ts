@@ -130,11 +130,22 @@ function statementTimeout(opts?: QueryOptions): number {
   return Math.min(STATEMENT_MAX_MS, Math.max(STATEMENT_MIN_MS, Math.trunc(wanted)));
 }
 
+// Connections with a read-only transaction open right now (see readOnly).
+const reading = new WeakSet<ClientBase>();
+
+/**
+ * Each query is a round trip to a CRM that may be an ocean away, so the transaction costs as few as
+ * it can: BEGIN and the timeout go out as one statement, and a readOnly called inside another on
+ * the same connection joins it (under the outer one's timeout) instead of opening its own. A
+ * request that reads several things wraps them all in one readOnly for that reason.
+ */
 export async function readOnly<T>(db: ClientBase, fn: () => Promise<T>, opts?: QueryOptions): Promise<T> {
-  await db.query("BEGIN TRANSACTION READ ONLY");
+  if (reading.has(db)) return fn();
+  // A whole number of milliseconds built here, never text from the model.
+  const timeout = opts?.timeoutMs === undefined ? "8s" : `${statementTimeout(opts)}ms`;
+  await db.query(`BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout = '${timeout}'`);
+  reading.add(db);
   try {
-    // A whole number of milliseconds built here, never text from the model.
-    await db.query(opts?.timeoutMs === undefined ? "SET LOCAL statement_timeout = '8s'" : `SET LOCAL statement_timeout = '${statementTimeout(opts)}ms'`);
     const out = await fn();
     await db.query("COMMIT");
     return out;
@@ -145,6 +156,8 @@ export async function readOnly<T>(db: ClientBase, fn: () => Promise<T>, opts?: Q
       // the original error is the one that matters
     }
     throw err;
+  } finally {
+    reading.delete(db);
   }
 }
 

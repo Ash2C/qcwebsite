@@ -72,6 +72,31 @@ describe.skipIf(!testDb.available)("/api/monsoon/todos (real Postgres)", () => {
     }
   });
 
+  it("reads the list and the nudges in one read-only transaction and few round trips", async () => {
+    await post({ action: "add", title: "Call Mia", dueDate: TODAY, target: { memberId: mMia } });
+    const seen: string[] = [];
+    const orig = db.query.bind(db) as (...a: unknown[]) => unknown;
+    (db as unknown as { query: unknown }).query = (...a: unknown[]) => {
+      if (typeof a[0] === "string") seen.push(a[0]);
+      return orig(...a);
+    };
+    try {
+      const res = await get({});
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.open.map((t: { title: string }) => t.title)).toEqual(["Call Mia"]);
+      expect(body.nudges).toBeDefined();
+    } finally {
+      (db as unknown as { query: unknown }).query = orig;
+    }
+    // Each statement is a round trip to the CRM. Before: 21 (three transactions, three version checks).
+    expect(seen.filter((s) => s.startsWith("BEGIN"))).toHaveLength(1);
+    expect(seen.filter((s) => s === "COMMIT")).toHaveLength(1);
+    expect(seen.filter((s) => /schema_migrations/.test(s)).length).toBeLessThanOrEqual(1);
+    expect(seen.length).toBeLessThanOrEqual(11);
+    expect(seen.some((s) => /\b(INSERT|UPDATE|DELETE)\b/i.test(s))).toBe(false);
+  });
+
   it("adds a to-do under its real owner name and lists it in the right bucket", async () => {
     const res = await post({ action: "add", title: "  Call Mia  ", dueDate: TODAY, target: { memberId: mMia } });
     expect(res.status).toBe(200);
