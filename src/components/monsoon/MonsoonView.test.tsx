@@ -11,15 +11,15 @@ vi.mock("./api", () => ({ loadBoard: vi.fn() }));
 const m = vi.mocked(api);
 
 const ESTATE = { key: "zeroone", label: "Zero One" } as never;
-const dot = (id: string, name: string, more: object = {}) => ({ memberId: `m-${id}`, personId: `p-${id}`, name, company: null, high: false, ...more });
+const dot = (id: string, name: string, more: object = {}) => ({ memberId: `m-${id}`, personId: `p-${id}`, name, company: null, high: false, fresh: false, ...more });
 const many = (n: number) => Array.from({ length: n }, (_, i) => dot(`u${i}`, `U ${i}`));
 const BOARD = [
-  { key: "uncontacted", label: "Uncontacted", count: 212, dots: many(150) },
-  { key: "contacted", label: "Contacted", count: 0, dots: [] },
-  { key: "engaged", label: "Engaged", count: 2, dots: [dot("a", "Abe High", { high: true, company: "Harbour Capital" }), dot("c", "Cara Low")] },
-  { key: "client", label: "Client", count: 1, dots: [{ memberId: "m-z", personId: null, name: "Zulu Holdings", company: null, high: false }] },
+  { key: "uncontacted", label: "Uncontacted", count: 212, added: 6, movedIn: 0, dots: many(150) },
+  { key: "contacted", label: "Contacted", count: 0, added: 0, movedIn: 0, dots: [] },
+  { key: "engaged", label: "Engaged", count: 2, added: 0, movedIn: 0, dots: [dot("a", "Abe High", { high: true, company: "Harbour Capital" }), dot("c", "Cara Low")] },
+  { key: "client", label: "Client", count: 1, added: 1, movedIn: 3, dots: [{ memberId: "m-z", personId: null, name: "Zulu Holdings", company: null, high: false, fresh: false }] },
 ];
-const ok = (board: unknown = BOARD) => ({ status: 200, body: { board, groupFilter: null } }) as never;
+const ok = (board: unknown = BOARD, asOf = "2026-12-25T10:00:00.000Z") => ({ status: 200, body: { board, asOf, groupFilter: null } }) as never;
 
 function view(props: Partial<React.ComponentProps<typeof MonsoonView>> = {}) {
   const handlers = { onOpen: vi.fn(), onShowStage: vi.fn(), onUnauthorized: vi.fn() };
@@ -53,7 +53,7 @@ describe("MonsoonView", () => {
     m.loadBoard.mockResolvedValue(ok());
     view();
     expect(await screen.findByRole("button", { name: "Uncontacted, 212 contacts" })).toHaveAttribute("aria-expanded", "false");
-    expect(m.loadBoard).toHaveBeenCalledWith("zeroone", "default", undefined);
+    expect(m.loadBoard).toHaveBeenCalledWith("zeroone", "default", undefined, undefined);
     const names = screen.getAllByRole("button", { expanded: false }).concat(screen.getAllByRole("button", { expanded: true }));
     expect(names).toHaveLength(4);
     expect(stage("Contacted")).toHaveAttribute("aria-expanded", "false");
@@ -159,8 +159,34 @@ describe("MonsoonView", () => {
     m.loadBoard.mockResolvedValue(ok());
     view({ role: "lp_prospect", slideIn: true });
     const board = await screen.findByRole("region", { name: "Monsoon view" });
-    expect(m.loadBoard).toHaveBeenCalledWith("zeroone", "default", "lp_prospect");
+    expect(m.loadBoard).toHaveBeenCalledWith("zeroone", "default", "lp_prospect", undefined);
     expect(board.className).toContain("animate-ms-in-left");
+  });
+
+  it("shows the week beside a stage as two small numbers, added and moved in, and nothing where both are zero", async () => {
+    m.loadBoard.mockResolvedValue(ok());
+    view();
+    const week = (name: string) => (await_stage(name).querySelector("[data-week]") as HTMLElement | null)?.textContent ?? null;
+    const await_stage = (name: string) => stage(name);
+    await screen.findByRole("button", { name: "Abe High" });
+    expect(week("Uncontacted")).toBe("+6");
+    expect(week("Client")).toBe("+1↓3");
+    expect(week("Engaged")).toBeNull();
+  });
+
+  it("asks what is new since the last visit, and a contact added or moved since then rains in", async () => {
+    const rained = BOARD.map((s) => (s.key === "engaged" ? { ...s, dots: [s.dots[0], { ...s.dots[1], fresh: true }] } : s));
+    m.loadBoard.mockResolvedValue(ok(rained, "2026-12-25T11:00:00.000Z"));
+    const first = view();
+    expect(await screen.findByRole("button", { name: "Cara Low" })).toHaveAttribute("data-dropped");
+    expect(screen.getByRole("button", { name: "Abe High" })).not.toHaveAttribute("data-dropped");
+    expect(m.loadBoard).toHaveBeenLastCalledWith("zeroone", "default", undefined, undefined);
+    first.unmount();
+    m.loadBoard.mockResolvedValue(ok());
+    view();
+    await screen.findByRole("button", { name: "Cara Low" });
+    expect(m.loadBoard).toHaveBeenLastCalledWith("zeroone", "default", undefined, "2026-12-25T11:00:00.000Z");
+    expect(screen.getByRole("button", { name: "Cara Low" })).not.toHaveAttribute("data-dropped");
   });
 
   it("says so when the board cannot be read, and Retry reads it again", async () => {
@@ -178,6 +204,6 @@ describe("MonsoonView", () => {
     await waitFor(() => expect(onUnauthorized).toHaveBeenCalled());
     m.loadBoard.mockResolvedValue(ok());
     rerender(<MonsoonView estate={ESTATE} group="all" onOpen={vi.fn()} onShowStage={vi.fn()} onUnauthorized={vi.fn()} />);
-    await waitFor(() => expect(m.loadBoard).toHaveBeenLastCalledWith("zeroone", "all", undefined));
+    await waitFor(() => expect(m.loadBoard).toHaveBeenLastCalledWith("zeroone", "all", undefined, undefined));
   });
 });

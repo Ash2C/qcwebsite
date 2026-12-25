@@ -29,7 +29,7 @@ const MAX_STAGE = 60;
  * (`high`, `sort`, `flip` and `stage` apply; `q` does not).
  *
  * `board=1` answers `{ board }` instead: the Monsoon view, every stage in pipeline order with its count and a dot
- * for each contact (capped a stage). Only `group` and `role` (one role's contacts only) apply to it; it shows the groups the plain list would.
+ * for each contact (capped a stage). `since` (the `asOf` of an earlier answer) marks the dots added or moved after it as fresh. Only `group` and `role` (one role's contacts only) apply to it besides; it shows the groups the plain list would.
  *
  * `group` is `default` (or missing), `all` or a group name. By default a list shows the groups switched
  * on for Contacts (all of them, with `allShown: true`, when none is); a search or an import list shows every group
@@ -59,6 +59,7 @@ async function get(request: Request) {
   const named = GROUPS.find((g) => g === askedGroup);
   const board = params.get("board") === "1";
   const roleParam = params.get("role") ?? "";
+  const sinceParam = params.get("since") ?? "";
   const boardRole = /^[A-Za-z0-9_-]{1,60}$/.test(roleParam) ? roleParam : "";
   const searching = !board && label === "" && q.length >= MIN_QUERY;
   const importing = !board && label !== "";
@@ -83,7 +84,12 @@ async function get(request: Request) {
         }
         const meta = { groupFilter: groups ?? null, ...(allShown ? { allShown: true } : {}) };
         const inGroups = groups ? { groups } : {};
-        if (board) return { board: await listBoard(db, { ...inGroups, ...(boardRole ? { role: boardRole } : {}) }), ...meta };
+        if (board) {
+          // Taken before the read, so nothing that happens during it is missed next time.
+          const asOf = new Date().toISOString();
+          const since = Number.isNaN(Date.parse(sinceParam)) ? undefined : new Date(sinceParam).toISOString();
+          return { board: await listBoard(db, { ...inGroups, ...(boardRole ? { role: boardRole } : {}), ...(since ? { since } : {}) }), asOf, ...meta };
+        }
         if (label !== "") return { ...(await listImported(db, { label, ...sift, ...inGroups, today })), ...meta };
         if (searching) {
           // A search keeps its own order (best match first) unless a sort was asked for. The filters

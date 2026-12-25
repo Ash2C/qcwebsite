@@ -298,13 +298,14 @@ function siftParams(params: URLSearchParams, sift?: Sift): void {
 /** What the Contacts list comes back with; `groupFilter` is null when no group filter applied (including a CRM without groups). */
 export type ContactsReply = { contacts: SiftHit[]; total?: number; groupFilter?: ContactGroup[] | null; allShown?: boolean };
 
-export type BoardReply = { board: BoardStage[]; groupFilter?: ContactGroup[] | null; allShown?: boolean };
+export type BoardReply = { board: BoardStage[]; asOf?: string; groupFilter?: ContactGroup[] | null; allShown?: boolean };
 
 /** The Monsoon view: every stage of the pipeline with its count and a dot for each contact. */
-export async function loadBoard(estate: string, group?: GroupChoice, role?: string): Promise<ApiResult<BoardReply | { error: string }>> {
+export async function loadBoard(estate: string, group?: GroupChoice, role?: string, since?: string): Promise<ApiResult<BoardReply | { error: string }>> {
   const params = new URLSearchParams({ estate, board: "1" });
   if (group && group !== "default") params.set("group", group);
   if (role) params.set("role", role);
+  if (since) params.set("since", since);
   return parse(await request(`/api/monsoon/contacts?${params}`, { cache: "no-store" }, TIMEOUT_MS.quick));
 }
 

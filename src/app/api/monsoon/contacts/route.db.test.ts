@@ -62,6 +62,16 @@ describe.skipIf(!testDb.available)("GET /api/monsoon/contacts with contact group
     const all = (await (await get("&board=1&group=all")).json()) as Board;
     expect(all.board.find((s) => s.key === "engaged")?.count).toBe(3);
     expect(all.groupFilter).toBeNull();
+    // `asOf` is handed back as `since`: nothing has happened after it, and everything after a long-ago one is fresh.
+    type Fresh = { asOf: string; board: { dots: { fresh: boolean }[] }[] };
+    const first = (await (await get("&board=1&group=all")).json()) as Fresh;
+    expect(Date.parse(first.asOf)).not.toBeNaN();
+    const again = (await (await get(`&board=1&group=all&since=${encodeURIComponent(first.asOf)}`)).json()) as Fresh;
+    expect(again.board.flatMap((s) => s.dots).some((d) => d.fresh)).toBe(false);
+    const longAgo = (await (await get("&board=1&group=all&since=2020-01-01T00:00:00Z")).json()) as Fresh;
+    expect(longAgo.board.flatMap((s) => s.dots).every((d) => d.fresh)).toBe(true);
+    const nonsense = (await (await get("&board=1&group=all&since=yesterday-ish")).json()) as Fresh;
+    expect(nonsense.board.flatMap((s) => s.dots).some((d) => d.fresh)).toBe(false);
     const investors = (await (await get("&board=1&group=all&role=investor")).json()) as Board;
     expect(investors.board.find((s) => s.key === "engaged")?.count).toBe(3);
     const none = (await (await get("&board=1&group=all&role=introducer")).json()) as Board;

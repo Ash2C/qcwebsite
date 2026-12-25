@@ -46,7 +46,7 @@ describe.skipIf(!testDb.available)("the Monsoon view's board (real Postgres)", (
     const board = await listBoard(db, {});
     const stages = (await db.query("SELECT key FROM stages ORDER BY ord, key")).rows;
     expect(board.map((s) => s.key)).toEqual(stages.map((s) => s.key));
-    expect(board.find((s) => s.key === "contacted")).toMatchObject({ count: 0, dots: [] });
+    expect(board.find((s) => s.key === "contacted")).toMatchObject({ count: 0, added: 0, movedIn: 0, dots: [] });
   });
 
   it("gives each contact a dot with its name, company and priority: high first, then by name", async () => {
@@ -84,5 +84,27 @@ describe.skipIf(!testDb.available)("the Monsoon view's board (real Postgres)", (
     const engaged = (await listBoard(db, { groups: ["relationship"] })).find((s) => s.key === "engaged");
     expect(engaged?.count).toBe(2);
     expect(engaged?.dots.map((d) => d.name)).toEqual(["Abe High", "Cara Low"]);
+  });
+
+  it("counts the last seven days: contacts added, and contacts that moved into the stage; older ones count for nothing", async () => {
+    await db.query("UPDATE members SET created_at = now() - interval '30 days'");
+    const fresh = await person("New Nell", "engaged");
+    const mover = (await db.query("SELECT m.id FROM members m JOIN people p ON p.id = m.person_id WHERE p.name = 'Dan Met'")).rows[0].id;
+    const before = new Date(Date.now() - 1000).toISOString();
+    await db.query("UPDATE members SET stage = 'engaged' WHERE id = $1", [mover]);
+    const old = (await db.query("SELECT m.id FROM members m JOIN people p ON p.id = m.person_id WHERE p.name = 'Cara Low'")).rows[0].id;
+    await db.query("UPDATE members SET stage = 'contacted' WHERE id = $1", [old]);
+    await db.query("UPDATE touches SET at = now() - interval '9 days' WHERE member_id = $1 AND kind = 'stage'", [old]);
+
+    const board = await listBoard(db, { since: before });
+    const engaged = board.find((s) => s.key === "engaged");
+    expect(engaged).toMatchObject({ count: 4, added: 1, movedIn: 1 });
+    expect(engaged?.dots.filter((d) => d.fresh).map((d) => d.name).sort()).toEqual(["Dan Met", "New Nell"]);
+    expect(board.find((s) => s.key === "contacted")).toMatchObject({ count: 1, added: 0, movedIn: 0 });
+    expect(board.find((s) => s.key === "uncontacted")).toMatchObject({ added: 0, movedIn: 0 });
+    // Without a `since`, or with one after everything, nothing is fresh.
+    expect((await listBoard(db, {})).flatMap((s) => s.dots).some((d) => d.fresh)).toBe(false);
+    expect((await listBoard(db, { since: new Date(Date.now() + 60000).toISOString() })).flatMap((s) => s.dots).some((d) => d.fresh)).toBe(false);
+    expect(fresh).toBeTruthy();
   });
 });

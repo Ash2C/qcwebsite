@@ -35,6 +35,18 @@ function readChoices(estate: string): Record<string, boolean> {
   }
 }
 
+const seenKey = (estate: string) => `monsoon.view.seen.${estate}`;
+
+/** When this pipeline's view was last read in this browser (the server's `asOf`), or undefined. */
+function readSeen(estate: string): string | undefined {
+  try {
+    const raw = window.localStorage.getItem(seenKey(estate));
+    return raw && !Number.isNaN(Date.parse(raw)) ? raw : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function keepChoices(estate: string, choices: Record<string, boolean>): void {
   try {
     window.localStorage.setItem(storeKey(estate), JSON.stringify(choices));
@@ -99,25 +111,34 @@ export default function MonsoonView({
   useEffect(() => {
     let live = true;
     setFailed(false);
-    loadBoard(estate.key, group, role || undefined).then(
+    loadBoard(estate.key, group, role || undefined, readSeen(estate.key)).then(
       (res) => {
         if (!live) return;
         if (res.status === 401) return unauthorizedRef.current();
         if (res.status === 200 && res.body && "board" in res.body) {
           const board = res.body.board;
-          const seenKey = `${estate.key}|${group}|${role ?? ""}`;
-          const before = lastSeen.get(seenKey);
+          const lookKey = `${estate.key}|${group}|${role ?? ""}`;
+          const before = lastSeen.get(lookKey);
           const now = new Map<string, string>();
           const moved = new Set<string>();
           for (const s of board) {
             for (const d of s.dots) {
               now.set(d.memberId, s.key);
               const was = before?.get(d.memberId);
-              if (was !== undefined && was !== s.key) moved.add(d.memberId);
+              // Moved since the last look in this visit, or added or moved since the last visit: it rains in.
+              if ((was !== undefined && was !== s.key) || d.fresh) moved.add(d.memberId);
             }
           }
-          lastSeen.set(seenKey, now);
-          setDropped(moved);
+          lastSeen.set(lookKey, now);
+          if (res.body.asOf) {
+            try {
+              window.localStorage.setItem(seenKey(estate.key), res.body.asOf);
+            } catch {
+              // Private mode or a full store: the next visit rains in a little more than it should.
+            }
+          }
+          // Added to, never cleared, so a dot already falling is not cut short by a second read.
+          setDropped((prev) => (moved.size === 0 ? prev : new Set([...prev, ...moved])));
           setStages(board);
           return;
         }
@@ -204,6 +225,16 @@ export default function MonsoonView({
             >
               <span className="w-[7.5rem] shrink-0 break-words text-[16px] font-semibold text-neutral-900 dark:text-white">{s.label}</span>
               <span className="w-10 shrink-0 text-right text-[16px] tabular-nums text-neutral-600 dark:text-neutral-300">{s.count}</span>
+              {s.added > 0 || s.movedIn > 0 ? (
+                <span
+                  data-week
+                  title={[s.added > 0 ? `${s.added} added in the last 7 days` : "", s.movedIn > 0 ? `${s.movedIn} moved in in the last 7 days` : ""].filter(Boolean).join(", ")}
+                  className="flex shrink-0 gap-1.5 text-[13px] font-semibold tabular-nums text-ms-blue dark:text-ms-marigold"
+                >
+                  {s.added > 0 ? <span>{`+${s.added}`}</span> : null}
+                  {s.movedIn > 0 ? <span>{`↓${s.movedIn}`}</span> : null}
+                </span>
+              ) : null}
               <span className="flex min-w-0 flex-1 justify-center">
                 {!open && s.count > 0 ? (
                   <span

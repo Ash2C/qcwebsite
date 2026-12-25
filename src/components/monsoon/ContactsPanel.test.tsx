@@ -1086,8 +1086,8 @@ describe("Opening on the list kept from last time", () => {
 
 describe("ContactsPanel: the Monsoon view", () => {
   const BOARD = [
-    { key: "lead", label: "Lead", count: 160, dots: Array.from({ length: 150 }, (_, i) => ({ memberId: `m${i}`, personId: `p${i}`, name: `L ${i}`, company: null, high: false })) },
-    { key: "met", label: "Met", count: 1, dots: [{ memberId: "mm", personId: "pm", name: "Mei Met", company: "Harbour", high: true }] },
+    { key: "lead", label: "Lead", count: 160, added: 0, movedIn: 0, dots: Array.from({ length: 150 }, (_, i) => ({ memberId: `m${i}`, personId: `p${i}`, name: `L ${i}`, company: null, high: false })) },
+    { key: "met", label: "Met", count: 1, added: 0, movedIn: 0, dots: [{ memberId: "mm", personId: "pm", name: "Mei Met", company: "Harbour", high: true }] },
   ];
   beforeEach(() => {
     m.searchContacts.mockResolvedValue(hits(SELF));
@@ -1105,7 +1105,7 @@ describe("ContactsPanel: the Monsoon view", () => {
     expect(toggle).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(toggle);
     await advance(0);
-    expect(m.loadBoard).toHaveBeenCalledWith("traxo", "default", undefined);
+    expect(m.loadBoard).toHaveBeenCalledWith("traxo", "default", undefined, undefined);
     expect(screen.getByRole("button", { name: "Met, 1 contact" })).toBeInTheDocument();
     expect(screen.queryAllByRole("listitem")).toHaveLength(0);
     expect(screen.queryByRole("button", { name: "High priority" })).toBeNull();
@@ -1219,7 +1219,7 @@ describe("ContactsPanel: the Monsoon view", () => {
     expect(screen.queryByRole("combobox", { name: "Group" })).toBeNull();
     fireEvent.change(screen.getByRole("combobox", { name: "Type" }), { target: { value: "introducer" } });
     await advance(0);
-    expect(m.loadBoard).toHaveBeenLastCalledWith("traxo", "default", "introducer");
+    expect(m.loadBoard).toHaveBeenLastCalledWith("traxo", "default", "introducer", undefined);
     expect(screen.getAllByText("Introducer")).toHaveLength(2); // the chip and its option
   });
 
