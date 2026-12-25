@@ -151,12 +151,12 @@ describe("to-dos as cards", () => {
     m.loadTodos.mockResolvedValue(reply(open, done));
     render(<Harness />);
     await screen.findByRole("region", { name: "To do view" });
-    // A swipe to the left on a line opens its first to-do.
-    swipe(screen.getByRole("button", { name: /^Overdue,/ }), [300, 200], [100, 205]);
+    // A swipe to the left anywhere on the view opens the very first to-do, whatever line it is on.
+    swipe(screen.getByRole("button", { name: /^No date,/ }), [300, 200], [100, 205]);
     return userEvent.setup();
   }
 
-  it("a swipe left on a line opens its first to-do: what, who, when and how often it was moved", async () => {
+  it("a swipe left anywhere opens the very first to-do: what, who, when and how often it was moved", async () => {
     const t = five();
     await openFirst(t.all);
     const card = screen.getByRole("article", { name: "Chase the NDA" });
@@ -201,9 +201,6 @@ describe("to-dos as cards", () => {
   it("a to-do with no contact is not offered what happened; Undo reopens it and brings its card back", async () => {
     const t = five();
     const user = await openFirst([t.plain, t.week]);
-    // No overdue line to swipe on: open from the dot.
-    await user.click(screen.getByRole("button", { name: "Book a room" }));
-    await user.click(screen.getByRole("button", { name: "Open: Book a room" }));
     m.todoAction.mockResolvedValueOnce(written({ ...t.plain, status: "done" }));
     await user.click(screen.getByRole("button", { name: "Done" }));
     await screen.findByRole("button", { name: "Undo" });
@@ -280,6 +277,28 @@ describe("to-dos as cards", () => {
     m.todoAction.mockResolvedValue(written({ ...t.late, status: "done" }));
     await user.click(screen.getByRole("button", { name: "Done" }));
     expect(await screen.findByRole("button", { name: "Undo" })).toBeInTheDocument();
+    expect(screen.queryByRole("article")).toBeNull();
+  });
+
+  it("a swipe left in the space under the view opens the first to-do too, and a picked dot opens that one", async () => {
+    const t = five();
+    m.loadTodos.mockResolvedValue(reply(t.all));
+    const { container } = render(<Harness />);
+    await screen.findByRole("region", { name: "To do view" });
+    const area = container.querySelector("[data-swipe-area]") as HTMLElement;
+    swipe(area, [300, 600], [100, 605]);
+    expect(screen.getByRole("article", { name: "Chase the NDA" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "‹ To do" }));
+    fireEvent.click(screen.getByRole("button", { name: "Draft the update" }));
+    swipe(container.querySelector("[data-swipe-area]") as HTMLElement, [300, 600], [100, 605]);
+    expect(screen.getByRole("article", { name: "Draft the update" })).toBeInTheDocument();
+  });
+
+  it("a swipe right on the first card goes back to the view", async () => {
+    const t = five();
+    await openFirst(t.all);
+    swipe(screen.getByRole("article"), [200, 200], [360, 205]);
+    expect(screen.getByRole("region", { name: "To do view" })).toBeInTheDocument();
     expect(screen.queryByRole("article")).toBeNull();
   });
 

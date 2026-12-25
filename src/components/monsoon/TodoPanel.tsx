@@ -507,8 +507,9 @@ export default function TodoPanel({
             if (next) showCard(next.id, "right");
           }}
           onPrev={() => {
+            // On the first card there is none before it: back to the view.
             const prev = cards[cardAt - 1];
-            if (prev) showCard(prev.id, "left");
+            showCard(prev ? prev.id : null, "left");
           }}
           onBack={() => showCard(null, "left")}
           onEdit={() => {
