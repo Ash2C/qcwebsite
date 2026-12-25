@@ -6,6 +6,7 @@ import { searchContacts, todoAction, type EstateInfo, type Todo, type TodoAction
 import DictatedField, { type DictatedHandle } from "./DictatedField";
 import DueDatePicker from "./DueDatePicker";
 import { addDays, dueFromChoice, localToday, type DateChoice } from "./todoDates";
+import { nameMatches, namesInTitle } from "./todoNames";
 import { GONE, SAVE_FAILED, writeFailure } from "./todoWrites";
 import { card, fieldInput, fieldLabel, primaryButton, secondaryButton } from "./styles";
 import { useAskPage, useReportBusy } from "./askPage";
@@ -13,10 +14,16 @@ import { useAskPage, useReportBusy } from "./askPage";
 const SEARCH_FAILED = "Could not search. Check signal.";
 const DEBOUNCE_MS = 250;
 const MAX_TITLE = 300;
+// How long the text must rest before the names in it are looked up in Contacts.
+const MENTION_MS = 600;
 
 type Choice = DateChoice;
 
-type Chip = { name: string; target?: TodoTarget };
+// `from` is set on a contact the form filled in by itself: the name in the text it was found under.
+type Chip = { name: string; target?: TodoTarget; from?: string };
+type Found = { hit: SiftHit; target: TodoTarget };
+
+const hitKey = (hit: SiftHit): string => `${hit.kind}:${hit.personId ?? hit.orgId ?? hit.member?.memberId ?? hit.name}`;
 
 /**
  * What a Contacts search result can be tied to: a person by id, a company by its pipeline entry.
@@ -74,7 +81,11 @@ export default function TodoForm({
   // True once the contact was changed or removed here; an untouched contact is not sent at all.
   const [touched, setTouched] = useState(contact !== undefined);
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<{ hit: SiftHit; target: TodoTarget }[]>([]);
+  const [results, setResults] = useState<Found[]>([]);
+  // Contacts the text itself names, when more than one fits: offered under Who, none linked by itself.
+  const [mentions, setMentions] = useState<Found[]>([]);
+  // Once Who was chosen, removed or searched by hand, the form stops filling it in from the text.
+  const [byHand, setByHand] = useState(contact !== undefined || initial !== undefined);
   const [searchFailed, setSearchFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -124,6 +135,54 @@ export default function TodoForm({
       clearTimeout(timer);
     };
   }, [estate.key, q, chip]);
+
+  // A contact named in the text of a new to-do. One fit fills in Who (removable); several are offered.
+  const names = byHand ? [] : namesInTitle(title);
+  const namesKey = names.join("|");
+  const autoFrom = chip?.from;
+  useEffect(() => {
+    if (byHand) return;
+    const wanted = namesKey === "" ? [] : namesKey.split("|");
+    // The name the contact was found under has gone from the text: so does the contact.
+    if (autoFrom !== undefined) {
+      if (!wanted.includes(autoFrom)) setChip(null);
+      return;
+    }
+    if (chip || wanted.length === 0) {
+      setMentions([]);
+      return;
+    }
+    let live = true;
+    const timer = setTimeout(async () => {
+      for (const name of wanted) {
+        let fits: Found[] = [];
+        try {
+          const res = await searchContacts(estate.key, name);
+          if (!live) return;
+          if (res.status === 401) return unauthorizedRef.current?.();
+          if (res.status === 200 && res.body && "contacts" in res.body) {
+            fits = res.body.contacts.flatMap((hit) => {
+              const target = targetOfHit(hit);
+              return target && nameMatches(hit.name, name) ? [{ hit, target }] : [];
+            });
+          }
+        } catch {
+          // A lookup that fails fills nothing in: Who can still be chosen by hand.
+          if (!live) return;
+        }
+        if (fits.length === 1) {
+          setMentions([]);
+          return setChip({ name: fits[0].hit.name, target: fits[0].target, from: name });
+        }
+        if (fits.length > 1) return setMentions(fits);
+      }
+      setMentions([]);
+    }, MENTION_MS);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [byHand, namesKey, autoFrom, chip, estate.key]);
 
   const dueDate = dueFromChoice(choice, picked, today);
   const cleanTitle = title.trim();
@@ -200,7 +259,7 @@ export default function TodoForm({
       <div className={card}>
         {chip ? (
           <>
-            <span className={fieldLabel}>Who (optional)</span>
+            <span className={fieldLabel}>{chip.from !== undefined ? "Who (from the to-do)" : "Who (optional)"}</span>
             <div className="flex items-center justify-between gap-2 px-4 py-1">
               <span className="min-w-0 break-words text-[17px] text-neutral-900 dark:text-white">{chip.name}</span>
               <button
@@ -209,6 +268,7 @@ export default function TodoForm({
                 onClick={() => {
                   setChip(null);
                   setTouched(true);
+                  setByHand(true);
                 }}
                 className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-xl text-neutral-500 active:bg-neutral-100 dark:text-neutral-400 dark:active:bg-white/10"
               >
@@ -230,24 +290,33 @@ export default function TodoForm({
               autoCapitalize="off"
               spellCheck={false}
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                if (e.target.value.trim() !== "") {
+                  setByHand(true);
+                  setMentions([]);
+                }
+              }}
               className={fieldInput}
             />
           </>
         )}
       </div>
       {!chip && searchFailed ? <p className="px-1 text-[15px] text-red-700 dark:text-red-300">{SEARCH_FAILED}</p> : null}
-      {!chip && results.length > 0 ? (
+      {!chip && results.length === 0 && mentions.length > 0 ? <p className={`${fieldLabel} px-1`}>In the to-do</p> : null}
+      {!chip && (results.length > 0 || mentions.length > 0) ? (
         <ul className={`${card} divide-y divide-black/5 overflow-hidden dark:divide-white/10`}>
-          {results.map(({ hit, target }) => (
-            <li key={`${hit.kind}:${hit.personId ?? hit.orgId ?? hit.member?.memberId ?? hit.name}`}>
+          {(results.length > 0 ? results : mentions).map(({ hit, target }) => (
+            <li key={hitKey(hit)}>
               <button
                 type="button"
                 onClick={() => {
                   setChip({ name: hit.name, target });
                   setTouched(true);
+                  setByHand(true);
                   setQuery("");
                   setResults([]);
+                  setMentions([]);
                 }}
                 className="flex min-h-[48px] w-full flex-col justify-center px-4 py-2 text-left active:bg-neutral-100 dark:active:bg-white/10"
               >

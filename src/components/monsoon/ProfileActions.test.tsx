@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ProfileActions from "./ProfileActions";
@@ -119,6 +119,54 @@ describe("ProfileActions buttons", () => {
 });
 
 describe("Add note", () => {
+  it("has a microphone on the note box: what is spoken is added after what is typed", async () => {
+    const user = userEvent.setup();
+    let rec: { onresult: ((e: unknown) => void) | null } = { onresult: null };
+    class FakeRec {
+      continuous = false;
+      interimResults = false;
+      lang = "";
+      onresult: ((e: unknown) => void) | null = null;
+      onerror = null;
+      onend = null;
+      constructor() {
+        rec = this as never;
+      }
+      start() {}
+      stop() {}
+      abort() {}
+    }
+    const w = window as unknown as Record<string, unknown>;
+    w.webkitSpeechRecognition = FakeRec;
+    try {
+      view();
+      await click(user, "Add note");
+      await user.type(screen.getByPlaceholderText("Type or dictate a note"), "Met her");
+      await click(user, "Speak the note");
+      expect(screen.getByRole("button", { name: "Stop listening" })).toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent("Listening");
+      act(() => rec.onresult?.({ results: [[{ transcript: "at the conference" }]] }));
+      expect(screen.getByPlaceholderText("Type or dictate a note")).toHaveValue("Met her at the conference");
+      // Typing takes over from speaking.
+      await user.type(screen.getByPlaceholderText("Type or dictate a note"), ".");
+      expect(screen.getByRole("button", { name: "Speak the note" })).toBeInTheDocument();
+    } finally {
+      delete w.webkitSpeechRecognition;
+    }
+  });
+
+  it("where the browser cannot listen, the microphone points to the keyboard's own", async () => {
+    const user = userEvent.setup();
+    const w = window as unknown as Record<string, unknown>;
+    delete w.webkitSpeechRecognition;
+    delete w.SpeechRecognition;
+    view();
+    await click(user, "Add note");
+    await click(user, "Speak the note");
+    expect(screen.getByText("This browser cannot listen. Use the microphone on the keyboard.")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Type or dictate a note")).toHaveFocus();
+  });
+
   it("Save note saves straight away, with no Confirm step: it sends the proposal, signature and text, then reloads", async () => {
     const user = userEvent.setup();
     m.proposeChange.mockResolvedValue(proposed(NOTE_SIGNED));

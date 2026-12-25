@@ -12,10 +12,14 @@ import ResearchCard from "./ResearchCard";
 import { card as cardClass, fieldInput, fieldLabel, primaryButton, secondaryButton } from "./styles";
 import { useCardConfirm, type AskCard } from "./useCardConfirm";
 import { useAskPage } from "./askPage";
+import { useDictation } from "./useDictation";
 
 const FAILURE = "Could not reach the server. Check signal and try again.";
 const MAX_VALUE = 300;
 const RESEARCH_FAILURE = "Could not run research. Check signal and try again.";
+const MIC_DENIED = "The microphone is blocked. Allow it in Settings, or use the microphone on the keyboard.";
+const MIC_FAILED = "Could not listen. Try again, or use the microphone on the keyboard.";
+const KEYBOARD_HINT = "This browser cannot listen. Use the microphone on the keyboard.";
 const LOOKALIKE = "say it is a different company";
 
 type Panel = "note" | "stage" | "edit" | null;
@@ -320,6 +324,14 @@ export default function ProfileActions({
     setValues((v) => ({ ...v, [field]: value }));
   }
 
+  // The note's microphone: what is spoken is added after what is already typed; typing takes over.
+  const noteBaseRef = useRef("");
+  const noteBoxRef = useRef<HTMLTextAreaElement>(null);
+  const [micHint, setMicHint] = useState(false);
+  const dictation = useDictation((spoken) => {
+    const base = noteBaseRef.current.trim() === "" ? "" : `${noteBaseRef.current.trimEnd()} `;
+    setNote(`${base}${spoken.trimStart()}`.slice(0, MAX_NOTE));
+  });
   const noteBlank = note.trim() === "";
   const noteTooLong = note.length > MAX_NOTE;
   const buttons: { key: Exclude<Panel, null>; label: string }[] = [
@@ -399,22 +411,65 @@ export default function ProfileActions({
           <label htmlFor={`${ids}-note`} className="sr-only">
             Note text
           </label>
-          <textarea
-            id={`${ids}-note`}
-            rows={4}
-            value={note}
-            disabled={busy}
-            placeholder="Type or dictate a note"
-            onChange={(e) => setNote(e.target.value)}
-            className="block w-full break-words rounded-xl bg-neutral-100 px-4 py-2.5 text-[17px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:bg-white/10 dark:text-white dark:placeholder:text-neutral-500"
-          />
+          <div className="flex items-start gap-1">
+            <textarea
+              id={`${ids}-note`}
+              ref={noteBoxRef}
+              rows={4}
+              value={note}
+              disabled={busy}
+              placeholder="Type or dictate a note"
+              onChange={(e) => {
+                dictation.cancel();
+                setNote(e.target.value);
+              }}
+              className="block w-full min-w-0 break-words rounded-xl bg-neutral-100 px-4 py-2.5 text-[17px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:bg-white/10 dark:text-white dark:placeholder:text-neutral-500"
+            />
+            <button
+              type="button"
+              aria-label={dictation.listening ? "Stop listening" : "Speak the note"}
+              aria-pressed={dictation.listening}
+              disabled={busy}
+              onClick={() => {
+                if (dictation.listening) return dictation.stop();
+                noteBaseRef.current = note;
+                if (dictation.start()) return setMicHint(false);
+                setMicHint(true);
+                noteBoxRef.current?.focus();
+              }}
+              className={`mt-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full disabled:opacity-40 ${
+                dictation.listening
+                  ? "bg-red-600 text-white active:bg-red-700"
+                  : "text-ms-blue active:bg-neutral-100 dark:text-ms-marigold dark:active:bg-white/10"
+              }`}
+            >
+              <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="9" y="3" width="6" height="11" rx="3" />
+                <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+              </svg>
+            </button>
+          </div>
+          {dictation.listening ? (
+            <p role="status" className="px-1 text-[15px] font-medium text-red-600 dark:text-red-400">
+              Listening... Tap the microphone to stop.
+            </p>
+          ) : dictation.error ? (
+            <p role="alert" className="px-1 text-[15px] font-medium text-red-600 dark:text-red-400">
+              {dictation.error === "denied" ? MIC_DENIED : MIC_FAILED}
+            </p>
+          ) : micHint ? (
+            <p className="px-1 text-[15px] text-neutral-600 dark:text-neutral-300">{KEYBOARD_HINT}</p>
+          ) : null}
           {noteTooLong && <p role="alert" className={alertClass}>{`Notes can be up to ${MAX_NOTE} characters.`}</p>}
           {refusalBlock}
           <button
             type="button"
             className={primaryButton}
             disabled={held || noteBlank || noteTooLong}
-            onClick={() => void propose({ kind: "add_note", target: timelineTarget, text: note.trim() })}
+            onClick={() => {
+              dictation.cancel();
+              void propose({ kind: "add_note", target: timelineTarget, text: note.trim() });
+            }}
           >
             Save note
           </button>
