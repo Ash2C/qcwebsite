@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { telHref } from "@/lib/monsoon/reach";
 import type { HelpChannel } from "./api";
-import { emailLink, shareText, whatsappLink, type SentVia } from "./sendLinks";
+import { emailLink, isIOS, shareText, whatsappLink, type SentVia } from "./sendLinks";
 import { primaryButton, primaryLink } from "./styles";
 import type { HelpState } from "./useTodoHelp";
 
@@ -87,7 +87,8 @@ export default function TodoHelp({
   const name = help.to?.name;
   const href =
     help.channel === "email" && help.to?.email
-      ? emailLink(help.to.email, help.subject, help.body, mailbox)
+      ? // The Gmail app link opens nothing off an iPhone or iPad: everywhere else the email is a mailto.
+        emailLink(help.to.email, help.subject, help.body, mailbox && isIOS() ? mailbox : undefined)
       : help.channel === "whatsapp" && help.to?.phone
         ? whatsappLink(help.to.phone, help.body)
         : null;

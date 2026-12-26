@@ -56,5 +56,15 @@ describe("useTodoActions tick", () => {
     await act(() => result.current.tick(T, "Emailed Anna: Q1 deck"));
     expect(h.ticked).toHaveBeenCalledWith(saved, T, "traxo", false);
     expect(h.tickFailed).not.toHaveBeenCalled();
+    // The user is told: what they sent is not on the record.
+    expect(h.problem).toHaveBeenLastCalledWith("This to-do was already done, so what you sent was not recorded.");
+  });
+
+  it("a plain tick on an already-done to-do says nothing", async () => {
+    const h = handlers();
+    m.todoAction.mockResolvedValue(written({ ...T, status: "done" as const }, "already"));
+    const { result } = renderHook(() => useTodoActions(h));
+    await act(() => result.current.tick(T));
+    expect(vi.mocked(h.problem).mock.calls).toEqual([[null]]);
   });
 });

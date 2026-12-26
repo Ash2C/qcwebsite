@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Help } from "@/lib/monsoon/todo-help";
-import { emailLink, sentOutcome, shareText, whatsappLink } from "./sendLinks";
+import { emailLink, isIOS, sentOutcome, shareText, whatsappLink } from "./sendLinks";
 
 type Message = Extract<Help, { kind: "message" }>;
 const HARD = "Hi Anna & team,\n\n50% off? See #3 — 你好 👋\r\nRegards";
@@ -44,6 +44,20 @@ describe("emailLink", () => {
     expect(link.startsWith("googlegmail://co?")).toBe(true);
     const p = params(link);
     expect([p.get("to"), p.get("from"), p.get("subject"), p.get("body")]).toEqual(["anna@acme.com", "vf@fund.com", "Q1 deck", "Hi & bye"]);
+  });
+});
+
+describe("isIOS", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it.each([
+    ["Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15", 5, true],
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", 5, true], // an iPad asking for the desktop site
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", 0, false],
+    ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130", 0, false],
+    ["Mozilla/5.0 (Linux; Android 14) Chrome/130 Mobile", 5, false],
+  ])("isIOS for %s with %i touch points", (userAgent, maxTouchPoints, out) => {
+    vi.stubGlobal("navigator", { userAgent, maxTouchPoints });
+    expect(isIOS()).toBe(out);
   });
 });
 

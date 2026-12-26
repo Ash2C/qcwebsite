@@ -8,6 +8,13 @@ export type SentVia = "email" | "whatsapp" | "share";
 
 const OUTCOME_WORDS = 80;
 
+/** True on an iPhone or an iPad (which may say it is a Mac): the only place the Gmail app link opens anything. */
+export function isIOS(): boolean {
+  const nav = typeof navigator === "undefined" ? undefined : navigator;
+  const agent = nav?.userAgent ?? "";
+  return /iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && (nav?.maxTouchPoints ?? 0) > 1);
+}
+
 /**
  * A link that opens a new email to `to` with the subject and body filled in; null unless `to` is one
  * plain address. With `mailbox` (the CRM's Gmail address) it opens the Gmail app writing from it.

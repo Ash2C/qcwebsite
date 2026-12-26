@@ -57,9 +57,18 @@ describe("TodoHelp", () => {
     expect(p.onSent).toHaveBeenCalledWith("email");
   });
 
-  it("with a Gmail address on the CRM the email opens in the Gmail app", () => {
+  it("with a Gmail address on the CRM the email opens in the Gmail app on an iPhone", () => {
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", maxTouchPoints: 5 });
     show(ready(MESSAGE), { mailbox: "vf@fund.com" });
     expect(screen.getByRole("link", { name: "Open in Mail" })).toHaveAttribute("href", emailLink("anna@acme.com", "Q1 deck", MESSAGE.body, "vf@fund.com"));
+  });
+
+  it("on a computer the email is a mailto even when the CRM has a Gmail address: the Gmail app link opens nothing there", () => {
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130", maxTouchPoints: 0 });
+    show(ready(MESSAGE), { mailbox: "vf@fund.com" });
+    const href = screen.getByRole("link", { name: "Open in Mail" }).getAttribute("href") as string;
+    expect(href).toBe(emailLink("anna@acme.com", "Q1 deck", MESSAGE.body));
+    expect(href.startsWith("mailto:")).toBe(true);
   });
 
   it("a WhatsApp message opens in WhatsApp, and the other channel can be asked for", async () => {

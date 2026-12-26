@@ -5,6 +5,9 @@ import type { Todo } from "./api";
 import { usePageWrite } from "./askPage";
 import { SAVE_FAILED, succeeded, writeFailure, writeTodo } from "./todoWrites";
 
+/** Said when a tick that carried an outcome found the to-do already done: the outcome was not written. */
+export const OUTCOME_NOT_RECORDED = "This to-do was already done, so what you sent was not recorded.";
+
 /**
  * What a screen does with each step of a tick or a reopen; the hook owns the order, the guards and the
  * words. `key` (the estate) and `scope` are captured when the action starts and handed back, so a
@@ -60,8 +63,11 @@ export function useTodoActions(handlers: TodoActionHandlers): {
     if (res?.status === 401) return ref.current.onUnauthorized();
     if (!ref.current.current(scope)) return;
     if (res && succeeded(res) && res.body && "todo" in res.body) {
-      // A to-do that was already done kept whatever outcome it had: this one was not written.
-      return ref.current.ticked(res.body.todo, t, key, outcome !== undefined && res.body.status === "ok");
+      // A to-do that was already done kept whatever outcome it had: this one was not written, and the user is told.
+      const wrote = outcome !== undefined && res.body.status === "ok";
+      ref.current.ticked(res.body.todo, t, key, wrote);
+      if (outcome !== undefined && !wrote) ref.current.problem(OUTCOME_NOT_RECORDED);
+      return;
     }
     ref.current.tickFailed(t, key);
     ref.current.problem(res ? writeFailure(res.status, res.body) : SAVE_FAILED);

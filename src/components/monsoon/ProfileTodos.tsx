@@ -125,9 +125,11 @@ export default function ProfileTodos({
       setOpen((l) => l.filter((x) => x.id !== t.id));
       setDone((l) => [{ ...t, status: "done" }, ...l.filter((x) => x.id !== t.id)]);
     },
-    ticked: (saved, t) => {
+    ticked: (saved, t, _key, withOutcome) => {
       setDone((l) => l.map((x) => (x.id === t.id ? saved : x)));
-      setSheet(saved);
+      // A tick that wrote its outcome ("Sent, done") has nothing left to ask: Undo, no sheet.
+      if (withOutcome) showUndo(saved, `Done: ${saved.title}`);
+      else setSheet(saved);
     },
     tickFailed: (t) => {
       setDone((l) => l.filter((x) => x.id !== t.id));
@@ -160,6 +162,11 @@ export default function ProfileTodos({
           contact={form?.kind === "add" ? { target, name } : undefined}
           onUnauthorized={onUnauthorized}
           onPrepare={onPrepare}
+          onSentDone={(t, outcome) => {
+            setNotice(null);
+            setForm(null);
+            void tickOff(t, outcome);
+          }}
           onGone={() => {
             setNotice(GONE);
             reload();

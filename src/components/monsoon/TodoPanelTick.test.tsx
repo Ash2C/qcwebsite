@@ -8,7 +8,7 @@ import TodoPanel, { EMPTY_TODOS, type TodosState } from "./TodoPanel";
 import * as api from "./api";
 import type { Nudges, Todo } from "./api";
 
-vi.mock("./api", () => ({ loadTodos: vi.fn(), todoAction: vi.fn(), searchContacts: vi.fn() }));
+vi.mock("./api", () => ({ loadTodos: vi.fn(), todoAction: vi.fn(), searchContacts: vi.fn(), todoHelp: vi.fn() }));
 const m = vi.mocked(api);
 
 const ESTATE = { key: "traxo", label: "Traxo", defaultRole: "lp_prospect", available: true, todos: true, roles: [{ key: "lp_prospect", label: "LP prospect" }] };
@@ -240,5 +240,53 @@ describe("nudges on the tab", () => {
     render(<Harness />);
     await user.click(await screen.findByRole("button", { name: "Show more (11)" }));
     expect(m.loadTodos).toHaveBeenLastCalledWith("traxo", { allNudges: true });
+  });
+});
+
+describe("Sent, done from the to-do's own view", () => {
+  const DRAFT = {
+    kind: "message", channel: "email", subject: "Deck", body: "Hi Alex, here is the deck.",
+    to: { name: "Alex Chen", email: "alex@acme.com", phone: null }, other: null, note: null,
+  };
+  async function sentDone(user: ReturnType<typeof userEvent.setup>, t: Todo) {
+    (m as unknown as { todoHelp: ReturnType<typeof vi.fn> }).todoHelp.mockResolvedValue({ status: 200, body: DRAFT });
+    m.loadTodos.mockResolvedValue(reply([t]));
+    render(<Harness />);
+    await user.click(await screen.findByRole("button", { name: /^Send deck/ }));
+    await user.click(await screen.findByRole("button", { name: "Help me do it" }));
+    const link = await screen.findByRole("link", { name: "Open in Mail" });
+    link.addEventListener("click", (e) => e.preventDefault());
+    await user.click(link);
+    await user.click(screen.getByRole("button", { name: "Sent, done" }));
+  }
+
+  it("ticks with the outcome, joins Done, and offers Undo with no sheet", async () => {
+    const user = userEvent.setup();
+    const t = todo({ title: "Send deck", contact: CONTACT });
+    m.todoAction.mockResolvedValue(written({ ...t, status: "done", outcome: "Emailed Alex Chen: Deck" }));
+    await sentDone(user, t);
+    expect(m.todoAction).toHaveBeenCalledWith("traxo", { action: "complete", id: t.id, outcome: "Emailed Alex Chen: Deck" });
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Edit to-do" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Mark done: Send deck" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Done (last 30 days)" })).toBeInTheDocument();
+  });
+
+  it("on a to-do that was already done, says that what was sent was not recorded", async () => {
+    const user = userEvent.setup();
+    const t = todo({ title: "Send deck", contact: CONTACT });
+    m.todoAction.mockResolvedValue(written({ ...t, status: "done" }, "already"));
+    await sentDone(user, t);
+    expect(await screen.findByRole("alert")).toHaveTextContent("This to-do was already done, so what you sent was not recorded.");
+  });
+
+  it("a failed write puts the to-do back and says why", async () => {
+    const user = userEvent.setup();
+    const t = todo({ title: "Send deck", contact: CONTACT });
+    m.todoAction.mockResolvedValue(err(502, "It changed."));
+    await sentDone(user, t);
+    expect(await screen.findByRole("alert")).toHaveTextContent("It changed.");
+    expect(screen.getByRole("button", { name: "Mark done: Send deck" })).toBeInTheDocument();
   });
 });

@@ -150,6 +150,21 @@ describe("TodoForm: Help me do it on an open to-do", () => {
     await waitFor(() => expect(onDone).toHaveBeenCalledWith(done));
   });
 
+  it("with a screen that ticks, Sent, done hands it the to-do and the outcome and writes nothing itself", async () => {
+    const user = userEvent.setup();
+    m.todoHelp.mockResolvedValue({ status: 200, body: DRAFT } as never);
+    const onSentDone = vi.fn();
+    const { onDone } = edit({ onSentDone });
+    await user.click(screen.getByRole("button", { name: "Help me do it" }));
+    const link = await screen.findByRole("link", { name: "Open in Mail" });
+    link.addEventListener("click", (e) => e.preventDefault());
+    await user.click(link);
+    await user.click(screen.getByRole("button", { name: "Sent, done" }));
+    expect(onSentDone).toHaveBeenCalledWith(OPEN, "Emailed Anna Lee: Q1 deck");
+    expect(m.todoAction).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
   it("a help request that fails says why in the form and brings the button back", async () => {
     const user = userEvent.setup();
     m.todoHelp.mockResolvedValue({ status: 502, body: { error: "Could not help with this to-do. Try again." } } as never);

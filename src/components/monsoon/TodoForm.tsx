@@ -57,6 +57,7 @@ export default function TodoForm({
   onDone,
   onUnauthorized,
   onPrepare,
+  onSentDone,
   onDropped,
   onGone,
 }: {
@@ -66,6 +67,12 @@ export default function TodoForm({
   onDone(todo: Todo | null): void;
   onUnauthorized?(): void;
   onPrepare?(todo: Todo): void;
+  /**
+   * Sent, done after a drafted message was opened: the screen ticks the to-do with this outcome, as
+   * it ticks any other (the row moves at once, Undo is offered), and closes the form. Without it the
+   * form writes the tick itself and reports through onDone.
+   */
+  onSentDone?(todo: Todo, outcome: string): void;
   onDropped?(todo: Todo): void;
   /** The to-do was not found when writing: the list should be read again. */
   onGone?(): void;
@@ -252,6 +259,7 @@ export default function TodoForm({
   /** Sent, done: the tick and what was sent, in one write. */
   async function sentDone() {
     if (!initial || !sent) return;
+    if (onSentDone) return onSentDone(initial, sent);
     const done = await send({ action: "complete", id: initial.id, outcome: sent });
     if (done) onDone(done);
   }
