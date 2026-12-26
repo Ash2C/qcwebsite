@@ -398,6 +398,8 @@ export default function TodoPanel({
               const rest = s.open.filter((t) => t.id !== saved.id);
               return {
                 open: saved.status === "open" ? [...rest, saved] : rest,
+                // Sent, done in the form: the to-do joins Done as a tick does.
+                done: saved.status === "done" ? [saved, ...s.done.filter((t) => t.id !== saved.id)] : s.done,
                 // A contact that now has a to-do no longer needs a next step.
                 nudges: saved.status === "open" ? withoutNoNextStep(s.nudges, saved.contact?.memberId) : s.nudges,
                 form: null,

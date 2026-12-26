@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TodoForm from "./TodoForm";
 import * as api from "./api";
 
-vi.mock("./api", () => ({ todoAction: vi.fn(), searchContacts: vi.fn() }));
+vi.mock("./api", () => ({ todoAction: vi.fn(), searchContacts: vi.fn(), todoHelp: vi.fn() }));
 const m = vi.mocked(api);
 
 const ESTATE = { key: "traxo", label: "Traxo", defaultRole: "lp_prospect", available: true, todos: true, roles: [] } as never;
@@ -97,5 +97,81 @@ describe("TodoForm: a contact named in the to-do", () => {
     await new Promise((r) => setTimeout(r, 900));
     expect(m.searchContacts).not.toHaveBeenCalled();
     expect(screen.getByText("Mei Tanaka")).toBeInTheDocument();
+  });
+});
+
+describe("TodoForm: Help me do it on an open to-do", () => {
+  const CONTACT = {
+    memberId: "m1", memberKind: "person" as const, name: "Anna Lee", company: "Acme", personId: "p1", orgId: "o1",
+    aboutPersonId: null, aboutName: null, stage: "met", stageLabel: "Met", priority: null, lastAction: null,
+  };
+  const OPEN = { id: "t1", title: "Send Anna the Q1 deck", dueDate: null, firstDueDate: null, movedCount: 0, status: "open" as const, outcome: null, closedAt: null, owner: null, mine: true, due: "undated" as const, contact: CONTACT };
+  const DRAFT = {
+    kind: "message", channel: "email", subject: "Q1 deck", body: "Hi Anna, here is the Q1 deck.",
+    to: { name: "Anna Lee", email: "anna@acme.com", phone: null }, other: null, note: null,
+  };
+  function edit(over: Record<string, unknown> = {}) {
+    const props = { onDone: vi.fn(), onPrepare: vi.fn(), ...over };
+    render(<TodoForm estate={ESTATE} initial={OPEN} {...props} />);
+    return props;
+  }
+
+  it("a new to-do has no Help button; an open one has it beside Prepare me", () => {
+    view();
+    expect(screen.queryByRole("button", { name: "Help me do it" })).not.toBeInTheDocument();
+    cleanup();
+    edit();
+    expect(screen.getByRole("button", { name: "Help me do it" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Prepare me" })).toBeInTheDocument();
+  });
+
+  it("a to-do that is done has no Help button", () => {
+    render(<TodoForm estate={ESTATE} initial={{ ...OPEN, status: "done" }} onDone={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Help me do it" })).not.toBeInTheDocument();
+  });
+
+  it("shows the draft, and after Open in Mail offers Sent, done, which ticks with the outcome", async () => {
+    const user = userEvent.setup();
+    m.todoHelp.mockResolvedValue({ status: 200, body: DRAFT } as never);
+    const done = { ...OPEN, status: "done" as const, outcome: "Emailed Anna Lee: Q1 deck" };
+    m.todoAction.mockResolvedValue({ status: 200, body: { status: "ok", todo: done } } as never);
+    const { onDone } = edit();
+    await user.click(screen.getByRole("button", { name: "Help me do it" }));
+    expect(m.todoHelp).toHaveBeenCalledWith("traxo", "t1", undefined);
+    expect(await screen.findByText("Hi Anna, here is the Q1 deck.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Help me do it" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sent, done" })).not.toBeInTheDocument();
+    const link = screen.getByRole("link", { name: "Open in Mail" });
+    link.addEventListener("click", (e) => e.preventDefault());
+    await user.click(link);
+    expect(m.todoAction).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Sent, done" }));
+    expect(m.todoAction).toHaveBeenCalledWith("traxo", { action: "complete", id: "t1", outcome: "Emailed Anna Lee: Q1 deck" });
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith(done));
+  });
+
+  it("a help request that fails says why in the form and brings the button back", async () => {
+    const user = userEvent.setup();
+    m.todoHelp.mockResolvedValue({ status: 502, body: { error: "Could not help with this to-do. Try again." } } as never);
+    edit();
+    await user.click(screen.getByRole("button", { name: "Help me do it" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not help with this to-do. Try again.");
+    expect(screen.getByRole("button", { name: "Help me do it" })).toBeEnabled();
+  });
+
+  it("Sent, done on a to-do that is gone says so and tells the list", async () => {
+    const user = userEvent.setup();
+    m.todoHelp.mockResolvedValue({ status: 200, body: DRAFT } as never);
+    m.todoAction.mockResolvedValue({ status: 404, body: { error: "That to-do is no longer there." } } as never);
+    const onGone = vi.fn();
+    const { onDone } = edit({ onGone });
+    await user.click(screen.getByRole("button", { name: "Help me do it" }));
+    const link = await screen.findByRole("link", { name: "Open in Mail" });
+    link.addEventListener("click", (e) => e.preventDefault());
+    await user.click(link);
+    await user.click(screen.getByRole("button", { name: "Sent, done" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("That to-do is no longer there.");
+    expect(onGone).toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
   });
 });

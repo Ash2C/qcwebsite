@@ -6,7 +6,10 @@ import { searchContacts, todoAction, type EstateInfo, type Todo, type TodoAction
 import DictatedField, { type DictatedHandle } from "./DictatedField";
 import DueDatePicker from "./DueDatePicker";
 import { addDays, dueFromChoice, localToday, type DateChoice } from "./todoDates";
+import { sentOutcome } from "./sendLinks";
+import TodoHelp from "./TodoHelp";
 import { nameMatches, namesInTitle } from "./todoNames";
+import { useTodoHelp } from "./useTodoHelp";
 import { GONE, SAVE_FAILED, writeFailure } from "./todoWrites";
 import { card, fieldInput, fieldLabel, primaryButton, secondaryButton } from "./styles";
 import { useAskPage, useReportBusy } from "./askPage";
@@ -235,6 +238,24 @@ export default function TodoForm({
     if (saved) onDone(saved);
   }
 
+  // Help me do it, on a to-do that is open: a drafted message that opens ready to send, points for a
+  // call or a meeting, or the reason nothing can be done. The form is keyed by its to-do, so the
+  // answer goes when the form does.
+  const canHelp = initial?.status === "open";
+  const helper = useTodoHelp({ estateKey: estate.key, todoId: initial?.id ?? "", onProblem: setError, onUnauthorized: () => unauthorizedRef.current?.() });
+  const helped = helper.state;
+  const answer = helped.status === "ready" ? helped.help : null;
+  const offerHelp = canHelp && (helped.status === "idle" || answer?.kind === "none");
+  // A message handed to Mail or WhatsApp. Handing over is not sending: the user says it was sent.
+  const sent = answer?.kind === "message" && helped.status === "ready" && helped.sentVia ? sentOutcome(answer, helped.sentVia) : undefined;
+
+  /** Sent, done: the tick and what was sent, in one write. */
+  async function sentDone() {
+    if (!initial || !sent) return;
+    const done = await send({ action: "complete", id: initial.id, outcome: sent });
+    if (done) onDone(done);
+  }
+
   async function drop() {
     if (!initial) return;
     const dropped = await send({ action: "drop", id: initial.id });
@@ -338,10 +359,22 @@ export default function TodoForm({
         </p>
       ) : null}
 
+      {canHelp ? <TodoHelp state={helped} mailbox={estate.mailbox} onAsk={helper.ask} onSent={helper.markSent} /> : null}
+
       <div className="flex flex-col gap-2">
-        <button type="button" className={primaryButton} disabled={!canSave} onClick={() => void save()}>
+        {sent ? (
+          <button type="button" className={primaryButton} disabled={busy || askBusy} onClick={() => void sentDone()}>
+            Sent, done
+          </button>
+        ) : null}
+        <button type="button" className={sent ? secondaryButton : primaryButton} disabled={!canSave} onClick={() => void save()}>
           Save
         </button>
+        {offerHelp ? (
+          <button type="button" className={secondaryButton} disabled={busy || askBusy} onClick={() => helper.ask()}>
+            Help me do it
+          </button>
+        ) : null}
         {initial?.contact && onPrepare ? (
           <button type="button" className={secondaryButton} disabled={busy || askBusy} onClick={() => onPrepare(initial)}>
             Prepare me
