@@ -135,7 +135,12 @@ function plan(b: Record<string, unknown>, today: string): Run | Response {
       return r.status === "missing" ? notOnPipeline : r;
     };
   }
-  if (action === "complete") return (db, viewer) => completeTodo(db, id, viewer, today);
+  if (action === "complete") {
+    // With an outcome the tick and the outcome are one write ("Sent, done" on a to-do that was helped).
+    if (b.outcome !== undefined && typeof b.outcome !== "string") return bad("Invalid outcome");
+    const outcome = b.outcome as string | undefined;
+    return (db, viewer) => completeTodo(db, id, viewer, today, outcome);
+  }
   if (action === "drop") return (db, viewer) => dropTodo(db, id, viewer, today);
   if (action === "reopen") return (db, viewer) => reopenTodo(db, id, viewer, today);
   if (action === "outcome") {

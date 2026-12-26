@@ -122,6 +122,37 @@ describe.skipIf(!testDb.available)("/api/monsoon/todos (real Postgres)", () => {
     expect((await db.query("SELECT title, source FROM todos ORDER BY title")).rows).toEqual([{ title: "A", source: "next" }]);
   });
 
+  it("complete with an outcome ticks and writes the outcome in one write", async () => {
+    const added = await (await post({ action: "add", title: "Send deck", dueDate: TODAY, target: { memberId: mMia } })).json();
+    const id = added.todo.id;
+    const res = await post({ action: "complete", id, outcome: "Emailed Mia: Q1 deck" });
+    const body = await res.json();
+    expect(body.status).toBe("ok");
+    expect(body.todo).toMatchObject({ status: "done", outcome: "Emailed Mia: Q1 deck" });
+    const rows = (await db.query("SELECT kind, summary FROM touches WHERE member_id = $1 ORDER BY at, id", [mMia])).rows;
+    expect(rows.map((r) => r.kind)).toEqual(["system", "note"]);
+    expect(rows[1].summary).toBe("Send deck: Emailed Mia: Q1 deck");
+  });
+
+  it("complete refuses an outcome that is not text or is too long, and leaves the to-do open", async () => {
+    const added = await (await post({ action: "add", title: "Send deck", dueDate: TODAY })).json();
+    const id = added.todo.id;
+    const notText = await post({ action: "complete", id, outcome: 5 });
+    expect(notText.status).toBe(400);
+    expect(await notText.json()).toEqual({ error: "Invalid outcome" });
+    expect((await post({ action: "complete", id, outcome: "x".repeat(2001) })).status).toBe(400);
+    expect((await db.query("SELECT status FROM todos WHERE id = $1", [id])).rows[0].status).toBe("open");
+  });
+
+  it("complete with an outcome on a to-do that is already done answers 'already' and writes nothing", async () => {
+    const added = await (await post({ action: "add", title: "Send deck", dueDate: TODAY })).json();
+    const id = added.todo.id;
+    await post({ action: "complete", id });
+    const res = await (await post({ action: "complete", id, outcome: "Emailed Mia" })).json();
+    expect(res.status).toBe("already");
+    expect((await db.query("SELECT outcome FROM todos WHERE id = $1", [id])).rows[0].outcome).toBeNull();
+  });
+
   it("complete then outcome leaves two timeline entries, and complete twice is 'already'", async () => {
     const added = await (await post({ action: "add", title: "Send deck", dueDate: TODAY, target: { memberId: mMia } })).json();
     const id = added.todo.id;

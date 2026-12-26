@@ -568,7 +568,7 @@ export type TodoTarget = { memberId?: string; personId?: string };
 
 export type TodoActionBody =
   | { action: "add"; title: string; dueDate: string | null; target?: TodoTarget; source?: "app" | "next" }
-  | { action: "complete"; id: string }
+  | { action: "complete"; id: string; outcome?: string }
   | { action: "outcome"; id: string; outcome: string }
   | { action: "edit"; id: string; title?: string; dueDate?: string | null; target?: TodoTarget | null }
   | { action: "drop"; id: string }

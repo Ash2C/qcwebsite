@@ -23,8 +23,8 @@ export type TodoActionHandlers = {
   reload(key: string): void;
   /** At once, before the server answers: the row leaves Open and joins Done. */
   ticking(todo: Todo, key: string): void;
-  /** The server agreed; `saved` is its copy of the to-do. */
-  ticked(saved: Todo, before: Todo, key: string): void;
+  /** The server agreed; `saved` is its copy of the to-do. `withOutcome`: the tick wrote its outcome too. */
+  ticked(saved: Todo, before: Todo, key: string, withOutcome: boolean): void;
   /** The server did not agree: put the row back. */
   tickFailed(todo: Todo, key: string): void;
   /** The to-do is open again (only after the server agreed). */
@@ -35,7 +35,11 @@ export type TodoActionHandlers = {
  * The tick and reopen writes shared by the To do tab and a contact's profile: one write per to-do at
  * a time, the row moved at once on a tick and put back with the reason if the server does not agree.
  */
-export function useTodoActions(handlers: TodoActionHandlers): { tick(t: Todo): Promise<void>; reopen(t: Todo): Promise<void> } {
+export function useTodoActions(handlers: TodoActionHandlers): {
+  /** With an `outcome`, the tick and what came of it are one write. */
+  tick(t: Todo, outcome?: string): Promise<void>;
+  reopen(t: Todo): Promise<void>;
+} {
   const ref = useRef(handlers);
   ref.current = handlers;
   // To-dos with a write on the way, so a second tap does not send it twice.
@@ -43,7 +47,7 @@ export function useTodoActions(handlers: TodoActionHandlers): { tick(t: Todo): P
   // Each write counts as in flight for Ask (one write at a time) until it settles.
   const track = usePageWrite();
 
-  async function tick(t: Todo) {
+  async function tick(t: Todo, outcome?: string) {
     if (busyIds.current.has(t.id)) return;
     busyIds.current.add(t.id);
     const h = ref.current;
@@ -51,11 +55,14 @@ export function useTodoActions(handlers: TodoActionHandlers): { tick(t: Todo): P
     const scope = h.scope ?? key;
     h.problem(null);
     h.ticking(t, key);
-    const res = await track(() => writeTodo(key, { action: "complete", id: t.id }));
+    const res = await track(() => writeTodo(key, outcome === undefined ? { action: "complete", id: t.id } : { action: "complete", id: t.id, outcome }));
     busyIds.current.delete(t.id);
     if (res?.status === 401) return ref.current.onUnauthorized();
     if (!ref.current.current(scope)) return;
-    if (res && succeeded(res) && res.body && "todo" in res.body) return ref.current.ticked(res.body.todo, t, key);
+    if (res && succeeded(res) && res.body && "todo" in res.body) {
+      // A to-do that was already done kept whatever outcome it had: this one was not written.
+      return ref.current.ticked(res.body.todo, t, key, outcome !== undefined && res.body.status === "ok");
+    }
     ref.current.tickFailed(t, key);
     ref.current.problem(res ? writeFailure(res.status, res.body) : SAVE_FAILED);
     if (res?.status === 404) ref.current.reload(key);
