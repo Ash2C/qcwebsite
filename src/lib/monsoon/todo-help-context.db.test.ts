@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelClient } from "./ask/loop";
 import { testDb } from "./testing/db";
 import { cleanHelp, loadHelpSubject } from "./todo-help";
-import { gatherContext, MAX_LOOKUP_ROUNDS } from "./todo-help-context";
+import { gatherContext, MAX_LOOKUP_ROUNDS, withoutReach } from "./todo-help-context";
 import { addTodo, type Viewer } from "./todos";
 
 const TODAY = "2026-12-26";
@@ -96,8 +96,13 @@ describe.skipIf(!testDb.available)("Looking a to-do up in the CRM (real Postgres
       channel: "email",
       to: { name: "Praveen Rao", email: "praveen@starshot.vc", phone: "+65 9123 4567" },
       other: "whatsapp",
-      note: null,
+      note: "Found Praveen Rao in your contacts. Check it is the right person.",
     });
+    // Neither model was shown how anyone is reached: not in what the search model was sent back, not in what the draft gets.
+    expect(JSON.stringify(seen)).not.toContain("praveen@starshot.vc");
+    expect(JSON.stringify(seen)).not.toContain("9123");
+    expect(all).not.toContain("praveen@starshot.vc");
+    expect(all).not.toContain("9123");
   });
 
   it("a tool that is not a lookup is refused, and nothing is written", async () => {
@@ -148,5 +153,20 @@ describe.skipIf(!testDb.available)("Looking a to-do up in the CRM (real Postgres
     const subject = await subjectOf("Set up a forge call with Starshot Ventures");
     const client: ModelClient = { create: vi.fn().mockRejectedValue(Object.assign(new Error("no credit"), { status: 400 })) };
     await expect(gatherContext(deps(client), subject)).rejects.toThrow("no credit");
+  });
+});
+
+describe("withoutReach", () => {
+  it("drops every email, phone and LinkedIn, at any depth, and keeps the rest", () => {
+    const result = {
+      contacts: [{ personId: "p1", name: "Praveen Rao", email: "p@s.vc", member: { memberId: "m1" } }],
+      people: [{ personId: "p1", phone: "+65 9123 4567", linkedin: "https://linkedin.com/in/p", title: "Partner" }],
+      person: { email: null, notes: "Call him on Tuesdays." },
+    };
+    expect(withoutReach(result)).toEqual({
+      contacts: [{ personId: "p1", name: "Praveen Rao", member: { memberId: "m1" } }],
+      people: [{ personId: "p1", title: "Partner" }],
+      person: { notes: "Call him on Tuesdays." },
+    });
   });
 });

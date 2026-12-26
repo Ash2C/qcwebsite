@@ -103,7 +103,12 @@ describe("cleanHelp", () => {
 
     it("goes to the person the model names by id, reached as the CRM says", () => {
       expect(cleanHelp(out({ recipient_id: "p-praveen", note: "" }), s, null)).toMatchObject({
-        kind: "message", channel: "email", to: { name: "Praveen Rao", email: "praveen@starshot.vc", phone: null }, other: null, note: null,
+        kind: "message", channel: "email", to: { name: "Praveen Rao", email: "praveen@starshot.vc", phone: null }, other: null,
+        // The server says the recipient came from a search, whatever the model wrote.
+        note: "Found Praveen Rao in your contacts. Check it is the right person.",
+      });
+      expect(cleanHelp(out({ recipient_id: "p-praveen", note: "I don't know which day suits." }), s, null)).toMatchObject({
+        note: "Found Praveen Rao in your contacts. Check it is the right person. I don't know which day suits.",
       });
       expect(cleanHelp(out({ recipient_id: "p-other" }), s, null)).toMatchObject({ channel: "whatsapp", subject: null, to: { name: "Dana Wu", email: null } });
     });

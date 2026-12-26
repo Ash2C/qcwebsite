@@ -170,6 +170,8 @@ export function cleanHelp(raw: unknown, subject: HelpSubject, forced: HelpChanne
   else if (channel === null) note = `No email or mobile number with a country code for ${r.name}.`;
   else if (forced === "email" && !canEmail) note = `No email on file for ${r.name}.`;
   else if (forced === "whatsapp" && !canWhatsApp) note = `No mobile number with a country code for ${r.name}.`;
+  // The recipient was chosen from a search, not set by the user: said every time, by the server.
+  else if (picked) note = [`Found ${picked.name} in your contacts. Check it is the right person.`, modelNote].filter(Boolean).join(" ");
 
   return {
     kind: "message",
@@ -185,6 +187,7 @@ export function cleanHelp(raw: unknown, subject: HelpSubject, forced: HelpChanne
 const SYSTEM_PROMPT = [
   "You help the user get one to-do from their CRM done. You are given the to-do, who the user is, the contact it is for, notes on that contact and the recent history with them, newest first.",
   "`found` is what a search of the CRM for this to-do turned up: a summary, and the lookups behind it. Use it: it says who the to-do is with, what they asked for or what was agreed, and what the names in the to-do refer to. Where it gives a full name for a short one in the to-do, use the full name. Answer the request or the promise it found; do not write as if out of the blue.",
+  "`found` may hold records of other contacts than the one you write to. Use those only to understand what the to-do refers to, such as the full name of a company or deal. Never put into the message anything from another contact's notes or timeline: nothing the recipient did not say themselves or was not already told by the user.",
   "When `recipient` is null, `candidates` lists the people the search found, each with the channels they can be reached on (`can`). If the to-do is plainly for one of them, put that person's `id` in `recipient_id` and write to them, on a channel in their `can`. If it is not clear which, leave `recipient_id` empty and say in `note` who it might be. When `recipient` is given, leave `recipient_id` empty.",
   "Decide which one of three things helps most, and return it.",
   '"message": the to-do is done by writing to the contact (send, share, follow up, ask, thank, confirm, chase, introduce). Write the message itself, ready to send, as the user, to the recipient. `possible` lists the channels that can be used; when `use` names one, write for that one; otherwise choose the one that suits the to-do and the history. An email has a short `subject` and a `body`; a WhatsApp message has an empty `subject` and a shorter, more informal `body`. When `possible` is empty or there is no recipient, still write the message in `body`.',

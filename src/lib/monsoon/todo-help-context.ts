@@ -43,6 +43,20 @@ const textOf = (content: Block[]): string =>
 const compact = (value: unknown): string => JSON.stringify(value, (_k, v) => (v === null ? undefined : v)) ?? "null";
 const cut = (text: string): string => (text.length <= MAX_RESULT_CHARS ? text : `${text.slice(0, MAX_RESULT_CHARS)} …[cut]`);
 
+// How a contact is reached is never shown to a model: the address and number a draft goes to are
+// read from the CRM by the server. (Free text in notes and timelines is not rewritten.)
+const REACH_KEYS = new Set(["email", "phone", "linkedin", "linkedin_url"]);
+/** A lookup's result without any contact's email, phone or LinkedIn. */
+export function withoutReach(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutReach);
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([k]) => !REACH_KEYS.has(k))
+      .map(([k, v]) => [k, withoutReach(v)]),
+  );
+}
+
 /** Every person id that appears in a lookup's result, in the order met. */
 function personIds(value: unknown, into: string[]) {
   if (Array.isArray(value)) return value.forEach((v) => personIds(v, into));
@@ -89,11 +103,13 @@ export async function gatherContext(
   let kept = 0;
   /** Runs one lookup and keeps its result for the draft. */
   async function look(name: string, input: unknown): Promise<string> {
-    const out = LOOKUPS.includes(name) ? (await runTool(ctx(), name, input)).result : { error: "Unknown tool." };
+    const raw = LOOKUPS.includes(name) ? (await runTool(ctx(), name, input)).result : { error: "Unknown tool." };
+    // Neither the model that searches nor the one that drafts sees an address or a number.
+    const out = withoutReach(raw);
     const text = cut(compact(out));
     if (kept + text.length <= MAX_TOTAL_CHARS) {
       kept += text.length;
-      lookups.push(compact({ lookup: name, input, result: JSON.parse(compact(out)) }).slice(0, MAX_RESULT_CHARS + 200));
+      lookups.push(cut(compact({ lookup: name, input, result: out })));
       personIds(out, ids);
     }
     return text;
