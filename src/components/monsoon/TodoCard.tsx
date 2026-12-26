@@ -3,9 +3,23 @@
 import { useRef, useState, type ReactNode } from "react";
 import type { Todo } from "./api";
 import RunBar, { CloseButton } from "./RunBar";
+import { sentOutcome } from "./sendLinks";
 import { primaryButton } from "./styles";
 import { addDays, bucketOf, formatDay, localToday } from "./todoDates";
+import TodoHelp from "./TodoHelp";
 import { useSwipe } from "./useSwipe";
+import { useTodoHelp } from "./useTodoHelp";
+
+/** What Help me do it needs from the screen that shows the card. Without it the card has no Help button. */
+export type TodoCardHelp = {
+  estateKey: string;
+  /** The CRM's Gmail address, when it has one: a drafted email opens in the Gmail app. */
+  mailbox?: string;
+  /** The words for a request that failed (shown in `notices`), or null to clear them. */
+  onProblem(text: string | null): void;
+  onUnauthorized(): void;
+};
+const NO_HELP: TodoCardHelp = { estateKey: "", onProblem: () => {}, onUnauthorized: () => {} };
 
 /** When the to-do is due, in a few words. */
 function dueWords(todo: Todo, today: string): string {
@@ -24,7 +38,8 @@ const quiet =
 const option =
   "min-h-[52px] flex-1 rounded-2xl bg-neutral-200/80 px-3 text-[17px] font-semibold text-neutral-900 active:bg-neutral-300 disabled:opacity-50 dark:bg-white/10 dark:text-white dark:active:bg-white/20";
 
-// One to-do filling the whole screen, to act on: Done, or Later (tomorrow, next week, a date). It is a
+// One to-do filling the whole screen, to act on: Done, or Later (tomorrow, next week, a date), and
+// Help me do it, which drafts the message the to-do asks for and opens it ready to send. It is a
 // layer over the page (the top row and the bottom bar are under it), so the page itself is not
 // changed and comes back as it was. A swipe to the left or right steps to the next or the one
 // before; a swipe down, or the cross, goes back to the view.
@@ -44,6 +59,7 @@ export default function TodoCard({
   onOpenContact,
   onPrepare,
   onAsk,
+  help,
   notices,
   undo,
   children,
@@ -58,14 +74,17 @@ export default function TodoCard({
   from: "left" | "right" | null;
   /** Done and Later write: they wait while Ask is busy. */
   disabled?: boolean;
-  onDone(): void;
+  /** With an outcome when a drafted message was opened first ("Sent, done"): tick and outcome are one write. */
+  onDone(outcome?: string): void;
   onLater(dueDate: string, words: string): void;
   onNext(): void;
   onPrev(): void;
   onBack(): void;
   onEdit(): void;
   onOpenContact?(): void;
+  /** The fuller briefing in Ask, offered under the points Help me do it gives for a call or a meeting. */
   onPrepare?(): void;
+  help?: TodoCardHelp;
   /** Opens Ask over the card. */
   onAsk?(): void;
   /** What the last write said (a failure, a notice), shown at the top of the card. */
@@ -84,6 +103,14 @@ export default function TodoCard({
   const moved = movedWords(todo.movedCount);
   const c = todo.contact;
   const who = c ? (c.company ? `${c.name} · ${c.company}` : c.name) : null;
+  // The card is keyed by its to-do, so the answer goes when the card does and stays while the user is in Mail.
+  const helper = useTodoHelp({ ...(help ?? NO_HELP), todoId: todo.id });
+  const helped = helper.state;
+  const answer = helped.status === "ready" ? helped.help : null;
+  // The button gives way to its answer; after "nothing I can do" it stays, for another try.
+  const offerHelp = !!help && (helped.status === "idle" || answer?.kind === "none");
+  // A message handed to Mail or WhatsApp: Done then records it. Handing over is not sending, so the user says so.
+  const sent = answer?.kind === "message" && helped.status === "ready" && helped.sentVia ? sentOutcome(answer, helped.sentVia) : undefined;
 
   return (
     <div
@@ -124,6 +151,14 @@ export default function TodoCard({
             ) : null}
           </div>
 
+          <TodoHelp
+            state={helped}
+            mailbox={help?.mailbox}
+            onAsk={helper.ask}
+            onSent={helper.markSent}
+            onFullBriefing={c && onPrepare ? onPrepare : undefined}
+          />
+
           <div className="mt-auto flex flex-col gap-3">
             {undo}
             {later ? (
@@ -153,8 +188,8 @@ export default function TodoCard({
               </div>
             ) : (
               <div className="flex gap-3">
-                <button type="button" disabled={disabled} onClick={onDone} className={`${primaryButton} ${big} !w-auto`}>
-                  Done
+                <button type="button" disabled={disabled} onClick={() => onDone(sent)} className={`${primaryButton} ${big} !w-auto`}>
+                  {sent ? "Sent, done" : "Done"}
                 </button>
                 <button
                   type="button"
@@ -174,9 +209,9 @@ export default function TodoCard({
                   </button>
                 ) : (
                   <>
-                    {c && onPrepare ? (
-                      <button type="button" disabled={disabled} className={quiet} onClick={onPrepare}>
-                        Prepare me
+                    {offerHelp ? (
+                      <button type="button" disabled={disabled} className={quiet} onClick={() => helper.ask()}>
+                        Help me do it
                       </button>
                     ) : null}
                     <button type="button" className={quiet} onClick={onEdit}>

@@ -250,11 +250,12 @@ export default function TodoPanel({
       setNotice(null);
       change(key, (s) => ({ open: s.open.filter((x) => x.id !== t.id), done: [{ ...t, status: "done" }, ...s.done.filter((x) => x.id !== t.id)] }));
     },
-    ticked: (saved, t, key) => {
+    ticked: (saved, t, key, withOutcome) => {
       change(key, (s) => ({ done: s.done.map((x) => (x.id === t.id ? saved : x)) }));
-      // On a card the to-do was just on screen: the bar stays short.
-      if (flowRef.current) showUndo(saved, "Done", { note: !!t.contact, card: true });
-      else if (t.contact) setSheet(saved);
+      // On a card the to-do was just on screen: the bar stays short. A tick that wrote its outcome
+      // ("Sent, done") has nothing left to ask: no note, no sheet.
+      if (flowRef.current) showUndo(saved, "Done", { note: !!t.contact && !withOutcome, card: true });
+      else if (t.contact && !withOutcome) setSheet(saved);
       else showUndo(saved, `Done: ${saved.title}`);
     },
     tickFailed: (t, key) =>
@@ -503,10 +504,11 @@ export default function TodoPanel({
           undo={undoBar(true)}
           onAsk={onAsk}
           disabled={askBusy}
-          onDone={() => {
+          help={{ estateKey: estate.key, mailbox: estate.mailbox, onProblem: setProblem, onUnauthorized: () => unauthorizedRef.current() }}
+          onDone={(outcome) => {
             if (askBusy) return;
             const next = after(cardTodo);
-            void tick(cardTodo);
+            void tick(cardTodo, outcome);
             showCard(next, "right");
           }}
           onLater={(day, words) => {

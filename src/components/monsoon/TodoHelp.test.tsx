@@ -103,6 +103,21 @@ describe("TodoHelp", () => {
     expect(p.onSent).not.toHaveBeenCalled();
   });
 
+  it("a long draft shows its opening, with Show all for the rest; a short one has no such button", async () => {
+    const user = userEvent.setup();
+    const body = "A sentence about the Q1 deck. ".repeat(20).trim();
+    show(ready({ ...MESSAGE, body }));
+    const text = screen.getByText(body);
+    expect(text.className).toContain("line-clamp-6");
+    await user.click(screen.getByRole("button", { name: "Show all" }));
+    expect(text.className).not.toContain("line-clamp-6");
+    await user.click(screen.getByRole("button", { name: "Show less" }));
+    expect(text.className).toContain("line-clamp-6");
+    cleanup();
+    show(ready(MESSAGE));
+    expect(screen.queryByRole("button", { name: "Show all" })).not.toBeInTheDocument();
+  });
+
   it("points show as a list with Call and Full briefing", async () => {
     const user = userEvent.setup();
     const onFullBriefing = vi.fn();

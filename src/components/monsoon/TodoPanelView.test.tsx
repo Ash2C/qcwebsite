@@ -9,7 +9,7 @@ import * as api from "./api";
 import type { Todo } from "./api";
 import { addDays, localToday } from "./todoDates";
 
-vi.mock("./api", () => ({ loadTodos: vi.fn(), todoAction: vi.fn(), searchContacts: vi.fn() }));
+vi.mock("./api", () => ({ loadTodos: vi.fn(), todoAction: vi.fn(), searchContacts: vi.fn(), todoHelp: vi.fn() }));
 const m = vi.mocked(api);
 
 const ESTATE = { key: "traxo", label: "Traxo", defaultRole: "lp_prospect", available: true, todos: true, roles: [{ key: "lp_prospect", label: "LP prospect" }] };
@@ -269,12 +269,17 @@ describe("to-dos as cards", () => {
     expect(screen.getByRole("article", { name: "Chase the NDA" })).toHaveTextContent(/Overdue/);
   });
 
-  it("the last card acted on leaves the view; the contact, Prepare me and Edit are on the card", async () => {
+  it("the last card acted on leaves the view; the contact, Help me do it and Edit are on the card, and Prepare me is not", async () => {
     const t = five();
     const user = await openFirst([t.late]);
     await user.click(screen.getByRole("button", { name: "Alex Chen · Acme" }));
     expect(onOpenContact).toHaveBeenCalledWith({ personId: "p1" });
-    await user.click(screen.getByRole("button", { name: "Prepare me" }));
+    expect(screen.queryByRole("button", { name: "Prepare me" })).toBeNull();
+    // The briefing Prepare me gave is under the points Help me do it returns for a call or a meeting.
+    m.todoHelp.mockResolvedValue({ status: 200, body: { kind: "points", points: ["Ask about the NDA."], phone: null, note: null } } as never);
+    await user.click(screen.getByRole("button", { name: "Help me do it" }));
+    expect(m.todoHelp).toHaveBeenCalledWith("traxo", t.late.id, undefined);
+    await user.click(await screen.findByRole("button", { name: "Full briefing" }));
     expect(onPrepare).toHaveBeenCalledWith(t.late);
     await user.click(screen.getByRole("button", { name: "Edit" }));
     expect(screen.getByRole("heading", { name: "Edit to-do" })).toBeInTheDocument();
@@ -288,6 +293,71 @@ describe("to-dos as cards", () => {
     await user.click(screen.getByRole("button", { name: "Done" }));
     expect(await screen.findByRole("button", { name: "Undo" })).toBeInTheDocument();
     expect(screen.queryByRole("article")).toBeNull();
+  });
+
+  const DRAFT = {
+    kind: "message", channel: "email", subject: "NDA", body: "Hi Alex, any news on the NDA?",
+    to: { name: "Alex Chen", email: "alex@acme.com", phone: null }, other: null, note: null,
+  };
+  /** Help me do it on the open card, then Open in Mail (without leaving the page). */
+  async function helpAndOpen(user: ReturnType<typeof userEvent.setup>) {
+    m.todoHelp.mockResolvedValue({ status: 200, body: DRAFT } as never);
+    await user.click(screen.getByRole("button", { name: "Help me do it" }));
+    const link = await screen.findByRole("link", { name: "Open in Mail" });
+    link.addEventListener("click", (e) => e.preventDefault());
+    await user.click(link);
+  }
+
+  it("Sent, done ticks with the outcome in one write, moves on, and offers Undo with nothing more to ask", async () => {
+    const t = five();
+    const user = await openFirst(t.all);
+    await helpAndOpen(user);
+    m.todoAction.mockResolvedValue(written({ ...t.late, status: "done", outcome: "Emailed Alex Chen: NDA" }));
+    await user.click(screen.getByRole("button", { name: "Sent, done" }));
+    expect(m.todoAction).toHaveBeenCalledWith("traxo", { action: "complete", id: t.late.id, outcome: "Emailed Alex Chen: NDA" });
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add what happened" })).toBeNull();
+    // The next card is a fresh one: no draft carried over, and a plain Done.
+    expect(screen.queryByRole("article", { name: "Chase the NDA" })).toBeNull();
+    expect(screen.queryByText("Hi Alex, any news on the NDA?")).toBeNull();
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Help me do it" })).toBeInTheDocument();
+  });
+
+  it("an already-done to-do on Sent, done shows the notice and keeps the card usable", async () => {
+    const t = five();
+    const user = await openFirst(t.all);
+    await helpAndOpen(user);
+    m.todoAction.mockResolvedValue({ status: 404, body: { error: "That to-do is no longer there." } } as never);
+    m.loadTodos.mockResolvedValue(reply(t.all.slice(1)));
+    await user.click(screen.getByRole("button", { name: "Sent, done" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("That to-do is no longer there.");
+    expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Later" })).toBeEnabled();
+  });
+
+  it("a help request that fails shows why on the card, and the card still works", async () => {
+    const t = five();
+    const user = await openFirst(t.all);
+    m.todoHelp.mockResolvedValue({ status: 502, body: { error: "Could not help with this to-do. Try again." } } as never);
+    await user.click(screen.getByRole("button", { name: "Help me do it" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not help with this to-do. Try again.");
+    expect(screen.getByRole("button", { name: "Help me do it" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
+  });
+
+  it("stepping to another card and back drops the draft", async () => {
+    const t = five();
+    const user = await openFirst(t.all);
+    await helpAndOpen(user);
+    const card = () => document.querySelector("[data-full-bleed]") as HTMLElement;
+    swipe(card(), [300, 300], [100, 305]);
+    expect(screen.queryByText("Hi Alex, any news on the NDA?")).toBeNull();
+    swipe(card(), [100, 300], [300, 305]);
+    expect(screen.getByRole("article", { name: "Chase the NDA" })).toBeInTheDocument();
+    expect(screen.queryByText("Hi Alex, any news on the NDA?")).toBeNull();
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
   });
 
   it("a swipe left in the space under the view opens the first to-do too, and a picked dot opens that one", async () => {
