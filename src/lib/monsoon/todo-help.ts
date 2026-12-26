@@ -23,6 +23,17 @@ export type Help =
   | { kind: "points"; points: string[]; phone: string | null; note: string | null }
   | { kind: "none"; reason: string };
 
+/** A person the CRM search turned up, as the CRM holds them: the draft may be addressed to one. */
+export type HelpCandidate = { personId: string; name: string; title: string | null; company: string | null; email: string | null; phone: string | null };
+/** What looking the to-do up in the CRM found (see todo-help-context.ts). */
+export type HelpFound = {
+  /** In a few plain lines: who it is with, what was last said, what its names refer to. */
+  summary: string;
+  /** Each lookup and its result, as JSON text. */
+  lookups: string[];
+  candidates: HelpCandidate[];
+};
+
 export type HelpSubject = {
   todo: { title: string; dueDate: string | null };
   /** The signed-in person's name: the message is written as them. */
@@ -36,6 +47,8 @@ export type HelpSubject = {
   canWhatsApp: boolean;
   /** Why there is no recipient. */
   why: string | null;
+  /** What a search of the CRM found about the to-do. Without a recipient, the draft may go to one of its candidates. */
+  found?: HelpFound;
 };
 
 export const MAX_SUBJECT = 150;
@@ -120,7 +133,12 @@ export function cleanHelp(raw: unknown, subject: HelpSubject, forced: HelpChanne
   const o = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const none: Help = { kind: "none", reason: text(o.reason, MAX_LINE) || CANNOT };
   const modelNote = text(o.note, MAX_LINE) || null;
-  const r = subject.recipient;
+  // A to-do with no one attached may go to a person the CRM search found. The model only names
+  // which one, by id; who they are and how to reach them is the CRM's record.
+  const picked = subject.recipient ? undefined : subject.found?.candidates.find((c) => c.personId === o.recipient_id);
+  const r = subject.recipient ?? (picked ? { name: picked.name, title: picked.title, email: picked.email, phone: picked.phone } : null);
+  const canEmail = picked ? plainEmail(picked.email) !== null : subject.canEmail;
+  const canWhatsApp = picked ? whatsappDigits(picked.phone) !== null : subject.canWhatsApp;
 
   if (o.kind === "points") {
     const points = (Array.isArray(o.points) ? o.points : [])
@@ -134,14 +152,14 @@ export function cleanHelp(raw: unknown, subject: HelpSubject, forced: HelpChanne
   const body = text(o.body, MAX_BODY_TEXT);
   if (body === "") return { kind: "none", reason: CANNOT };
 
-  const can = (c: unknown): c is HelpChannel => (c === "email" && subject.canEmail) || (c === "whatsapp" && subject.canWhatsApp);
+  const can = (c: unknown): c is HelpChannel => (c === "email" && canEmail) || (c === "whatsapp" && canWhatsApp);
   const channel: HelpChannel | null = can(forced)
     ? forced
     : can(o.channel)
       ? o.channel
-      : subject.canEmail
+      : canEmail
         ? "email"
-        : subject.canWhatsApp
+        : canWhatsApp
           ? "whatsapp"
           : null;
   const rest: HelpChannel | null = channel === "email" ? "whatsapp" : channel === "whatsapp" ? "email" : null;
@@ -150,8 +168,8 @@ export function cleanHelp(raw: unknown, subject: HelpSubject, forced: HelpChanne
   let note = modelNote;
   if (!r) note = subject.why ?? "No contact on this to-do.";
   else if (channel === null) note = `No email or mobile number with a country code for ${r.name}.`;
-  else if (forced === "email" && !subject.canEmail) note = `No email on file for ${r.name}.`;
-  else if (forced === "whatsapp" && !subject.canWhatsApp) note = `No mobile number with a country code for ${r.name}.`;
+  else if (forced === "email" && !canEmail) note = `No email on file for ${r.name}.`;
+  else if (forced === "whatsapp" && !canWhatsApp) note = `No mobile number with a country code for ${r.name}.`;
 
   return {
     kind: "message",
@@ -166,6 +184,8 @@ export function cleanHelp(raw: unknown, subject: HelpSubject, forced: HelpChanne
 
 const SYSTEM_PROMPT = [
   "You help the user get one to-do from their CRM done. You are given the to-do, who the user is, the contact it is for, notes on that contact and the recent history with them, newest first.",
+  "`found` is what a search of the CRM for this to-do turned up: a summary, and the lookups behind it. Use it: it says who the to-do is with, what they asked for or what was agreed, and what the names in the to-do refer to. Where it gives a full name for a short one in the to-do, use the full name. Answer the request or the promise it found; do not write as if out of the blue.",
+  "When `recipient` is null, `candidates` lists the people the search found, each with the channels they can be reached on (`can`). If the to-do is plainly for one of them, put that person's `id` in `recipient_id` and write to them, on a channel in their `can`. If it is not clear which, leave `recipient_id` empty and say in `note` who it might be. When `recipient` is given, leave `recipient_id` empty.",
   "Decide which one of three things helps most, and return it.",
   '"message": the to-do is done by writing to the contact (send, share, follow up, ask, thank, confirm, chase, introduce). Write the message itself, ready to send, as the user, to the recipient. `possible` lists the channels that can be used; when `use` names one, write for that one; otherwise choose the one that suits the to-do and the history. An email has a short `subject` and a `body`; a WhatsApp message has an empty `subject` and a shorter, more informal `body`. When `possible` is empty or there is no recipient, still write the message in `body`.',
   '"points": the to-do is a call or a meeting. Return up to five short `points` for the user: what was last said or agreed, what to raise, what to ask. Each is one line.',
@@ -206,8 +226,9 @@ export async function helpWithTodo(
             points: { type: "array", items: STRING },
             note: STRING,
             reason: STRING,
+            recipient_id: STRING,
           },
-          required: ["kind", "channel", "subject", "body", "points", "note", "reason"],
+          required: ["kind", "channel", "subject", "body", "points", "note", "reason", "recipient_id"],
           additionalProperties: false,
         },
       },
@@ -230,6 +251,19 @@ export async function helpWithTodo(
               history: subject.timeline,
               possible,
               use: forced,
+              ...(subject.found ? { found: { summary: subject.found.summary, lookups: subject.found.lookups } } : {}),
+              // Without an attached recipient: the people the search found. No address or number is sent.
+              ...(subject.found && !subject.recipient
+                ? {
+                    candidates: subject.found.candidates.map((c) => ({
+                      id: c.personId,
+                      name: c.name,
+                      title: c.title,
+                      company: c.company,
+                      can: [...(plainEmail(c.email) !== null ? ["email"] : []), ...(whatsappDigits(c.phone) !== null ? ["whatsapp"] : [])],
+                    })),
+                  }
+                : {}),
             }),
           },
         ],

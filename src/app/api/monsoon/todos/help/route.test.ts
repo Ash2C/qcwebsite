@@ -7,6 +7,8 @@ vi.mock("@/lib/monsoon/todo-help", async (orig) => ({
   loadHelpSubject: (...args: unknown[]) => loadHelpSubject(...args),
   helpWithTodo: (...args: unknown[]) => helpWithTodo(...args),
 }));
+const gatherContext = vi.fn();
+vi.mock("@/lib/monsoon/todo-help-context", () => ({ gatherContext: (...args: unknown[]) => gatherContext(...args) }));
 const todosReady = vi.fn();
 vi.mock("@/lib/monsoon/todos", async (orig) => ({
   ...(await orig<typeof import("@/lib/monsoon/todos")>()),
@@ -23,6 +25,7 @@ const FAKE_DB = { fake: "db" };
 const ID = "11111111-1111-4111-8111-111111111111";
 const SUBJECT = { todo: { title: "Send Anna the Q1 deck", dueDate: null }, user: "Vincent" };
 const HELP = { kind: "none", reason: "Only you can do this." };
+const FOUND = { summary: "Praveen at Starshot asked for a call.", lookups: [], candidates: [] };
 let account: ReturnType<typeof fakeAccount>;
 
 function req(body: unknown, raw?: string): Request {
@@ -38,6 +41,7 @@ beforeEach(() => {
   loadHelpSubject.mockReset().mockResolvedValue(SUBJECT);
   helpWithTodo.mockReset().mockResolvedValue(HELP);
   todosReady.mockReset().mockResolvedValue(true);
+  gatherContext.mockReset().mockResolvedValue(FOUND);
   account = fakeAccount({ claude: FAKE_CLAUDE, model: "claude-test-1", db: FAKE_DB });
   signInAs(account);
 });
@@ -94,7 +98,11 @@ describe("POST /api/monsoon/todos/help", () => {
       expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       "Vincent",
     );
-    expect(helpWithTodo).toHaveBeenCalledWith(FAKE_CLAUDE, "claude-test-1", SUBJECT, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), null);
+    // The draft is given what the CRM search found.
+    expect(helpWithTodo).toHaveBeenCalledWith(FAKE_CLAUDE, "claude-test-1", { ...SUBJECT, found: FOUND }, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), null);
+    expect(gatherContext).toHaveBeenCalledTimes(1);
+    expect(gatherContext.mock.calls[0][0]).toMatchObject({ db: FAKE_DB, model: "claude-test-1", estate: "main", customerId: account.customer.id });
+    expect(gatherContext.mock.calls[0][1]).toEqual(SUBJECT);
     expect(vi.mocked(account.beginAi).mock.calls).toEqual([["ask"]]);
     expect(vi.mocked(account.record).mock.calls).toEqual([["ask", "main"]]);
     expect(account.noteClaude).toHaveBeenCalledWith();
@@ -138,6 +146,34 @@ describe("POST /api/monsoon/todos/help", () => {
     const res = await POST(req(valid()));
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: "claude_no_credit" });
+  });
+
+  it("a Claude failure during the search is reported as a Claude failure, not as an unreachable CRM", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    gatherContext.mockRejectedValue(Object.assign(new Error("Your credit balance is too low"), { status: 400 }));
+    const res = await POST(req(valid()));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "claude_no_credit" });
+    expect(helpWithTodo).not.toHaveBeenCalled();
+    expect(account.record).not.toHaveBeenCalled();
+  });
+
+  it("the search runs with the CRM open and counts as the same one AI use", async () => {
+    let open = false;
+    vi.spyOn(account, "withDb").mockImplementation(async (_key, fn) => {
+      open = true;
+      try {
+        return await fn(FAKE_DB as never);
+      } finally {
+        open = false;
+      }
+    });
+    gatherContext.mockImplementation(async () => {
+      expect(open).toBe(true);
+      return FOUND;
+    });
+    expect((await POST(req(valid()))).status).toBe(200);
+    expect(vi.mocked(account.beginAi).mock.calls).toEqual([["ask"]]);
   });
 
   it("502 naming the CRM when it cannot be reached", async () => {

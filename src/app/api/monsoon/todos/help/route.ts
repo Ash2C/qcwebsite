@@ -3,14 +3,18 @@ import { requireAccount } from "@/lib/monsoon/accounts/account";
 import { readJson } from "@/lib/monsoon/body";
 import { claudeFailureResponse } from "@/lib/monsoon/claude-failure";
 import { resolveToday } from "@/lib/monsoon/today";
-import { helpWithTodo, loadHelpSubject, type HelpChannel } from "@/lib/monsoon/todo-help";
+import type { ModelClient } from "@/lib/monsoon/ask/loop";
+import { helpWithTodo, loadHelpSubject, type HelpChannel, type HelpSubject } from "@/lib/monsoon/todo-help";
+import { gatherContext } from "@/lib/monsoon/todo-help-context";
 import { todosReady } from "@/lib/monsoon/todos";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 const MAX_BODY = 4096;
+// How long looking the to-do up may take, of the route's 60 seconds; the draft has the rest.
+const SEARCH_MS = 28_000;
 const NOT_READY = "To do is being set up for this CRM.";
 const GONE = "That to-do is no longer there.";
 const FAILED = "Could not help with this to-do. Try again.";
@@ -21,10 +25,11 @@ function bad(error: string) {
 
 /**
  * "Help me do it" on one open to-do: a message to its contact, points for a call or a meeting, or
- * the reason nothing can be done. Reads the CRM and makes one Claude call; writes nothing and sends
- * nothing.
+ * the reason nothing can be done. It first looks the to-do up in the CRM (who it is with, what was
+ * last said, what its names refer to), then drafts. Reads only; writes nothing and sends nothing.
  */
 export async function POST(request: Request) {
+  const startedAt = Date.now();
   const auth = await requireAccount(request);
   if (!auth.ok) return auth.response;
   const { account } = auth;
@@ -42,13 +47,38 @@ export async function POST(request: Request) {
   const id = b.id;
   const today = resolveToday(b.today, Date.now());
 
-  let subject: Awaited<ReturnType<typeof loadHelpSubject>> | "not_ready";
+  // Two steps share the request's time: looking the to-do up in the CRM (with the connection open),
+  // then the draft (after it is given back). The search stops in time to leave the draft its share.
+  const remainingForSearch = () => SEARCH_MS - (Date.now() - startedAt);
+  type Step = { subject: HelpSubject } | { stop: "not_ready" | "gone" } | { aiError: unknown };
+  let step: Step;
   try {
     const viewer = await account.viewer();
-    // The connection is given back before the Claude call, which can take many seconds.
-    subject = await account.withDb(estate.key, async (db) => {
-      if (!(await todosReady(db))) return "not_ready" as const;
-      return loadHelpSubject(db, viewer, id, today, account.person.name);
+    step = await account.withDb(estate.key, async (db): Promise<Step> => {
+      if (!(await todosReady(db))) return { stop: "not_ready" };
+      const subject = await loadHelpSubject(db, viewer, id, today, account.person.name);
+      if (subject === null) return { stop: "gone" };
+      try {
+        await account.beginAi("ask"); // one AI use for the search and the draft together
+        const found = await gatherContext(
+          {
+            db,
+            client: account.anthropic({ timeout: 20_000 }).messages as unknown as ModelClient,
+            model: account.model(),
+            customerId: account.customer.id,
+            estate: estate.key,
+            defaultRole: estate.defaultRole,
+            today,
+            now: () => Date.now(),
+            remaining: remainingForSearch,
+          },
+          subject,
+        );
+        return { subject: { ...subject, found } };
+      } catch (err) {
+        // A Claude failure, not a CRM one: reported below as such.
+        return { aiError: err };
+      }
     });
   } catch (err) {
     // Name and code only: the message can carry connection details or contact data.
@@ -59,12 +89,15 @@ export async function POST(request: Request) {
     );
     return NextResponse.json({ error: `Could not reach the ${estate.label} CRM` }, { status: 502 });
   }
-  if (subject === "not_ready") return NextResponse.json({ error: NOT_READY }, { status: 409 });
-  if (subject === null) return NextResponse.json({ error: GONE }, { status: 404 });
+  if ("stop" in step) {
+    return step.stop === "not_ready"
+      ? NextResponse.json({ error: NOT_READY }, { status: 409 })
+      : NextResponse.json({ error: GONE }, { status: 404 });
+  }
 
   try {
-    await account.beginAi("ask"); // one AI use
-    const help = await helpWithTodo(account.anthropic({ timeout: 25_000 }), account.model(), subject, today, forced);
+    if ("aiError" in step) throw step.aiError;
+    const help = await helpWithTodo(account.anthropic({ timeout: 25_000 }), account.model(), step.subject, today, forced);
     await account.noteClaude();
     await account.record("ask", estate.key);
     return NextResponse.json(help);

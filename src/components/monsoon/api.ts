@@ -623,7 +623,8 @@ export async function todoHelp(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ estate, id, today: localDay(), ...(channel ? { channel } : {}) }),
       },
-      TIMEOUT_MS.standard,
+      // It looks the to-do up in the CRM before it drafts: as long as an Ask question.
+      TIMEOUT_MS.ask,
     ),
   );
 }

@@ -220,3 +220,24 @@ desktop.
 - WhatsApp uses the phone number; no new field.
 - Try again takes no typed instruction.
 - Desktop keeps Prepare me.
+
+## Addendum, 2026-12-26: it looks the to-do up first
+
+Vincent tried it on "Set up a forge call with Starshot Ventures" and it had no context: the to-do
+had no contact attached, so the model saw only the title. His direction: "write in code to have it
+go search for relevant context" (the Starshot contact Praveen, his email asking for a call, and
+that Forge is Forge Energy).
+
+What changed (`src/lib/monsoon/todo-help-context.ts`):
+
+- Before drafting, the route looks the to-do up in the CRM. Code first searches Contacts for the
+  names in the to-do. Then the model may look further, for at most three rounds, with four of Ask's
+  read-only lookups: find a contact, read a contact's record and timeline (which holds logged
+  emails), read a person, search notes.
+- The draft is given a summary of what was found and the lookups behind it.
+- A to-do with no one attached can now be addressed to a person the search found. The model names
+  the person by id; the name, address and number come from the CRM record. The to-do's own contact
+  is never replaced.
+- It still counts as one AI use. It takes longer: the route may run up to 60 seconds.
+
+Not included: searching Gmail itself. It reads the emails already logged on a contact's timeline.

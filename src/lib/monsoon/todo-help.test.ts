@@ -93,6 +93,52 @@ describe("cleanHelp", () => {
     });
   });
 
+  describe("a to-do with no one attached, and people found by the CRM search", () => {
+    const PRAVEEN = { personId: "p-praveen", name: "Praveen Rao", title: "Partner", company: "Starshot Ventures", email: "praveen@starshot.vc", phone: null };
+    const OTHER = { personId: "p-other", name: "Dana Wu", title: null, company: "Starshot Ventures", email: null, phone: "+65 9000 0000" };
+    const s = subject({
+      recipient: null, canEmail: false, canWhatsApp: false, why: "No contact on this to-do.",
+      found: { summary: "Praveen asked for a call.", lookups: [], candidates: [PRAVEEN, OTHER] },
+    });
+
+    it("goes to the person the model names by id, reached as the CRM says", () => {
+      expect(cleanHelp(out({ recipient_id: "p-praveen", note: "" }), s, null)).toMatchObject({
+        kind: "message", channel: "email", to: { name: "Praveen Rao", email: "praveen@starshot.vc", phone: null }, other: null, note: null,
+      });
+      expect(cleanHelp(out({ recipient_id: "p-other" }), s, null)).toMatchObject({ channel: "whatsapp", subject: null, to: { name: "Dana Wu", email: null } });
+    });
+
+    it("an id that is not one of the people found gives no recipient, and says why", () => {
+      for (const recipient_id of ["p-nobody", "", "praveen@starshot.vc", undefined]) {
+        expect(cleanHelp(out({ recipient_id }), s, null)).toMatchObject({ channel: null, to: null, note: "No contact on this to-do." });
+      }
+    });
+
+    it("the to-do's own contact is never replaced by a found one", () => {
+      const own = subject({ found: { summary: "", lookups: [], candidates: [PRAVEEN] } });
+      expect(cleanHelp(out({ recipient_id: "p-praveen" }), own, null)).toMatchObject({ to: { name: "Anna Lee", email: "anna@acme.com" } });
+    });
+
+    it("points take the found person's number", () => {
+      expect(cleanHelp(out({ kind: "points", points: ["Ask about Forge."], recipient_id: "p-other" }), s, null)).toMatchObject({ kind: "points", phone: "+65 9000 0000" });
+    });
+
+    it("the model is told what was found and who was found, with channels but no address or number", async () => {
+      create.mockResolvedValue(reply(out({ recipient_id: "p-praveen" })));
+      const help = await helpWithTodo(client, "m", s, "2026-12-26", null);
+      const text = create.mock.calls[0][0].messages[0].content[0].text;
+      const sent = JSON.parse(text);
+      expect(sent.found.summary).toBe("Praveen asked for a call.");
+      expect(sent.candidates).toEqual([
+        { id: "p-praveen", name: "Praveen Rao", title: "Partner", company: "Starshot Ventures", can: ["email"] },
+        { id: "p-other", name: "Dana Wu", title: null, company: "Starshot Ventures", can: ["whatsapp"] },
+      ]);
+      expect(text).not.toContain("praveen@starshot.vc");
+      expect(text).not.toContain("9000");
+      expect(help).toMatchObject({ to: { email: "praveen@starshot.vc" } });
+    });
+  });
+
   it("never passes an address that is not plain", () => {
     const s = subject({ recipient: { ...ANNA, email: "a@b.co, c@d.co" }, canEmail: false });
     const help = cleanHelp(out(), s, null);
