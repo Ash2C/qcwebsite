@@ -26,6 +26,12 @@ describe("Monsoon alpha sign-up page (paused)", () => {
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/monsoon");
   });
 
+  it("says nothing under the line: the dots are left to explain themselves", () => {
+    render(<AlphaSignup />);
+    expect(screen.queryByText(/every contact is a drop/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Make it rain." }).nextElementSibling?.tagName).not.toBe("P");
+  });
+
   it("while paused the form says Opening soon and cannot send anything", async () => {
     render(<AlphaSignup />);
     const button = screen.getByRole("button", { name: "Opening soon" });

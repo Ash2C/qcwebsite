@@ -238,7 +238,6 @@ export default function AlphaSignup({
       <main className={styles.main}>
         <section className={styles.hero}>
           <h1 className={styles.line}>Make it rain.</h1>
-          <p className={styles.lede}>Every contact is a drop. Watch them fall into place.</p>
         </section>
         <div className={styles.rain} aria-hidden="true" data-rain>
           {RAIN.map((d, i) => (

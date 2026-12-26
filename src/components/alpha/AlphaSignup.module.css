@@ -49,6 +49,8 @@
   padding-right: max(20px, env(safe-area-inset-right, 0px));
 }
 .hero { padding-top: clamp(56px, 9vw, 96px); text-align: center; }
+.line { justify-self: start; font-size: clamp(104px, 12vw, 160px); }
+}
 .line {
   margin: 0;
   font-family: var(--font-gloock), Georgia, "Times New Roman", serif;
@@ -57,7 +59,6 @@
   line-height: 1;
   text-wrap: balance;
 }
-.lede { margin: 24px 0 0; color: var(--dim); font-size: clamp(17px, 2.2vw, 20px); text-wrap: balance; }
 
 /* The dots of the Monsoon view: flat, one size, dim for a contact and marigold for a high-priority
    one. Under the line they fall loose, on a loop. */
