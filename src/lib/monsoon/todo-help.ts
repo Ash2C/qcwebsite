@@ -139,6 +139,10 @@ export function cleanHelp(raw: unknown, subject: HelpSubject, forced: HelpChanne
   const r = subject.recipient ?? (picked ? { name: picked.name, title: picked.title, email: picked.email, phone: picked.phone } : null);
   const canEmail = picked ? plainEmail(picked.email) !== null : subject.canEmail;
   const canWhatsApp = picked ? whatsappDigits(picked.phone) !== null : subject.canWhatsApp;
+  // The person was chosen from a search, not set by the user: said every time, by the server,
+  // ahead of anything else, on every answer that uses them.
+  const withFound = (rest: string | null): string | null =>
+    picked ? [`Found ${picked.name} in your contacts. Check it is the right person.`, rest].filter(Boolean).join(" ") : rest;
 
   if (o.kind === "points") {
     const points = (Array.isArray(o.points) ? o.points : [])
@@ -146,7 +150,8 @@ export function cleanHelp(raw: unknown, subject: HelpSubject, forced: HelpChanne
       .filter((p) => p !== "")
       .slice(0, MAX_POINTS);
     if (points.length === 0) return { kind: "none", reason: CANNOT };
-    return { kind: "points", points, phone: r?.phone ?? null, note: modelNote };
+    const note = withFound(modelNote);
+    return { kind: "points", points, phone: r?.phone ?? null, note: note ? text(note, MAX_LINE) : null };
   }
   if (o.kind !== "message") return o.kind === "none" ? none : { kind: "none", reason: CANNOT };
   const body = text(o.body, MAX_BODY_TEXT);
@@ -170,8 +175,7 @@ export function cleanHelp(raw: unknown, subject: HelpSubject, forced: HelpChanne
   else if (channel === null) note = `No email or mobile number with a country code for ${r.name}.`;
   else if (forced === "email" && !canEmail) note = `No email on file for ${r.name}.`;
   else if (forced === "whatsapp" && !canWhatsApp) note = `No mobile number with a country code for ${r.name}.`;
-  // The recipient was chosen from a search, not set by the user: said every time, by the server.
-  else if (picked) note = [`Found ${picked.name} in your contacts. Check it is the right person.`, modelNote].filter(Boolean).join(" ");
+  note = withFound(note);
 
   return {
     kind: "message",

@@ -124,8 +124,26 @@ describe("cleanHelp", () => {
       expect(cleanHelp(out({ recipient_id: "p-praveen" }), own, null)).toMatchObject({ to: { name: "Anna Lee", email: "anna@acme.com" } });
     });
 
-    it("points take the found person's number", () => {
-      expect(cleanHelp(out({ kind: "points", points: ["Ask about Forge."], recipient_id: "p-other" }), s, null)).toMatchObject({ kind: "points", phone: "+65 9000 0000" });
+    it("points take the found person's number, and say whose it is", () => {
+      expect(cleanHelp(out({ kind: "points", points: ["Ask about Forge."], recipient_id: "p-other", note: "" }), s, null)).toEqual({
+        kind: "points", points: ["Ask about Forge."], phone: "+65 9000 0000", note: "Found Dana Wu in your contacts. Check it is the right person.",
+      });
+    });
+
+    it("a found person is named even when a limit is stated as well", () => {
+      // Praveen has no number: WhatsApp was asked for and cannot be used.
+      expect(cleanHelp(out({ recipient_id: "p-praveen" }), s, "whatsapp")).toMatchObject({
+        channel: "email",
+        note: "Found Praveen Rao in your contacts. Check it is the right person. No mobile number with a country code for Praveen Rao.",
+      });
+      const unreachable = subject({
+        recipient: null, canEmail: false, canWhatsApp: false, why: "No contact on this to-do.",
+        found: { summary: "", lookups: [], candidates: [{ ...PRAVEEN, email: null }] },
+      });
+      expect(cleanHelp(out({ recipient_id: "p-praveen" }), unreachable, null)).toMatchObject({
+        channel: null,
+        note: "Found Praveen Rao in your contacts. Check it is the right person. No email or mobile number with a country code for Praveen Rao.",
+      });
     });
 
     it("the model is told what was found and who was found, with channels but no address or number", async () => {
