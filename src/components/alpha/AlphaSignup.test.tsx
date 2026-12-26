@@ -32,6 +32,16 @@ describe("Monsoon alpha sign-up page (paused)", () => {
     expect(screen.getByRole("heading", { name: "Make it rain." }).nextElementSibling?.tagName).not.toBe("P");
   });
 
+  it("beside the line is the app on a phone, open on the Monsoon view of Contacts, as a picture", () => {
+    render(<AlphaSignup />);
+    const phone = screen.getByRole("img", { name: /^The Monsoon app on a phone/ });
+    expect(screen.getByRole("heading", { name: "Make it rain." }).nextElementSibling).toBe(phone);
+    for (const stage of ["New", "Researched", "Contacted", "In conversation", "Meeting", "Won"]) expect(phone).toHaveTextContent(stage);
+    for (const tab of ["To do", "Contacts", "Ask", "Add", "Search"]) expect(phone).toHaveTextContent(tab);
+    // A picture: nothing in it can be pressed or followed.
+    expect(phone.querySelector("button, a, input")).toBeNull();
+  });
+
   it("while paused the form says Opening soon and cannot send anything", async () => {
     render(<AlphaSignup />);
     const button = screen.getByRole("button", { name: "Opening soon" });

@@ -48,8 +48,11 @@
   padding-left: max(20px, env(safe-area-inset-left, 0px));
   padding-right: max(20px, env(safe-area-inset-right, 0px));
 }
-.hero { padding-top: clamp(56px, 9vw, 96px); text-align: center; }
-.line { justify-self: start; font-size: clamp(104px, 12vw, 160px); }
+/* The line, and beside it (under it on a phone) the app on a phone. */
+.hero { display: grid; justify-items: center; gap: 44px; padding-top: clamp(48px, 7vw, 80px); text-align: center; }
+@media (min-width: 900px) {
+  .hero { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 56px; max-width: 1040px; margin: 0 auto; text-align: left; }
+  .hero .line { justify-self: start; font-size: clamp(104px, 12vw, 160px); }
 }
 .line {
   margin: 0;

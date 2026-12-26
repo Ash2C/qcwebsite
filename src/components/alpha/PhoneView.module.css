@@ -1,0 +1,68 @@
+/* The phone beside the line on the home page: the Monsoon app's dark theme at about two thirds of
+   its real size. Flat colour, the brand's values (quantcloudos/brain/brand.md). */
+.phone {
+  flex: none;
+  box-sizing: border-box;
+  width: 296px;
+  padding: 9px;
+  border: 2px solid #26406b;
+  border-radius: 46px;
+  background: #060f20;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.2;
+  color: #f4f1e4;
+  user-select: none;
+}
+.screen { position: relative; display: flex; flex-direction: column; min-height: 580px; border-radius: 36px; background: #0c1a33; overflow: hidden; }
+.island { position: absolute; top: 9px; left: 50%; width: 78px; height: 22px; margin-left: -39px; border-radius: 999px; background: #060f20; }
+.topRow { display: flex; align-items: center; height: 30px; margin-top: 38px; padding: 0 16px; }
+.card { margin: 6px 10px 12px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 14px; background: #142848; }
+.row + .row { border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.head { display: flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 10px; }
+.label { width: 92px; flex: none; font-weight: 600; }
+.count { width: 20px; flex: none; text-align: right; color: #a9b6cc; font-variant-numeric: tabular-nums; }
+.week { display: flex; flex: none; gap: 4px; font-size: 10px; font-weight: 600; color: #f5b83d; font-variant-numeric: tabular-nums; }
+.barSlot { display: flex; flex: 1; min-width: 0; justify-content: center; }
+.bar { display: block; height: 5px; border-radius: 999px; background: rgba(255, 255, 255, 0.3); }
+.chevron { flex: none; color: #a9b6cc; }
+.open { transform: rotate(90deg); }
+.dots { display: flex; flex-wrap: wrap; justify-content: center; padding: 0 10px 8px; }
+.cell { position: relative; display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; }
+.dot { display: block; width: 11px; height: 11px; border-radius: 50%; background: rgba(255, 255, 255, 0.45); }
+.high { background: #f5b83d; }
+.picked { background: rgba(255, 255, 255, 0.15); }
+.name {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  z-index: 1;
+  transform: translateX(-50%);
+  padding: 4px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  background: #26406b;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* A contact that has just moved rains into its stage and leaves a ripple, again and again. */
+.fresh .dot { animation: rainIn 6s cubic-bezier(0.3, 0, 0.6, 1) infinite; }
+.ring { position: absolute; width: 11px; height: 11px; box-sizing: border-box; border: 1.5px solid #f5b83d; border-radius: 50%; opacity: 0; animation: ripple 6s ease-out infinite; }
+.cell:nth-child(odd) .ring, .cell:nth-child(odd).fresh .dot { animation-delay: 2s; }
+@keyframes rainIn {
+  0% { transform: translateY(-26px); opacity: 0; }
+  6%, 100% { transform: none; opacity: 1; }
+}
+@keyframes ripple {
+  0%, 6% { transform: scale(0.6); opacity: 0; }
+  7% { opacity: 0.9; }
+  18%, 100% { transform: scale(2.6); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fresh .dot, .ring { animation: none; }
+}
+.bar5 { display: flex; align-items: center; justify-content: space-around; margin-top: auto; padding: 7px 8px 16px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.nav { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 42px; font-size: 8px; font-weight: 500; color: #c9d1dd; }
+.on { color: #f5b83d; }
+.ask { display: flex; align-items: center; justify-content: center; height: 32px; padding: 0 16px; border-radius: 999px; background: #f5b83d; color: #2b1d00; font-size: 11px; font-weight: 600; }

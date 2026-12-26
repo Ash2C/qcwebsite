@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import styles from "./AlphaSignup.module.css";
+import PhoneView from "./PhoneView";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 // Paused until email and phone verification are built.
@@ -238,6 +239,7 @@ export default function AlphaSignup({
       <main className={styles.main}>
         <section className={styles.hero}>
           <h1 className={styles.line}>Make it rain.</h1>
+          <PhoneView />
         </section>
         <div className={styles.rain} aria-hidden="true" data-rain>
           {RAIN.map((d, i) => (
