@@ -97,7 +97,7 @@ describe("cleanHelp", () => {
     const PRAVEEN = { personId: "p-praveen", name: "Praveen Rao", title: "Partner", company: "Starshot Ventures", email: "praveen@starshot.vc", phone: null };
     const OTHER = { personId: "p-other", name: "Dana Wu", title: null, company: "Starshot Ventures", email: null, phone: "+65 9000 0000" };
     const s = subject({
-      recipient: null, canEmail: false, canWhatsApp: false, why: "No contact on this to-do.",
+      recipient: null, company: null, notes: [], timeline: [], canEmail: false, canWhatsApp: false, why: "No contact on this to-do.",
       found: { summary: "Praveen asked for a call.", lookups: [], candidates: [PRAVEEN, OTHER] },
     });
 
@@ -143,7 +143,7 @@ describe("cleanHelp", () => {
         { lookup: "search_notes", input: { text: "forge" }, result: HITS },
       ];
       const withLookups = (more: Partial<HelpSubject>, suggested: string | null) =>
-        subject({ recipient: null, canEmail: false, canWhatsApp: false, why: "No contact on this to-do.", ...more, found: { summary: "", lookups, candidates: [PRAVEEN, OTHER], suggested } });
+        subject({ recipient: null, company: null, notes: [], timeline: [], canEmail: false, canWhatsApp: false, why: "No contact on this to-do.", ...more, found: { summary: "", lookups, candidates: [PRAVEEN, OTHER], suggested } });
 
       it("the suggested person's company is passed whole; every other contact only by name", () => {
         const got = lookupsForDraft(withLookups({}, "p-praveen"));
@@ -166,6 +166,45 @@ describe("cleanHelp", () => {
         const got = lookupsForDraft(own);
         expect(got[1].result).toEqual(FORGE);
         expect(got[0].result).toEqual({ memberKind: "company", name: "Starshot Ventures" });
+      });
+
+      const FAY = { personId: "p-fay", name: "Fay Lim", title: "CFO", company: "Forge Energy", email: "fay@forge.com", phone: null };
+      const three = (more: Partial<HelpSubject>, suggested: string | null) => {
+        const s = withLookups(more, suggested);
+        return { ...s, found: { ...s.found!, candidates: [PRAVEEN, OTHER, FAY] } };
+      };
+
+      it("only a person inside the scope the records were cut to can be addressed", async () => {
+        // Praveen was suggested, so Starshot's records were passed whole: the draft cannot go to Forge's CFO.
+        const s = three({}, "p-praveen");
+        expect(cleanHelp(out({ recipient_id: "p-fay" }), s, null)).toMatchObject({ to: null, channel: null });
+        expect(cleanHelp(out({ recipient_id: "p-other" }), s, null)).toMatchObject({ to: { name: "Dana Wu" } }); // same company
+        create.mockResolvedValue(reply(out({})));
+        await helpWithTodo(client, "m", s, "2026-12-26", null);
+        const sent = JSON.parse(create.mock.calls[0][0].messages[0].content[0].text);
+        expect(sent.candidates.map((c: { id: string }) => c.id)).toEqual(["p-praveen", "p-other"]);
+      });
+
+      it("a to-do on a company with no suggestion can only go to that company's people, from that company's records", () => {
+        const s = three({ company: "Forge Energy", notes: ["Forge note."], why: "This to-do is on Forge Energy, not on a person." }, null);
+        expect(cleanHelp(out({ recipient_id: "p-praveen" }), s, null)).toMatchObject({ to: null });
+        expect(cleanHelp(out({ recipient_id: "p-fay" }), s, null)).toMatchObject({ to: { name: "Fay Lim" } });
+        expect(lookupsForDraft(s)[1].result).toEqual(FORGE);
+        expect(lookupsForDraft(s)[0].result).toEqual({ memberKind: "company", name: "Starshot Ventures" });
+      });
+
+      it("the to-do's own notes and history are left out when the draft is written for another company's person", async () => {
+        const s = three({ company: "Forge Energy", notes: ["SECRET Forge note."], timeline: [{ at: "2026-12-01", kind: "note", by: "VF", summary: "SECRET history" }] }, "p-praveen");
+        create.mockResolvedValue(reply(out({})));
+        await helpWithTodo(client, "m", s, "2026-12-26", null);
+        const text = create.mock.calls[0][0].messages[0].content[0].text;
+        expect(text).not.toContain("SECRET");
+        expect(JSON.parse(text)).toMatchObject({ notes: [], history: [] });
+      });
+
+      it("what the search asked for is not passed on", () => {
+        expect(JSON.stringify(lookupsForDraft(withLookups({}, "p-praveen")))).not.toContain("m-forge\"}");
+        expect(lookupsForDraft(withLookups({}, "p-praveen"))[0]).not.toHaveProperty("input");
       });
 
       it("the drafting model is sent the cut-down lookups, and told who was suggested", async () => {
@@ -202,7 +241,7 @@ describe("cleanHelp", () => {
         note: "Found Praveen Rao in your contacts. Check it is the right person. No mobile number with a country code for Praveen Rao.",
       });
       const unreachable = subject({
-        recipient: null, canEmail: false, canWhatsApp: false, why: "No contact on this to-do.",
+        recipient: null, company: null, notes: [], timeline: [], canEmail: false, canWhatsApp: false, why: "No contact on this to-do.",
         found: { summary: "", lookups: [], candidates: [{ ...PRAVEEN, email: null }] },
       });
       expect(cleanHelp(out({ recipient_id: "p-praveen" }), unreachable, null)).toMatchObject({
@@ -216,7 +255,9 @@ describe("cleanHelp", () => {
       const help = await helpWithTodo(client, "m", s, "2026-12-26", null);
       const text = create.mock.calls[0][0].messages[0].content[0].text;
       const sent = JSON.parse(text);
-      expect(sent.found.summary).toBe("Praveen asked for a call.");
+      // The search's free-text summary is not passed on.
+      expect(sent.found).toEqual({ lookups: [] });
+      expect(text).not.toContain("Praveen asked for a call.");
       expect(sent.candidates).toEqual([
         { id: "p-praveen", name: "Praveen Rao", title: "Partner", company: "Starshot Ventures", can: ["email"] },
         { id: "p-other", name: "Dana Wu", title: null, company: "Starshot Ventures", can: ["whatsapp"] },

@@ -48,12 +48,10 @@ const lower = (v: unknown): string | null => (typeof v === "string" && v.trim() 
  * down to who it is: name, company, title. So what was noted about one contact cannot end up in a
  * message to another, whatever the model does.
  */
-export function lookupsForDraft(subject: HelpSubject): HelpLookup[] {
+export function lookupsForDraft(subject: HelpSubject): { lookup: string; result: unknown }[] {
   const found = subject.found;
   if (!found) return [];
-  const suggested = subject.recipient ? undefined : found.candidates.find((c) => c.personId === found.suggested);
-  const personId = subject.recipient ? (subject.recipientId ?? null) : (suggested?.personId ?? null);
-  const company = lower(subject.recipient ? subject.company : suggested?.company);
+  const { personId, company } = draftScope(subject);
   const mine = (o: Record<string, unknown>): boolean => {
     if (personId !== null && o.personId === personId) return true;
     if (company === null) return false;
@@ -70,7 +68,35 @@ export function lookupsForDraft(subject: HelpSubject): HelpLookup[] {
     }
     return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, cut(x)]));
   };
-  return found.lookups.map((l) => ({ lookup: l.lookup, input: l.input, result: cut(l.result) }));
+  // What was asked for is not passed on: the search model wrote it, from everything it had read.
+  return found.lookups.map((l) => ({ lookup: l.lookup, result: cut(l.result) }));
+}
+
+/**
+ * Whose records a draft is written from: one person and their company. Everything the drafting
+ * model is given, and who it may address, is held to this one scope. With a recipient on the
+ * to-do it is theirs; otherwise the person the search suggested; otherwise the to-do's company.
+ */
+function draftScope(subject: HelpSubject): { personId: string | null; company: string | null } {
+  if (subject.recipient) return { personId: subject.recipientId ?? null, company: lower(subject.company) };
+  const suggested = subject.found?.candidates.find((c) => c.personId === subject.found?.suggested);
+  if (suggested) return { personId: suggested.personId, company: lower(suggested.company) };
+  return { personId: null, company: lower(subject.company) };
+}
+
+/** The found people a draft may be addressed to: those inside the scope its records were cut to. */
+function candidatesForDraft(subject: HelpSubject): HelpCandidate[] {
+  if (subject.recipient || !subject.found) return [];
+  const { personId, company } = draftScope(subject);
+  // Nothing is scoped to anyone (no suggestion, no company on the to-do): no record is passed whole, so any found person may be named.
+  if (personId === null && company === null) return subject.found.candidates;
+  return subject.found.candidates.filter((c) => c.personId === personId || (company !== null && lower(c.company) === company));
+}
+
+/** The to-do's own notes and history, when they belong to the scope the draft is written from. */
+function ownRecords(subject: HelpSubject): { notes: string[]; history: TimelineEntry[] } {
+  const inScope = subject.recipient !== null || lower(subject.company) === null || lower(subject.company) === draftScope(subject).company;
+  return inScope ? { notes: subject.notes, history: subject.timeline } : { notes: [], history: [] };
 }
 
 export type HelpSubject = {
@@ -180,7 +206,8 @@ export function cleanHelp(raw: unknown, subject: HelpSubject, forced: HelpChanne
   const modelNote = text(o.note, MAX_LINE) || null;
   // A to-do with no one attached may go to a person the CRM search found. The model only names
   // which one, by id; who they are and how to reach them is the CRM's record.
-  const picked = subject.recipient ? undefined : subject.found?.candidates.find((c) => c.personId === o.recipient_id);
+  // Only a person inside the scope the draft's records were cut to can be named.
+  const picked = candidatesForDraft(subject).find((c) => c.personId === o.recipient_id);
   const r = subject.recipient ?? (picked ? { name: picked.name, title: picked.title, email: picked.email, phone: picked.phone } : null);
   const canEmail = picked ? plainEmail(picked.email) !== null : subject.canEmail;
   const canWhatsApp = picked ? whatsappDigits(picked.phone) !== null : subject.canWhatsApp;
@@ -236,8 +263,8 @@ export function cleanHelp(raw: unknown, subject: HelpSubject, forced: HelpChanne
 
 const SYSTEM_PROMPT = [
   "You help the user get one to-do from their CRM done. You are given the to-do, who the user is, the contact it is for, notes on that contact and the recent history with them, newest first.",
-  "`found` is what a search of the CRM for this to-do turned up: a summary, and the lookups behind it. Use it: it says who the to-do is with, what they asked for or what was agreed, and what the names in the to-do refer to. Where it gives a full name for a short one in the to-do, use the full name. Answer the request or the promise it found; do not write as if out of the blue.",
-  "In `found`, only the records of the person the search suggests (`suggested`, under `candidates`), or of the given `recipient`, and of their company are complete; other contacts appear by name only. `found` may still mention other contacts than the one you write to. Use those only to understand what the to-do refers to, such as the full name of a company or deal. Never put into the message anything from another contact's notes or timeline: nothing the recipient did not say themselves or was not already told by the user.",
+  "`found.lookups` is what a search of the CRM for this to-do turned up. Use it: it shows who the to-do is with, what they asked for or what was agreed, and what the names in the to-do refer to. Where it shows a full name for a short one in the to-do (a company or a deal), use the full name. Answer the request or the promise it shows; do not write as if out of the blue.",
+  "In the lookups, only the records of the person the message is for and of their company are complete; every other contact appears by name only.",
   "When `recipient` is null, `candidates` lists the people the search found, each with the channels they can be reached on (`can`). If the to-do is plainly for one of them, put that person's `id` in `recipient_id` and write to them, on a channel in their `can`. If it is not clear which, leave `recipient_id` empty and say in `note` who it might be. When `recipient` is given, leave `recipient_id` empty.",
   "Decide which one of three things helps most, and return it.",
   '"message": the to-do is done by writing to the contact (send, share, follow up, ask, thank, confirm, chase, introduce). Write the message itself, ready to send, as the user, to the recipient. `possible` lists the channels that can be used; when `use` names one, write for that one; otherwise choose the one that suits the to-do and the history. An email has a short `subject` and a `body`; a WhatsApp message has an empty `subject` and a shorter, more informal `body`. When `possible` is empty or there is no recipient, still write the message in `body`.',
@@ -300,15 +327,15 @@ export async function helpWithTodo(
               todo: subject.todo,
               recipient: subject.recipient ? { name: subject.recipient.name, title: subject.recipient.title } : null,
               company: subject.company,
-              notes: subject.notes,
-              history: subject.timeline,
+              ...ownRecords(subject),
               possible,
               use: forced,
-              ...(subject.found ? { found: { summary: subject.found.summary, lookups: lookupsForDraft(subject) } } : {}),
+              // The search's own summary is not passed on: it is free text written from every contact it read.
+              ...(subject.found ? { found: { lookups: lookupsForDraft(subject) } } : {}),
               // Without an attached recipient: the people the search found. No address or number is sent.
               ...(subject.found && !subject.recipient
                 ? {
-                    candidates: subject.found.candidates.map((c) => ({
+                    candidates: candidatesForDraft(subject).map((c) => ({
                       id: c.personId,
                       name: c.name,
                       title: c.title,
