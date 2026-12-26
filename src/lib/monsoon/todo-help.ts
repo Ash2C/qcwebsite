@@ -19,6 +19,8 @@ export type Help =
       /** The other channel, when it is possible too. */
       other: HelpChannel | null;
       note: string | null;
+      /** True when the recipient was found by searching the CRM, not set on the to-do: the whole draft is then shown. */
+      found?: boolean;
     }
   | { kind: "points"; points: string[]; phone: string | null; note: string | null }
   | { kind: "none"; reason: string };
@@ -29,16 +31,55 @@ export type HelpCandidate = { personId: string; name: string; title: string | nu
 export type HelpFound = {
   /** In a few plain lines: who it is with, what was last said, what its names refer to. */
   summary: string;
-  /** Each lookup and its result, as JSON text. */
-  lookups: string[];
+  /** Each lookup and its result, without any address or number. */
+  lookups: HelpLookup[];
   candidates: HelpCandidate[];
+  /** The person the search thinks the to-do is for: one of `candidates`, or null. */
+  suggested?: string | null;
 };
+export type HelpLookup = { lookup: string; input: unknown; result: unknown };
+
+const IDENTIFYING = ["kind", "memberKind", "personId", "name", "company", "title"];
+const lower = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim().toLowerCase() : null);
+
+/**
+ * The lookups as the drafting model gets them. Only the records of the person the message is for,
+ * and of their company, are passed whole (notes, timeline). Every other contact's record is cut
+ * down to who it is: name, company, title. So what was noted about one contact cannot end up in a
+ * message to another, whatever the model does.
+ */
+export function lookupsForDraft(subject: HelpSubject): HelpLookup[] {
+  const found = subject.found;
+  if (!found) return [];
+  const suggested = subject.recipient ? undefined : found.candidates.find((c) => c.personId === found.suggested);
+  const personId = subject.recipient ? (subject.recipientId ?? null) : (suggested?.personId ?? null);
+  const company = lower(subject.recipient ? subject.company : suggested?.company);
+  const mine = (o: Record<string, unknown>): boolean => {
+    if (personId !== null && o.personId === personId) return true;
+    if (company === null) return false;
+    const isCompany = o.kind === "company" || o.memberKind === "company";
+    return lower(o.company) === company || (isCompany && lower(o.name) === company);
+  };
+  const cut = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(cut);
+    if (typeof v !== "object" || v === null) return v;
+    const o = v as Record<string, unknown>;
+    if (typeof o.name === "string") {
+      if (mine(o)) return o;
+      return Object.fromEntries(IDENTIFYING.filter((k) => o[k] !== undefined && o[k] !== null).map((k) => [k, o[k]]));
+    }
+    return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, cut(x)]));
+  };
+  return found.lookups.map((l) => ({ lookup: l.lookup, input: l.input, result: cut(l.result) }));
+}
 
 export type HelpSubject = {
   todo: { title: string; dueDate: string | null };
   /** The signed-in person's name: the message is written as them. */
   user: string;
   recipient: { name: string; title: string | null; email: string | null; phone: string | null } | null;
+  /** The recipient's person id. Never sent to a model. */
+  recipientId?: string | null;
   company: string | null;
   notes: string[];
   /** Newest first. */
@@ -87,11 +128,13 @@ export async function loadHelpSubject(
   let recipient: HelpSubject["recipient"] = null;
   let company: string | null = c.memberKind === "company" ? c.name : c.company;
   let why: string | null = null;
+  let recipientId: string | null = null;
   const personId = c.aboutPersonId ?? c.personId;
   if (personId) {
     const p = await getPerson(db, personId);
     if (p) {
       recipient = { name: p.name, title: p.title, email: p.email, phone: p.phone };
+      recipientId = p.personId;
       company = p.company ?? company;
       notes.push(p.notes);
     } else why = "No contact on this to-do.";
@@ -100,6 +143,7 @@ export async function loadHelpSubject(
     if (people.length === 1) {
       const p = people[0];
       recipient = { name: p.name, title: p.title, email: p.email, phone: p.phone };
+      recipientId = p.personId;
     } else {
       why = people.length === 0 ? `No person on file at ${c.name}.` : `This to-do is on ${c.name}, not on a person.`;
     }
@@ -108,6 +152,7 @@ export async function loadHelpSubject(
   return {
     ...base,
     recipient,
+    recipientId,
     company,
     notes: kept.map((n) => clip(n, MAX_NOTE_TEXT) as string),
     timeline: (detail?.timeline ?? []).slice(0, MAX_TIMELINE).map((t) => ({ ...t, summary: clip(t.summary, MAX_SUMMARY) as string })),
@@ -185,13 +230,14 @@ export function cleanHelp(raw: unknown, subject: HelpSubject, forced: HelpChanne
     to: r ? { name: r.name, email: plainEmail(r.email), phone: r.phone } : null,
     other: can(rest) ? rest : null,
     note: note ? text(note, MAX_LINE) : null,
+    ...(picked ? { found: true } : {}),
   };
 }
 
 const SYSTEM_PROMPT = [
   "You help the user get one to-do from their CRM done. You are given the to-do, who the user is, the contact it is for, notes on that contact and the recent history with them, newest first.",
   "`found` is what a search of the CRM for this to-do turned up: a summary, and the lookups behind it. Use it: it says who the to-do is with, what they asked for or what was agreed, and what the names in the to-do refer to. Where it gives a full name for a short one in the to-do, use the full name. Answer the request or the promise it found; do not write as if out of the blue.",
-  "`found` may hold records of other contacts than the one you write to. Use those only to understand what the to-do refers to, such as the full name of a company or deal. Never put into the message anything from another contact's notes or timeline: nothing the recipient did not say themselves or was not already told by the user.",
+  "In `found`, only the records of the person the search suggests (`suggested`, under `candidates`), or of the given `recipient`, and of their company are complete; other contacts appear by name only. `found` may still mention other contacts than the one you write to. Use those only to understand what the to-do refers to, such as the full name of a company or deal. Never put into the message anything from another contact's notes or timeline: nothing the recipient did not say themselves or was not already told by the user.",
   "When `recipient` is null, `candidates` lists the people the search found, each with the channels they can be reached on (`can`). If the to-do is plainly for one of them, put that person's `id` in `recipient_id` and write to them, on a channel in their `can`. If it is not clear which, leave `recipient_id` empty and say in `note` who it might be. When `recipient` is given, leave `recipient_id` empty.",
   "Decide which one of three things helps most, and return it.",
   '"message": the to-do is done by writing to the contact (send, share, follow up, ask, thank, confirm, chase, introduce). Write the message itself, ready to send, as the user, to the recipient. `possible` lists the channels that can be used; when `use` names one, write for that one; otherwise choose the one that suits the to-do and the history. An email has a short `subject` and a `body`; a WhatsApp message has an empty `subject` and a shorter, more informal `body`. When `possible` is empty or there is no recipient, still write the message in `body`.',
@@ -258,7 +304,7 @@ export async function helpWithTodo(
               history: subject.timeline,
               possible,
               use: forced,
-              ...(subject.found ? { found: { summary: subject.found.summary, lookups: subject.found.lookups } } : {}),
+              ...(subject.found ? { found: { summary: subject.found.summary, lookups: lookupsForDraft(subject) } } : {}),
               // Without an attached recipient: the people the search found. No address or number is sent.
               ...(subject.found && !subject.recipient
                 ? {
@@ -267,6 +313,7 @@ export async function helpWithTodo(
                       name: c.name,
                       title: c.title,
                       company: c.company,
+                      ...(c.personId === subject.found?.suggested ? { suggested: true } : {}),
                       can: [...(plainEmail(c.email) !== null ? ["email"] : []), ...(whatsappDigits(c.phone) !== null ? ["whatsapp"] : [])],
                     })),
                   }

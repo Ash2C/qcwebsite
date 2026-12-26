@@ -94,7 +94,8 @@ export default function TodoHelp({
         : null;
   const label = !href || !name ? "Message" : help.channel === "email" ? `Email to ${name}` : `WhatsApp to ${name}`;
   const via: SentVia = href && help.channel ? help.channel : "share";
-  const long = isLongDraft(help.body);
+  // A message to someone Monsoon found itself is shown whole: it is read before it is opened.
+  const long = !help.found && isLongDraft(help.body);
   return (
     <section aria-label="Help with this to-do" className="flex flex-col gap-2">
       <div className={box}>

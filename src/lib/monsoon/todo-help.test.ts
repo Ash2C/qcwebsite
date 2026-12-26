@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type Anthropic from "@anthropic-ai/sdk";
-import { cleanHelp, helpWithTodo, MAX_BODY_TEXT, type HelpSubject } from "./todo-help";
+import { cleanHelp, helpWithTodo, lookupsForDraft, MAX_BODY_TEXT, type HelpSubject } from "./todo-help";
 
 const create = vi.fn();
 const client = { messages: { create: (...args: unknown[]) => create(...args) } } as unknown as Anthropic;
@@ -111,6 +111,71 @@ describe("cleanHelp", () => {
         note: "Found Praveen Rao in your contacts. Check it is the right person. I don't know which day suits.",
       });
       expect(cleanHelp(out({ recipient_id: "p-other" }), s, null)).toMatchObject({ channel: "whatsapp", subject: null, to: { name: "Dana Wu", email: null } });
+    });
+
+    it("a message to a found person is marked as such; one to the to-do's own contact is not", () => {
+      expect(cleanHelp(out({ recipient_id: "p-praveen" }), s, null)).toMatchObject({ found: true });
+      expect(cleanHelp(out({ recipient_id: "p-nobody" }), s, null)).not.toHaveProperty("found");
+      expect(cleanHelp(out({}), subject({}), null)).not.toHaveProperty("found");
+    });
+
+    describe("what the draft is given of the lookups", () => {
+      const STARSHOT = {
+        memberId: "m-star", memberKind: "company", name: "Starshot Ventures", company: null, stage: "engaged", notes: "Wants a call.",
+        people: [{ personId: "p-praveen", name: "Praveen Rao", title: "Partner" }],
+        timeline: [{ at: "2026-12-20", kind: "email", by: "VF", summary: "Email in: Praveen asks for a call" }],
+      };
+      const FORGE = {
+        memberId: "m-forge", memberKind: "company", name: "Forge Energy", company: null, stage: "engaged", notes: "SECRET: raising at a 40m valuation.",
+        people: [{ personId: "p-fay", name: "Fay Lim", title: "CFO" }],
+        timeline: [{ at: "2026-12-01", kind: "note", by: "VF", summary: "SECRET term sheet" }],
+      };
+      const HITS = {
+        hits: [
+          { personId: null, name: "Forge Energy", company: null, where: "member notes", snippet: "SECRET snippet", at: null, member: { memberId: "m-forge" } },
+          { personId: "p-praveen", name: "Praveen Rao", company: "Starshot Ventures", where: "timeline", snippet: "asks for a call about Forge", at: "2026-12-20" },
+        ],
+        total: 2,
+      };
+      const lookups = [
+        { lookup: "get_contact", input: { member_id: "m-star" }, result: STARSHOT },
+        { lookup: "get_contact", input: { member_id: "m-forge" }, result: FORGE },
+        { lookup: "search_notes", input: { text: "forge" }, result: HITS },
+      ];
+      const withLookups = (more: Partial<HelpSubject>, suggested: string | null) =>
+        subject({ recipient: null, canEmail: false, canWhatsApp: false, why: "No contact on this to-do.", ...more, found: { summary: "", lookups, candidates: [PRAVEEN, OTHER], suggested } });
+
+      it("the suggested person's company is passed whole; every other contact only by name", () => {
+        const got = lookupsForDraft(withLookups({}, "p-praveen"));
+        expect(got[0].result).toEqual(STARSHOT);
+        expect(got[1].result).toEqual({ memberKind: "company", name: "Forge Energy" });
+        expect(got[2].result).toEqual({ hits: [{ name: "Forge Energy" }, HITS.hits[1]], total: 2 });
+        expect(JSON.stringify(got)).not.toContain("SECRET");
+      });
+
+      it("with no suggested person, every record is by name only", () => {
+        const text = JSON.stringify(lookupsForDraft(withLookups({}, null)));
+        expect(text).not.toContain("SECRET");
+        expect(text).not.toContain("asks for a call");
+        expect(text).toContain("Forge Energy");
+        expect(text).toContain("Starshot Ventures");
+      });
+
+      it("a to-do with its own contact keeps that contact's company whole, whatever the search suggests", () => {
+        const own = withLookups({ recipient: { name: "Fay Lim", title: "CFO", email: "fay@forge.com", phone: null }, recipientId: "p-fay", company: "Forge Energy" }, "p-praveen");
+        const got = lookupsForDraft(own);
+        expect(got[1].result).toEqual(FORGE);
+        expect(got[0].result).toEqual({ memberKind: "company", name: "Starshot Ventures" });
+      });
+
+      it("the drafting model is sent the cut-down lookups, and told who was suggested", async () => {
+        create.mockResolvedValue(reply(out({ recipient_id: "p-praveen" })));
+        await helpWithTodo(client, "m", withLookups({}, "p-praveen"), "2026-12-26", null);
+        const text = create.mock.calls[0][0].messages[0].content[0].text;
+        expect(text).not.toContain("SECRET");
+        expect(text).toContain("Email in: Praveen asks for a call");
+        expect(JSON.parse(text).candidates[0]).toMatchObject({ id: "p-praveen", suggested: true });
+      });
     });
 
     it("an id that is not one of the people found gives no recipient, and says why", () => {

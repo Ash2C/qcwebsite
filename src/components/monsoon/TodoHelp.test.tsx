@@ -125,6 +125,11 @@ describe("TodoHelp", () => {
     cleanup();
     show(ready(MESSAGE));
     expect(screen.queryByRole("button", { name: "Show all" })).not.toBeInTheDocument();
+    // To someone Monsoon found by itself, the whole draft is on screen before it can be opened.
+    cleanup();
+    show(ready({ ...MESSAGE, body, found: true }));
+    expect(screen.getByText(body).className).not.toContain("line-clamp-6");
+    expect(screen.queryByRole("button", { name: "Show all" })).not.toBeInTheDocument();
   });
 
   it("points show as a list with Call and Full briefing", async () => {

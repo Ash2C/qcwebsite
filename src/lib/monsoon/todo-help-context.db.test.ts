@@ -63,7 +63,7 @@ describe.skipIf(!testDb.available)("Looking a to-do up in the CRM (real Postgres
         const round = seen.length;
         if (round === 1) return use("get_contact", { member_id: id.mStar });
         if (round === 2) return use("find_contacts", { query: "forge" });
-        return say("Write to Praveen Rao at Starshot Ventures. He emailed asking for a call about Forge Energy.");
+        return say(`Write to Praveen Rao at Starshot Ventures. He emailed asking for a call about Forge Energy.\nRECIPIENT: ${id.praveen}`);
       }),
     };
     const found = await gatherContext(deps(client), subject);
@@ -77,8 +77,9 @@ describe.skipIf(!testDb.available)("Looking a to-do up in the CRM (real Postgres
     // Only read-only lookups are offered.
     expect(first.tools.map((t) => t.name).sort()).toEqual(["find_contacts", "get_contact", "get_person", "search_notes"]);
 
-    expect(found.summary).toContain("Praveen Rao");
-    const all = found.lookups.join("\n");
+    expect(found.summary).toBe("Write to Praveen Rao at Starshot Ventures. He emailed asking for a call about Forge Energy.");
+    expect(found.suggested).toBe(id.praveen);
+    const all = JSON.stringify(found.lookups);
     expect(all).toContain("Praveen asks for a call about Forge Energy");
     expect(all).toContain("Forge Energy");
     expect(found.candidates).toEqual([
@@ -146,7 +147,16 @@ describe.skipIf(!testDb.available)("Looking a to-do up in the CRM (real Postgres
     const found = await gatherContext(deps(client, () => (asked++ === 0 ? 5_000 : 0)), subject);
     expect(client.create).not.toHaveBeenCalled();
     expect(found.summary).toBe("");
-    expect(found.lookups.join("\n")).toContain("Starshot Ventures");
+    expect(JSON.stringify(found.lookups)).toContain("Starshot Ventures");
+    expect(found.suggested).toBeNull();
+  });
+
+  it("a suggested recipient that is not a person the lookups showed is ignored", async () => {
+    const subject = await subjectOf("Set up a forge call with Starshot Ventures");
+    const client: ModelClient = { create: vi.fn().mockResolvedValue(say(`Unclear.\nRECIPIENT: ${randomUUID()}`)) };
+    const found = await gatherContext(deps(client), subject);
+    expect(found.suggested).toBeNull();
+    expect(found.summary).toBe("Unclear.");
   });
 
   it("a Claude failure is thrown to the caller", async () => {
