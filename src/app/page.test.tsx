@@ -17,8 +17,6 @@ vi.mock("next/font/google", () => ({
 import Home, * as page from "./page";
 
 beforeEach(() => {
-  // jsdom has no canvas; the rain simply does not draw.
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   google.googleConfigured.mockReturnValue(false);
   google.signupsConfigured.mockReturnValue(false);
 });

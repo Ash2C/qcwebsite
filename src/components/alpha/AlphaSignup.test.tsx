@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AlphaSignup from "./AlphaSignup";
@@ -11,8 +11,6 @@ const fetchMock = vi.fn();
 beforeEach(() => {
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
-  // jsdom has no canvas; the rain simply does not draw.
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -72,5 +70,128 @@ describe("Monsoon home page with Sign in with Google", () => {
     expect(screen.queryByText("Sign in with Google to request access.")).not.toBeInTheDocument();
     expect(screen.queryByText(/request access/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Email")).not.toBeInTheDocument();
+  });
+});
+
+describe("the page is the pipeline, in the dots of the Monsoon view", () => {
+  it("draws six stages that narrow, a dot for every contact counted", () => {
+    render(<AlphaSignup />);
+    const stages = [...document.querySelectorAll<HTMLElement>("[data-stage]")];
+    expect(stages.map((s) => s.dataset.stage)).toEqual(["New", "Researched", "Contacted", "In conversation", "Meeting", "Won"]);
+    const counts = stages.map((s) => s.querySelectorAll("[data-dot]").length);
+    expect(counts).toEqual([60, 40, 26, 14, 7, 3]);
+    stages.forEach((s, i) => expect(s).toHaveTextContent(String(counts[i])));
+  });
+
+  it("where the rain lands every dot is marigold; higher up most are not", () => {
+    render(<AlphaSignup />);
+    const high = (stage: string) => document.querySelectorAll(`[data-stage="${stage}"] [data-high]`).length;
+    expect(high("Won")).toBe(3);
+    expect(high("New")).toBe(6);
+  });
+
+  it("keeps the dots from a screen reader and draws no canvas", () => {
+    render(<AlphaSignup />);
+    expect(document.querySelector("canvas")).toBeNull();
+    expect(document.querySelector("[data-rain]")).toHaveAttribute("aria-hidden", "true");
+    for (const dot of document.querySelectorAll("[data-dot]")) expect(dot.closest("[aria-hidden='true']")).not.toBeNull();
+  });
+
+  it("without an observer every stage has landed, so no dot stays hidden", () => {
+    render(<AlphaSignup />);
+    for (const stage of document.querySelectorAll("[data-stage]")) expect(stage.className).toContain("landed");
+  });
+
+  it("a stage lands when it comes on screen, and not before", () => {
+    let seen: (entries: Partial<IntersectionObserverEntry>[]) => void = () => {};
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(cb: typeof seen) {
+          seen = cb;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    render(<AlphaSignup />);
+    const stages = [...document.querySelectorAll<HTMLElement>("[data-stage]")];
+    expect(stages.some((s) => s.className.includes("landed"))).toBe(false);
+    act(() => seen([{ isIntersecting: true, target: stages[0] }, { isIntersecting: false, target: stages[1] }]));
+    expect(stages[0].className).toContain("landed");
+    expect(stages[1].className).not.toContain("landed");
+  });
+
+  it("dots keep falling from each stage to the next, fewer each time, and none below the last", () => {
+    render(<AlphaSignup />);
+    const stages = [...document.querySelectorAll<HTMLElement>("[data-stage]")];
+    const falling = stages.map((s) => s.parentElement?.querySelector("[data-falling]")?.children.length ?? 0);
+    expect(falling).toEqual([9, 7, 5, 3, 2, 0]);
+    for (const lane of document.querySelectorAll("[data-falling]")) expect(lane).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("a dot is a made-up person, company or to-do, and shows its name when it is pointed at", async () => {
+    render(<AlphaSignup />);
+    const dots = [...document.querySelectorAll<HTMLElement>("[data-dot]")];
+    expect(new Set(dots.map((d) => d.dataset.kind))).toEqual(new Set(["person", "company", "todo"]));
+    expect(document.querySelector("[data-name]")).toBeNull();
+    const todo = dots.find((d) => d.dataset.kind === "todo")!;
+    await userEvent.hover(todo);
+    expect(document.querySelectorAll("[data-name]")).toHaveLength(1);
+    expect(todo.querySelector("[data-name]")?.textContent).toMatch(/^To do · \S/);
+    const person = dots.find((d) => d.dataset.kind === "person")!;
+    await userEvent.hover(person);
+    expect(document.querySelectorAll("[data-name]")).toHaveLength(1);
+    expect(person.querySelector("[data-name]")?.textContent).toMatch(/^\S+ \S+ · \S/);
+    await userEvent.unhover(person);
+    expect(document.querySelector("[data-name]")).toBeNull();
+  });
+
+  it("on a touch screen a tap shows the name and a second tap puts it away", async () => {
+    render(<AlphaSignup />);
+    const dot = document.querySelector<HTMLElement>("[data-dot]")!;
+    await userEvent.pointer({ keys: "[TouchA]", target: dot });
+    expect(dot.querySelector("[data-name]")).not.toBeNull();
+    await userEvent.pointer({ keys: "[TouchA]", target: dot });
+    expect(document.querySelector("[data-name]")).toBeNull();
+  });
+
+  it("left alone, a name comes up by itself here and there for a moment, one to a stage", () => {
+    vi.useFakeTimers();
+    try {
+      render(<AlphaSignup />);
+      expect(document.querySelector("[data-name]")).toBeNull();
+      act(() => void vi.advanceTimersByTime(1500));
+      expect(document.querySelectorAll("[data-name]")).toHaveLength(1);
+      const first = document.querySelector("[data-name]")!;
+      act(() => void vi.advanceTimersByTime(1400));
+      const names = [...document.querySelectorAll("[data-name]")];
+      expect(names).toHaveLength(2);
+      expect(new Set(names.map((n) => n.closest("[data-stage]"))).size).toBe(2);
+      // The first has gone again by now; others have come.
+      act(() => void vi.advanceTimersByTime(1400));
+      expect(first.isConnected).toBe(false);
+      expect(document.querySelectorAll("[data-name]").length).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("pointing at a dot puts the names that came by themselves away: only the one pointed at shows", () => {
+    vi.useFakeTimers();
+    try {
+      render(<AlphaSignup />);
+      act(() => void vi.advanceTimersByTime(3000));
+      expect(document.querySelectorAll("[data-name]").length).toBeGreaterThan(0);
+      const dot = document.querySelector<HTMLElement>("[data-dot]")!;
+      fireEvent.pointerDown(dot, { pointerType: "touch" });
+      expect(document.querySelectorAll("[data-name]")).toHaveLength(1);
+      expect(dot.querySelector("[data-name]")).not.toBeNull();
+      act(() => void vi.advanceTimersByTime(5000));
+      expect(document.querySelectorAll("[data-name]")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
