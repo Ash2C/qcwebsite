@@ -49,8 +49,6 @@
   padding-right: max(20px, env(safe-area-inset-right, 0px));
 }
 .hero { padding-top: clamp(56px, 9vw, 96px); text-align: center; }
-.line { justify-self: start; font-size: clamp(104px, 12vw, 160px); }
-}
 .line {
   margin: 0;
   font-family: var(--font-gloock), Georgia, "Times New Roman", serif;
