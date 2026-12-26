@@ -19,6 +19,7 @@ import type { GranolaKeyState } from "@/lib/monsoon/accounts/granola-key";
 import type { PageInput, UserPage } from "@/lib/monsoon/accounts/profile";
 import type { SignupRow } from "@/lib/monsoon/accounts/signups";
 import type { Nudge, Nudges } from "@/lib/monsoon/nudges";
+import type { Help, HelpChannel } from "@/lib/monsoon/todo-help";
 import type { Todo, TodoContact } from "@/lib/monsoon/todos";
 import type { ContactGroup, GroupProcess, GroupSwitches, MoveUp } from "@/lib/monsoon/group-names";
 import { claudeStatusOf, reportClaudeStatus, type ClaudeChipStatus } from "./claudeStatus";
@@ -598,6 +599,30 @@ export async function todoAction(
     await request(
       "/api/monsoon/todos",
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ estate, today: localDay(), ...body }) },
+      TIMEOUT_MS.standard,
+    ),
+  );
+}
+
+export type { Help, HelpChannel } from "@/lib/monsoon/todo-help";
+
+/**
+ * "Help me do it" on one open to-do: a drafted message, points for a call or a meeting, or the
+ * reason nothing can be done. `channel` asks for the message on that channel.
+ */
+export async function todoHelp(
+  estate: string,
+  id: string,
+  channel?: HelpChannel,
+): Promise<ApiResult<Help | { error: string } | null>> {
+  return parse(
+    await request(
+      "/api/monsoon/todos/help",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ estate, id, today: localDay(), ...(channel ? { channel } : {}) }),
+      },
       TIMEOUT_MS.standard,
     ),
   );

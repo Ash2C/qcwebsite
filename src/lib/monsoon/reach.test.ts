@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { plainEmail, whatsappDigits } from "./reach";
+import { plainEmail, telHref, whatsappDigits } from "./reach";
+
+describe("telHref", () => {
+  it.each([
+    ["+65 9123 4567", "tel:+6591234567"],
+    ["020 7946 0958", "tel:02079460958"],
+    ["+44 (0)20 7946 0958", "tel:+442079460958"],
+    ["+65 9123 4567 / +65 9000 0000", null],
+    ["call the office", null],
+    ["", null],
+    [null, null],
+  ])("telHref(%j)", (v, out) => expect(telHref(v)).toBe(out));
+});
 
 describe("plainEmail", () => {
   it.each([

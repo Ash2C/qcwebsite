@@ -11,6 +11,15 @@ export function plainEmail(value: string | null | undefined): string | null {
   return text;
 }
 
+/** A tel: link for a field holding one number (digits with spaces, dots, hyphens, brackets, an optional +); else null. */
+export function telHref(phone: string | null | undefined): string | null {
+  const text = typeof phone === "string" ? phone.trim() : "";
+  if (!/^\+?[\d \t().-]+$/.test(text)) return null;
+  const digits = text.replace(/\(0\)/, "").replace(/\D/g, "");
+  if (digits.length < 3 || digits.length > 15) return null;
+  return `tel:${text.startsWith("+") ? "+" : ""}${digits}`;
+}
+
 // Only what one written number holds: a leading +, digits, spaces, dots, hyphens and brackets.
 const ONE_NUMBER = /^\+[\d \t().-]+$/;
 
