@@ -185,10 +185,10 @@ describe("the page is the pipeline, in the dots of the Monsoon view", () => {
       const names = [...document.querySelectorAll("[data-name]")];
       expect(names).toHaveLength(2);
       expect(new Set(names.map((n) => n.closest("[data-stage]"))).size).toBe(2);
-      // The first has gone again by now; others have come.
-      act(() => void vi.advanceTimersByTime(1400));
+      // The first goes again after its moment, before the next one comes.
+      act(() => void vi.advanceTimersByTime(1000));
       expect(first.isConnected).toBe(false);
-      expect(document.querySelectorAll("[data-name]").length).toBeGreaterThan(0);
+      expect(document.querySelectorAll("[data-name]")).toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }
