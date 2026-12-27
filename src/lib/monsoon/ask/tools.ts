@@ -72,6 +72,8 @@ export type ToolContext = {
   show?: boolean;
   /** The group switches, read once per request; absent on a CRM below schema version 3 (no groups). */
   switches?: GroupSwitches;
+  /** Set only for a call from the connector (a chat app outside Monsoon): text the Gmail job wrote is hidden. */
+  connector?: true;
   /** Set only for the Gmail owner with a link for this pipeline; without it the email tools do not exist. */
   gmail?: GmailAsk;
 };
@@ -482,7 +484,9 @@ async function dispatch(ctx: ToolContext, name: string, a: Record<string, string
   const { db, today } = ctx;
   const bind = { customer: ctx.customerId, estate: ctx.estate };
   // Statement timeout for this lookup: what is left of the request minus 3 seconds, at least 1 second.
-  const opts = ctx.remainingMs ? { timeoutMs: Math.max(1000, ctx.remainingMs() - 3000) } : undefined;
+  const timed = ctx.remainingMs ? { timeoutMs: Math.max(1000, ctx.remainingMs() - 3000) } : undefined;
+  // Every query below is given these, so none can show a connector the Gmail job's text.
+  const opts = ctx.connector ? { ...timed, hideGmail: true } : timed;
   const read = (result: unknown): ToolOutcome => ({ result, refs: extractRefs(result) });
   const target: Target = {
     ...(typeof a.member_id === "string" ? { memberId: a.member_id } : {}),
@@ -493,6 +497,11 @@ async function dispatch(ctx: ToolContext, name: string, a: Record<string, string
       return read(slim(await findContacts(db, a.query as string, opts)));
     case "get_contact": {
       const r = await getContact(db, a.member_id as string, today, opts);
+      if (r && ctx.connector && ctx.todos) {
+        const { open } = await listTodos(db, ctx.todos.viewer, today, { memberId: r.memberId, ...opts });
+        const openTodos = slim(open.map((t) => ({ id: t.id, title: t.title, dueDate: t.dueDate, due: t.due })));
+        return read({ ...r, openTodos });
+      }
       return read(r ?? { error: "No such contact." });
     }
     case "get_person": {
@@ -617,6 +626,7 @@ async function dispatch(ctx: ToolContext, name: string, a: Record<string, string
 
 const TODO_ROWS = 50;
 const ADDED_ROWS = 25; // as many as the left pane can highlight
+const DONE_ROWS = 20; // ticked-off to-dos, for the connector only; they fit beside TODO_BUDGET
 
 /** To-do rows for the model, `total` of them in all: added until the next would pass the budget, so the result always fits the loop's limit. */
 function todoRows(rows: Record<string, unknown>[], total: number): Record<string, unknown> {
@@ -684,7 +694,7 @@ async function todoTool(ctx: ToolContext, viewer: Viewer, name: string, a: Recor
         memberId = found.member.memberId;
         if (found.member.about !== null && typeof target.personId === "string") aboutOnly = target.personId;
       }
-      const { open } = await listTodos(db, viewer, today, { ...(memberId ? { memberId } : {}), ...opts });
+      const { open, done } = await listTodos(db, viewer, today, { ...(memberId ? { memberId } : {}), ...opts });
       const rows = open.filter(
         (t) => (a.due === undefined || t.due === a.due) && (aboutOnly === undefined || t.contact?.aboutPersonId === aboutOnly),
       );
@@ -699,7 +709,14 @@ async function todoTool(ctx: ToolContext, viewer: Viewer, name: string, a: Recor
         ...(t.movedCount > 0 ? { movedCount: t.movedCount } : {}),
         ...(t.contact ? contactRow(t.contact) : {}),
       }));
-      return read(todoRows(list, rows.length));
+      if (!ctx.connector) return read(todoRows(list, rows.length));
+      // The day each was ticked off, on the user's own clock.
+      const dayOf = (at: string) => new Date(Date.parse(at) + (ctx.offsetMinutes ?? 0) * 60_000).toISOString().slice(0, 10);
+      const recentlyDone = done
+        .filter((t) => aboutOnly === undefined || t.contact?.aboutPersonId === aboutOnly)
+        .slice(0, DONE_ROWS)
+        .map((t) => ({ id: t.id, title: t.title, ...(t.closedAt ? { doneOn: dayOf(t.closedAt) } : {}) }));
+      return read({ ...todoRows(list, rows.length), recentlyDone: slim(recentlyDone) });
     }
     case "list_added_todos": {
       const from = text("from_date");

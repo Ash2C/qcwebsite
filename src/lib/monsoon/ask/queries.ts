@@ -118,7 +118,18 @@ export function clip(text: string | null, max: number): string | null {
 }
 
 /** Run `fn` in a read-only transaction; the connection is outside any transaction afterwards. */
-export type QueryOptions = { timeoutMs?: number };
+export type QueryOptions = {
+  timeoutMs?: number;
+  /** For the connector: of a line the Gmail job wrote, only that an email happened, and when. */
+  hideGmail?: boolean;
+};
+
+/** A touch summary as the caller may see it. A line containing `[gm:` was written by the Gmail job. */
+function visibleSummary(summary: string, opts?: QueryOptions): string {
+  if (!opts?.hideGmail || !summary?.includes("[gm:")) return summary;
+  if (summary.startsWith("Email in: ")) return "Email in";
+  return summary.startsWith("Email out: ") ? "Email out" : "Email";
+}
 
 const STATEMENT_MAX_MS = 8000;
 const STATEMENT_MIN_MS = 1000;
@@ -403,7 +414,7 @@ export function getContact(
         // Ask must not read "this contact was added" as "they met".
         kind: actionLabel(t.kind, t.summary),
         by: t.by_whom,
-        summary: clip(t.summary, SUMMARY_MAX) as string,
+        summary: clip(visibleSummary(t.summary, opts), SUMMARY_MAX) as string,
       })),
       timelineTotal: total.rows[0].n,
     };
@@ -633,6 +644,8 @@ export function searchNotes(db: ClientBase, text: string, opts?: QueryOptions): 
   const q = (text ?? "").trim();
   if (q.length < 2) return Promise.resolve({ hits: [], total: 0 });
   const pattern = escapeLike(q);
+  // Hidden lines are left out in the query, so their text neither matches nor counts.
+  const notGmail = opts?.hideGmail ? "AND position('[gm:' in t.summary) = 0" : "";
   return readOnly(db, async () => {
     const found: { hit: NoteHit; sortAt: number }[] = [];
     let total = 0;
@@ -721,7 +734,7 @@ export function searchNotes(db: ClientBase, text: string, opts?: QueryOptions): 
          LEFT JOIN people p ON p.id = m.person_id
          LEFT JOIN orgs po ON po.id = p.org_id
          LEFT JOIN orgs o ON o.id = m.org_id
-        WHERE t.summary ILIKE '%' || $1 || '%' ESCAPE '\\'
+        WHERE t.summary ILIKE '%' || $1 || '%' ESCAPE '\\' ${notGmail}
         ORDER BY t.at DESC, t.id DESC LIMIT ${NOTE_SOURCE_MAX}`,
       [pattern],
     );
@@ -768,7 +781,7 @@ export function recentActivity(db: ClientBase, days: number, today: string, opts
       at: iso(x.at) as string,
       kind: x.kind,
       by: x.by_whom,
-      summary: clip(x.summary, SUMMARY_MAX) as string,
+      summary: clip(visibleSummary(x.summary, opts), SUMMARY_MAX) as string,
       memberId: x.member_id,
       name: x.name,
       company: x.company,
