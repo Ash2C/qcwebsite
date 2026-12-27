@@ -13,17 +13,19 @@ type Props = {
   pipelines: string[];
   allowed: boolean;
   google: boolean;
+  /** Says which request and person this page was drawn for; sent back with the answer. */
+  binding: string;
 };
 
 const text = "text-[17px] font-medium text-neutral-800 dark:text-neutral-200";
 
-export default function ConnectPanel({ appName, appHost, signedIn, pipelines, allowed, google }: Props) {
+export default function ConnectPanel({ appName, appHost, signedIn, pipelines, allowed, google, binding }: Props) {
   if (!signedIn) return <SignIn google={google} />;
   if (!allowed) return <p className={text}>The connector is not switched on for your account yet.</p>;
-  return <Consent appName={appName} appHost={appHost} pipelines={pipelines} />;
+  return <Consent appName={appName} appHost={appHost} pipelines={pipelines} binding={binding} />;
 }
 
-function Consent({ appName, appHost, pipelines }: Pick<Props, "appName" | "appHost" | "pipelines">) {
+function Consent({ appName, appHost, pipelines, binding }: Pick<Props, "appName" | "appHost" | "pipelines" | "binding">) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
 
@@ -34,7 +36,7 @@ function Consent({ appName, appHost, pipelines }: Pick<Props, "appName" | "appHo
       const res = await fetch("/api/monsoon/connector/approve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(decision === "allow" ? { decision, timeZone } : { decision }),
+        body: JSON.stringify(decision === "allow" ? { decision, binding, timeZone } : { decision, binding }),
       });
       if (res.ok) {
         const body = (await res.json()) as { redirect: string };
@@ -42,7 +44,7 @@ function Consent({ appName, appHost, pipelines }: Pick<Props, "appName" | "appHo
         window.location.assign(body.redirect);
         return;
       }
-      // Expired, signed out or switched off: the server says which.
+      // Expired, signed out, switched off or replaced in another tab: the server shows what is so now.
       router.refresh();
     } catch {
       // No answer: the buttons come back for another try.

@@ -9,6 +9,7 @@ export const PENDING_COOKIE = "monsoon_connect";
 const MIN_SECRET = 32;
 // Signed over this prefix plus the payload, so it can never pass as a session or a Google state.
 const PENDING_PREFIX = "connect.v1.";
+const CONSENT_PREFIX = "consent.v1.";
 const MAX_STATE = 2000;
 const MAX_PENDING = 20_000;
 // Another server instance may have signed it, with a clock slightly ahead of this one.
@@ -71,6 +72,24 @@ export function verifyPending(value: string | undefined, nowMs: number = Date.no
   } catch {
     return null;
   }
+}
+
+function consentHmac(pendingValue: string, personId: string): Buffer {
+  return createHmac("sha256", secret()).update(CONSENT_PREFIX + JSON.stringify([pendingValue, personId])).digest();
+}
+
+/**
+ * What the consent page was drawn from: the pending cookie's value and who was signed in. The page
+ * posts it back, so a request or person swapped in another tab cannot take the press of the button.
+ */
+export function consentBinding(pendingValue: string, personId: string): string {
+  if (secret().length < MIN_SECRET) throw new Error("Monsoon is not configured");
+  return consentHmac(pendingValue, personId).toString("hex");
+}
+
+export function consentMatches(binding: unknown, pendingValue: string, personId: string): boolean {
+  if (typeof binding !== "string" || !/^[0-9a-f]{64}$/.test(binding) || secret().length < MIN_SECRET) return false;
+  return timingSafeEqual(consentHmac(pendingValue, personId), Buffer.from(binding, "hex"));
 }
 
 // Lax, not strict: the person arrives from the chat app's site.

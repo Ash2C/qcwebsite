@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   PENDING_COOKIE,
+  consentBinding,
+  consentMatches,
   bearer,
   clearPendingCookie,
   hashSecret,
@@ -111,6 +113,34 @@ describe("pending request", () => {
 
   it("refuses to sign a state over 2,000 characters", () => {
     expect(() => signPending({ ...PENDING, state: "x".repeat(2001) }, T)).toThrow();
+  });
+});
+
+describe("consent binding", () => {
+  const PERSON = "7c3e1f2a-1b2c-4d5e-8f90-a1b2c3d4e5f6";
+
+  it("matches only the same pending value and person", () => {
+    const binding = consentBinding("pending-a", PERSON);
+    expect(binding).toMatch(/^[0-9a-f]{64}$/);
+    expect(consentMatches(binding, "pending-a", PERSON)).toBe(true);
+    expect(consentMatches(binding, "pending-b", PERSON)).toBe(false);
+    expect(consentMatches(binding, "pending-a", PERSON.replace("7", "8"))).toBe(false);
+    for (const junk of [undefined, null, 7, "", "0".repeat(64), binding.slice(1), `${binding}0`, "é".repeat(64)]) {
+      expect(consentMatches(junk, "pending-a", PERSON)).toBe(false);
+    }
+  });
+
+  it("is not the pending signature, and needs the secret", () => {
+    const value = signPending(PENDING);
+    const [body, signature] = value.split(".");
+    expect(consentBinding(body, "")).not.toBe(signature);
+    const binding = consentBinding(value, PERSON);
+    vi.stubEnv("MONSOON_SESSION_SECRET", "o".repeat(32));
+    expect(consentMatches(binding, value, PERSON)).toBe(false);
+    vi.stubEnv("MONSOON_SESSION_SECRET", "");
+    expect(() => consentBinding(value, PERSON)).toThrow();
+    expect(consentMatches(binding, value, PERSON)).toBe(false);
+    vi.stubEnv("MONSOON_SESSION_SECRET", "s".repeat(32));
   });
 });
 

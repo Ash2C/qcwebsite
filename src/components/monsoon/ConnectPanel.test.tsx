@@ -12,7 +12,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 vi.mock("./api", () => ({ signIn: vi.fn() }));
 const signIn = vi.mocked(api.signIn);
 
-const PROPS = { appName: "Claude", appHost: "claude.ai", signedIn: true, pipelines: ["Traxo", "Zero One"], allowed: true, google: true };
+const PROPS = { appName: "Claude", appHost: "claude.ai", signedIn: true, pipelines: ["Traxo", "Zero One"], allowed: true, google: true, binding: "b1" };
 const assign = vi.fn();
 const fetchMock = vi.fn();
 const reply = (status: number, body: object) => new Response(JSON.stringify(body), { status });
@@ -65,7 +65,7 @@ describe("ConnectPanel", () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("/api/monsoon/connector/approve");
     expect(init.method).toBe("POST");
-    expect(JSON.parse(init.body)).toEqual({ decision: "allow", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    expect(JSON.parse(init.body)).toEqual({ decision: "allow", binding: "b1", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
     // Leaving the page: no second press.
     expect(button("Connect")).toBeDisabled();
   });
@@ -75,7 +75,7 @@ describe("ConnectPanel", () => {
     render(<ConnectPanel {...PROPS} />);
     await userEvent.click(button("Cancel"));
     await waitFor(() => expect(assign).toHaveBeenCalledWith("https://claude.ai/cb?error=access_denied"));
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ decision: "deny" });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ decision: "deny", binding: "b1" });
   });
 
   it("asks the server again when the approval is refused", async () => {

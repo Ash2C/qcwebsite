@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Client } from "pg";
 import { signSession } from "@/lib/monsoon/auth";
-import { hashSecret, signPending } from "@/lib/monsoon/connector/oauth";
+import { consentBinding, hashSecret, signPending } from "@/lib/monsoon/connector/oauth";
 import { listGrants, redeemCode, registerClient, setAccess } from "@/lib/monsoon/connector/store";
 import { makeAccountsTestDb } from "@/lib/monsoon/testing/db";
 import { POST } from "./route";
@@ -47,17 +47,34 @@ describe.skipIf(!db.available)("POST /api/monsoon/connector/approve", { timeout:
     vi.unstubAllEnvs();
   });
 
-  type Opts = { body?: unknown; session?: boolean; pending?: boolean; origin?: string | null; state?: string | null };
+  type Opts = {
+    body?: unknown;
+    session?: boolean;
+    pending?: boolean;
+    origin?: string | null;
+    state?: string | null;
+    /** What the consent page was drawn from; by default what the request carries. */
+    shown?: { pending?: string; personId?: string } | null;
+    /** Who is signed in when the button is pressed. */
+    as?: { personId: string; sessionNo: number };
+  };
   function approve(o: Opts = {}) {
     const { body = { decision: "allow", timeZone: "Asia/Taipei" }, session = true, pending = true, origin = ORIGIN } = o;
     const state = o.state === undefined ? "st 1&2" : o.state;
+    const who = o.as ?? { personId: ann, sessionNo: 4 };
+    const held = signPending({ clientId: app, redirectUri: REDIRECT, state, challenge: CHALLENGE });
     const cookies: string[] = [];
-    if (session) cookies.push(`monsoon_session=${signSession({ customerId: cid, personId: ann, sessionNo: 4 })}`);
-    if (pending) cookies.push(`monsoon_connect=${signPending({ clientId: app, redirectUri: REDIRECT, state, challenge: CHALLENGE })}`);
+    if (session) cookies.push(`monsoon_session=${signSession({ customerId: cid, ...who })}`);
+    if (pending) cookies.push(`monsoon_connect=${held}`);
+    // The consent page sends the binding of what it showed along with the decision.
+    let sent = body;
+    if (o.shown !== null && typeof body === "object" && body !== null) {
+      sent = { binding: consentBinding(o.shown?.pending ?? held, o.shown?.personId ?? ann), ...body };
+    }
     return POST(
       new Request("http://internal-host.example/api/monsoon/connector/approve", {
         method: "POST",
-        body: typeof body === "string" ? body : JSON.stringify(body),
+        body: typeof sent === "string" ? sent : JSON.stringify(sent),
         headers: {
           "Content-Type": "application/json",
           ...(origin === null ? {} : { origin }),
@@ -105,6 +122,42 @@ describe.skipIf(!db.available)("POST /api/monsoon/connector/approve", { timeout:
   it("refuses a decision that is neither allow nor deny", async () => {
     await setAccess(ann, true);
     for (const body of [{}, { decision: "yes" }, "not json", "null"]) await refused(await approve({ body }), 400);
+  });
+
+  /** Refused with nowhere to go, and the request now held is left for the page to show. */
+  async function unbound(res: Response): Promise<void> {
+    expect(res.headers.getSetCookie()).toEqual([]);
+    expect(await res.clone().json()).toEqual({ error: "invalid_request" });
+    await refused(res, 400);
+  }
+
+  it("refuses a decision without the binding of the page that was shown", async () => {
+    await setAccess(ann, true);
+    for (const decision of ["allow", "deny"]) {
+      await unbound(await approve({ body: { decision }, shown: null }));
+      for (const binding of ["", "x", "0".repeat(64), 7, null]) await unbound(await approve({ body: { decision, binding } }));
+    }
+  });
+
+  it("refuses when another app's request has replaced the one shown", async () => {
+    await setAccess(ann, true);
+    const other = (await registerClient("Other", [REDIRECT])).id;
+    const shown = signPending({ clientId: other, redirectUri: REDIRECT, state: "st 1&2", challenge: CHALLENGE });
+    for (const decision of ["allow", "deny"]) await unbound(await approve({ body: { decision }, shown: { pending: shown } }));
+  });
+
+  it("refuses when someone else is signed in than the page was shown to", async () => {
+    await setAccess(ann, true);
+    const bo = (
+      await client.query(
+        "INSERT INTO people (customer_id, display_name, owner_key, passcode_hash) VALUES ($1, 'Bo', 'BO', 'h') RETURNING id",
+        [cid],
+      )
+    ).rows[0].id;
+    await setAccess(bo, true);
+    for (const decision of ["allow", "deny"]) {
+      await unbound(await approve({ body: { decision }, as: { personId: bo, sessionNo: 1 } }));
+    }
   });
 
   it("a foreign Origin → 403", async () => {

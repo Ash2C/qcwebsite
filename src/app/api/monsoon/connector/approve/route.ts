@@ -1,5 +1,6 @@
 // The consent page's answer. Allow mints a code for the request held in the pending cookie; deny
-// sends the person back with access_denied. Only our own page may post here (the Origin check).
+// sends the person back with access_denied. Only our own page may post here (the Origin check), and
+// only about the request and person it showed (the binding), since another tab can change either.
 import { NextResponse } from "next/server";
 import { requireAccount } from "@/lib/monsoon/accounts/account";
 import { SESSION_COOKIE, cookieValue, verifySession } from "@/lib/monsoon/auth";
@@ -8,6 +9,7 @@ import { ORIGIN, connectorOn } from "@/lib/monsoon/connector/config";
 import {
   PENDING_COOKIE,
   clearPendingCookie,
+  consentMatches,
   hashSecret,
   newSecret,
   oauthError,
@@ -35,12 +37,15 @@ export async function POST(request: Request) {
   const auth = await requireAccount(request);
   if (!auth.ok) return auth.response;
   const { customer, person } = auth.account;
-  const pending = verifyPending(cookieValue(request, PENDING_COOKIE));
-  if (!pending) return oauthError("invalid_request");
+  const held = cookieValue(request, PENDING_COOKIE);
+  const pending = verifyPending(held);
+  if (!held || !pending) return oauthError("invalid_request");
 
   const read = await readJson(request, MAX_BODY);
   if (!read.ok) return read.response;
   const body = typeof read.body === "object" && read.body !== null ? (read.body as Record<string, unknown>) : {};
+  // The cookie is kept: the page reads it again and shows what it now holds.
+  if (!consentMatches(body.binding, held, person.id)) return oauthError("invalid_request");
   if (body.decision === "deny") return backWith(backToApp(pending.redirectUri, { error: "access_denied" }, pending.state));
   if (body.decision !== "allow") return oauthError("invalid_request");
 

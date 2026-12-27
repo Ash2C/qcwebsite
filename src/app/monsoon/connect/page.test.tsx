@@ -2,7 +2,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { signSession } from "@/lib/monsoon/auth";
-import { signPending } from "@/lib/monsoon/connector/oauth";
+import { consentBinding, signPending } from "@/lib/monsoon/connector/oauth";
 
 const jar = new Map<string, string>();
 vi.mock("next/headers", () => ({
@@ -64,7 +64,8 @@ describe("/monsoon/connect", () => {
   });
 
   it("hands the panel the app and, for a signed-in person, their pipelines", async () => {
-    jar.set("monsoon_connect", signPending(PENDING));
+    const held = signPending(PENDING);
+    jar.set("monsoon_connect", held);
     const signed = session();
     jar.set("monsoon_session", signed);
     await render();
@@ -75,6 +76,7 @@ describe("/monsoon/connect", () => {
       pipelines: ["Traxo", "Zero One"],
       allowed: true,
       google: false,
+      binding: consentBinding(held, "p1"),
     });
     expect((requireAccount.mock.calls[0][0] as Request).headers.get("cookie")).toBe(`monsoon_session=${signed}`);
     expect(store.hasAccess).toHaveBeenCalledWith("p1");
@@ -85,7 +87,7 @@ describe("/monsoon/connect", () => {
     jar.set("monsoon_session", session());
     requireAccount.mockResolvedValue({ ok: false, response: new Response(null, { status: 401 }) });
     await render();
-    expect(panel).toHaveBeenCalledWith(expect.objectContaining({ signedIn: false, pipelines: [], allowed: false }));
+    expect(panel).toHaveBeenCalledWith(expect.objectContaining({ signedIn: false, pipelines: [], allowed: false, binding: "" }));
     expect(store.hasAccess).not.toHaveBeenCalled();
   });
 

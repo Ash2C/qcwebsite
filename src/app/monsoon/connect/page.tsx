@@ -9,7 +9,7 @@ import MonsoonLogo from "@/components/monsoon/MonsoonLogo";
 import { requireAccount, type Account } from "@/lib/monsoon/accounts/account";
 import { SESSION_COOKIE } from "@/lib/monsoon/auth";
 import { connectorOn } from "@/lib/monsoon/connector/config";
-import { PENDING_COOKIE, verifyPending } from "@/lib/monsoon/connector/oauth";
+import { PENDING_COOKIE, consentBinding, verifyPending } from "@/lib/monsoon/connector/oauth";
 import { findClient, hasAccess } from "@/lib/monsoon/connector/store";
 import { googleConfigured } from "@/lib/monsoon/google";
 
@@ -35,9 +35,10 @@ export default async function ConnectPage() {
   if (!connectorOn()) notFound();
 
   const jar = await cookies();
-  const pending = verifyPending(jar.get(PENDING_COOKIE)?.value);
+  const held = jar.get(PENDING_COOKIE)?.value;
+  const pending = verifyPending(held);
   const client = pending ? await findClient(pending.clientId) : null;
-  if (!pending || !client) {
+  if (!held || !pending || !client) {
     return (
       <main className={shell}>
         <MonsoonLogo className="h-10" />
@@ -59,6 +60,7 @@ export default async function ConnectPage() {
         pipelines={account ? account.pipelines.map((p) => p.label) : []}
         allowed={account ? await hasAccess(account.person.id) : false}
         google={googleConfigured()}
+        binding={account ? consentBinding(held, account.person.id) : ""}
       />
     </main>
   );
