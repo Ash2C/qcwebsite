@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account, PipelineInfo } from "../accounts/account";
-import { runTool } from "../ask/tools";
+import { MAX_RESULT_CHARS, runTool } from "../ask/tools";
 import { touchSummary } from "../gmail/log";
 import { fakeAccount } from "../testing/account";
 import { makeTestDb, makeV1TestDb } from "../testing/db";
@@ -151,7 +151,9 @@ describe.skipIf(!testDb.available)("connector tools (real Postgres)", () => {
     expect(out).toMatchObject({ isError: false, pipelineKey: null });
     expect(pipelines.map((p: { key: string }) => p.key)).toEqual(["main", "broken"]);
     expect(pipelines[0]).toMatchObject({ label: "Main", groups: ["relationship", "intel", "audience"] });
-    expect(pipelines[0].stages).toContain("Contacted");
+    expect(pipelines[0].stages).toContainEqual({ key: "contacted", label: "Contacted" });
+    expect(pipelines[0].roles).toContainEqual({ key: "investor", label: "Investor" });
+    expect(pipelines[0].owners).toContainEqual({ key: "VF", name: "Vincent" });
     expect(pipelines[1]).toEqual({ key: "broken", label: "Broken", unavailable: true });
   });
 
@@ -186,17 +188,107 @@ describe.skipIf(!testDb.available)("connector tools (real Postgres)", () => {
     expect(r.recentlyDone).toEqual([{ id: added.todo.id, title: "Send figures", doneOn: TODAY }]);
   });
 
+  it("the keys list_pipelines gives are the ones the filters take", async () => {
+    await db.query("UPDATE members SET owner = 'VF' WHERE id = $1", [id.member]);
+    const [p] = (await json("list_pipelines")).pipelines;
+    const key = (list: { key: string; label?: string; name?: string }[], word: string) =>
+      list.find((x) => (x.label ?? x.name) === word)!.key;
+    const r = await json("list_pipeline", {
+      stage: key(p.stages, "Contacted"),
+      role: key(p.roles, "Investor"),
+      owner: key(p.owners, "Vincent"),
+    });
+    expect(r.rows.map((x: { memberId: string }) => x.memberId)).toEqual([id.member]);
+  });
+
   it("an error from a tool is flagged, and an oversized result is refused", async () => {
     expect(await call("get_contact", { member_id: randomUUID() })).toMatchObject({ isError: true });
+    await db.query("UPDATE orgs SET name = repeat('o', 200) WHERE id = $1", [id.org]);
+    await db.query("UPDATE people SET name = repeat('p', 200) WHERE id = $1", [id.sam]);
     await db.query("INSERT INTO touches (member_id, kind, summary) SELECT $1, 'note', repeat('x', 600) FROM generate_series(1, 50)", [
       id.member,
     ]);
-    expect(await call("get_contact", { member_id: id.member })).toEqual({
+    expect(await call("recent_activity", { days: 90 })).toEqual({
       text: "Too much to return. Narrow the question.",
       isError: true,
       pipelineKey: "main",
     });
   });
+
+  const manyNotes = () =>
+    db.query(
+      `INSERT INTO touches (member_id, at, kind, summary)
+       SELECT $1, $2::timestamptz - (n * interval '1 minute'), 'note', 'note ' || n || ' ' || repeat('x', 600)
+         FROM generate_series(1, 60) n`,
+      [id.member, new Date(NOW).toISOString()],
+    );
+
+  it("a contact with a long history is still readable, newest entries first", async () => {
+    await manyNotes();
+    await db.query("INSERT INTO touches (member_id, at, kind, summary) VALUES ($1, $2, 'note', 'the newest note')", [
+      id.member,
+      new Date(NOW).toISOString(),
+    ]);
+    const out = await call("get_contact", { member_id: id.member });
+    expect(out.isError).toBe(false);
+    expect(out.text.length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
+    const r = JSON.parse(out.text);
+    expect(r.timeline[0].summary).toBe("the newest note");
+    expect(r.timelineTruncated).toBe(true);
+    expect(r.timelineTotal).toBe(64);
+    expect(r.timeline.length).toBeGreaterThan(20);
+    expect(r.timelineLeftOut).toBe(64 - r.timeline.length);
+  });
+
+  it("a contact whose notes and people fill the limit still shows the newest entry", async () => {
+    const org = randomUUID();
+    const member = randomUUID();
+    await db.query("INSERT INTO orgs (id, name, name_key, notes, source) VALUES ($1, 'Big Co', 'big co', repeat('a' || chr(10), 4000), 'test')", [org]);
+    await db.query(
+      `INSERT INTO people (id, org_id, name, name_key, title, email, source)
+       SELECT gen_random_uuid(), $1, 'P' || n || repeat('p', 100), 'p' || n, repeat('t', 100), repeat('e', 100), 'test'
+         FROM generate_series(1, 30) n`,
+      [org],
+    );
+    await db.query(
+      "INSERT INTO members (id, org_id, role, stage, notes, source) VALUES ($1, $2, 'investor', 'contacted', repeat('b' || chr(10), 4000), 'test')",
+      [member, org],
+    );
+    await db.query("INSERT INTO touches (member_id, kind, summary) VALUES ($1, 'note', 'the newest note')", [member]);
+    const out = await call("get_contact", { member_id: member });
+    expect(out.isError).toBe(false);
+    expect(JSON.parse(out.text).timeline[0].summary).toBe("the newest note");
+  });
+
+  it("a short contact is not marked as truncated", async () => {
+    const r = await json("get_contact", { member_id: id.member });
+    for (const k of ["timelineTruncated", "timelineLeftOut", "openTodosNotShown"]) expect(r).not.toHaveProperty(k);
+  });
+
+  const todo = async (title: string) => {
+    const added = await addTodo(db, { title, dueDate: TODAY, target: { memberId: id.member }, source: "app" }, VF, TODAY);
+    if (added.status !== "ok") throw new Error("not added");
+    return added.todo.id;
+  };
+
+  it("get_contact shows 20 open to-dos and counts the rest", async () => {
+    for (let n = 0; n < 23; n++) await todo(`Task ${n}`);
+    const r = await json("get_contact", { member_id: id.member });
+    expect(r.openTodos).toHaveLength(20);
+    expect(r.openTodosNotShown).toBe(3);
+  });
+
+  it("list_todos with many open and done to-dos stays within the limit", async () => {
+    for (let n = 0; n < 20; n++) await completeTodo(db, await todo(`${n} ${'"'.repeat(290)}`), VF, TODAY);
+    for (let n = 0; n < 50; n++) await todo(`${n} ${"t".repeat(290)}`);
+    const out = await call("list_todos");
+    expect(out.isError).toBe(false);
+    expect(out.text.length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
+    const r = JSON.parse(out.text);
+    expect(r.recentlyDone).toHaveLength(20);
+    expect(r.total).toBe(50);
+    expect(r.note).toContain(`of 50`);
+  }, 30_000); // ninety to-dos written one by one
 
   it("every statement a tool runs is inside a read-only transaction", async () => {
     const seen: string[] = [];

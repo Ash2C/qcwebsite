@@ -40,6 +40,19 @@ describe("connector tool list", () => {
     }
   });
 
+  it("says the stage, role and owner filters take keys from list_pipelines", () => {
+    let seen = 0;
+    for (const t of listTools(account)) {
+      const { properties } = t.inputSchema as { properties: Record<string, { description: string }> };
+      for (const name of ["stage", "role", "owner"]) {
+        if (!properties[name]) continue;
+        seen++;
+        expect(properties[name].description).toContain("key from list_pipelines");
+      }
+    }
+    expect(seen).toBe(4); // list_pipeline's three and chase_list's owner
+  });
+
   it("asks for the pipeline, naming only connected ones, and requires it when there are several", () => {
     const get = listTools(account).find((t) => t.name === "get_contact")!;
     const schema = get.inputSchema as { properties: Record<string, { description: string }>; required: string[] };

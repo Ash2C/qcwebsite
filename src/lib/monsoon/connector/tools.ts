@@ -25,6 +25,8 @@ export const READ_NAMES: ReadonlySet<string> = new Set([
 const TODO_NAMES: ReadonlySet<string> = new Set(TODO_TOOLS.map((t) => t.name));
 const READ_TOOLS: ToolDef[] = [...TOOLS, ...TODO_TOOLS].filter((t) => READ_NAMES.has(t.name));
 const ENDING = "Read-only. Ids come from earlier results.";
+// Ask's prompt lists these keys; a chat app has only list_pipelines, and a label matches nothing.
+const KEY_FILTERS: Record<string, string> = { stage: "A stage", role: "A role", owner: "An owner" };
 
 export type McpTool = {
   name: string;
@@ -44,6 +46,15 @@ function mcpTool(name: string, description: string, properties: object, required
   };
 }
 
+/** Ask's parameters, saying where the keys a filter takes come from. */
+const properties = (tool: ToolDef): object =>
+  Object.fromEntries(
+    Object.entries(tool.input_schema.properties).map(([name, prop]) => [
+      name,
+      name in KEY_FILTERS ? { ...prop, description: `${KEY_FILTERS[name]} key from list_pipelines, not its label.` } : prop,
+    ]),
+  );
+
 export function listTools(account: Account): McpTool[] {
   const connected = account.pipelines.filter((p) => p.connected);
   const only = connected.length === 1;
@@ -52,12 +63,12 @@ export function listTools(account: Account): McpTool[] {
     description: `Which pipeline to read, by its key: ${named(connected)}.${only ? " It may be left out." : ""}`,
   };
   return [
-    mcpTool("list_pipelines", "List the user's pipelines, each with its key, name, stages and contact groups. Use it first.", {}, []),
+    mcpTool("list_pipelines", "List the user's pipelines, each with its key, name, contact groups, and the keys and names of its stages, roles and owners. Use it first: the stage, role and owner filters take these keys.", {}, []),
     ...READ_TOOLS.map((t) =>
       mcpTool(
         t.name,
         t.description,
-        { ...t.input_schema.properties, pipeline },
+        { ...properties(t), pipeline },
         only ? t.input_schema.required : [...t.input_schema.required, "pipeline"],
       ),
     ),
@@ -84,10 +95,15 @@ async function listPipelines(account: Account, remainingMs: () => number): Promi
       const found = await account.withDb(key, (db) =>
         readOnly(
           db,
-          async () => ({
-            stages: (await vocabulary(db)).stages.map((s) => s.label),
-            ...((await groupsReady(db)) ? { groups: [...GROUPS] } : {}),
-          }),
+          async () => {
+            const { stages, roles, owners } = await vocabulary(db);
+            return {
+              stages: stages.map(({ key, label }) => ({ key, label })),
+              roles,
+              owners,
+              ...((await groupsReady(db)) ? { groups: [...GROUPS] } : {}),
+            };
+          },
           timeout(remainingMs),
         ),
       );
