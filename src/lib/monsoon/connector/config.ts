@@ -26,6 +26,8 @@ export const ALLOWED_REDIRECTS: readonly string[] = [
 // Desktop tools and the MCP Inspector listen on the person's own machine, on any port.
 export function redirectAllowed(uri: string): boolean {
   if (ALLOWED_REDIRECTS.includes(uri)) return true;
+  // new URL drops tabs and newlines, so look at the string itself first.
+  if (/[\s\u0000-\u001f\u007f-\u009f]/.test(uri)) return false;
   let url: URL;
   try {
     url = new URL(uri);
