@@ -75,7 +75,8 @@ CREATE TABLE IF NOT EXISTS activity (
   action TEXT NOT NULL CHECK (action IN (
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
     'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
-    'google_link', 'approve', 'gmail'
+    'google_link', 'approve', 'gmail',
+    'connector', 'connector_connect', 'connector_disconnect'
   )),
   at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -97,7 +98,8 @@ ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
   ADD CONSTRAINT activity_action_check CHECK (action IN (
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
     'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
-    'google_link', 'approve', 'speak', 'gmail'
+    'google_link', 'approve', 'speak', 'gmail',
+    'connector', 'connector_connect', 'connector_disconnect'
   ));
 ALTER TABLE pipelines ADD COLUMN IF NOT EXISTS project_ref TEXT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS pipelines_project_ref_key ON pipelines (project_ref);
@@ -150,7 +152,8 @@ ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
   ADD CONSTRAINT activity_action_check CHECK (action IN (
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
     'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
-    'google_link', 'approve', 'speak', 'gmail'
+    'google_link', 'approve', 'speak', 'gmail',
+    'connector', 'connector_connect', 'connector_disconnect'
   ));
 
 ALTER TABLE person_work ENABLE ROW LEVEL SECURITY;
@@ -173,7 +176,8 @@ ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
   ADD CONSTRAINT activity_action_check CHECK (action IN (
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
     'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
-    'google_link', 'approve', 'speak', 'gmail'
+    'google_link', 'approve', 'speak', 'gmail',
+    'connector', 'connector_connect', 'connector_disconnect'
   ));
 
 INSERT INTO accounts_migrations (version) VALUES (5) ON CONFLICT DO NOTHING;
@@ -214,7 +218,8 @@ ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
   ADD CONSTRAINT activity_action_check CHECK (action IN (
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
     'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
-    'google_link', 'approve', 'speak', 'gmail'
+    'google_link', 'approve', 'speak', 'gmail',
+    'connector', 'connector_connect', 'connector_disconnect'
   ));
 
 INSERT INTO accounts_migrations (version) VALUES (6) ON CONFLICT DO NOTHING;
@@ -294,10 +299,62 @@ ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
   ADD CONSTRAINT activity_action_check CHECK (action IN (
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
     'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
-    'google_link', 'approve', 'speak', 'gmail'
+    'google_link', 'approve', 'speak', 'gmail',
+    'connector', 'connector_connect', 'connector_disconnect'
   ));
 
 ALTER TABLE setup_links DROP CONSTRAINT IF EXISTS setup_links_purpose_check,
   ADD CONSTRAINT setup_links_purpose_check CHECK (purpose IN ('connect', 'replace', 'host', 'key', 'gmail'));
 
 INSERT INTO accounts_migrations (version) VALUES (9) ON CONFLICT DO NOTHING;
+
+-- Version 10: the connector (the read-only MCP server ChatGPT and Claude add). Access is off until a
+-- row in connector_access names the person. Tokens and codes are stored only as SHA-256 hashes. A
+-- refresh token that has been swapped is kept in connector_old_refresh, so its return revokes the
+-- grant. A tool call is one 'connector' activity row naming the tool and the app, never arguments or
+-- results. Every action list above also names 'connector', 'connector_connect' and
+-- 'connector_disconnect', for the same reason as 'profile'.
+CREATE TABLE IF NOT EXISTS connector_access (
+  person_id UUID PRIMARY KEY REFERENCES people(id),
+  enabled_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS connector_clients (
+  id UUID PRIMARY KEY,
+  name TEXT NOT NULL CHECK (length(name) <= 100),
+  redirect_uris TEXT[] NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS connector_grants (
+  id UUID PRIMARY KEY,
+  customer_id UUID NOT NULL REFERENCES customers(id),
+  person_id UUID NOT NULL REFERENCES people(id),
+  client_id UUID NOT NULL REFERENCES connector_clients(id),
+  session_no INTEGER NOT NULL,
+  time_zone TEXT NULL,
+  access_hash TEXT NULL UNIQUE,
+  access_expires TIMESTAMPTZ NULL,
+  refresh_hash TEXT NULL UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_used_at TIMESTAMPTZ NULL,
+  revoked_at TIMESTAMPTZ NULL
+);
+CREATE TABLE IF NOT EXISTS connector_old_refresh (
+  hash TEXT PRIMARY KEY,
+  grant_id UUID NOT NULL REFERENCES connector_grants(id)
+);
+CREATE TABLE IF NOT EXISTS connector_codes (
+  code_hash TEXT PRIMARY KEY,
+  grant_id UUID NOT NULL REFERENCES connector_grants(id),
+  challenge TEXT NOT NULL,
+  redirect_uri TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at TIMESTAMPTZ NULL
+);
+ALTER TABLE connector_access ENABLE ROW LEVEL SECURITY;
+ALTER TABLE connector_clients ENABLE ROW LEVEL SECURITY;
+ALTER TABLE connector_grants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE connector_old_refresh ENABLE ROW LEVEL SECURITY;
+ALTER TABLE connector_codes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE activity ADD COLUMN IF NOT EXISTS tool TEXT NULL, ADD COLUMN IF NOT EXISTS app TEXT NULL;
+
+INSERT INTO accounts_migrations (version) VALUES (10) ON CONFLICT DO NOTHING;
