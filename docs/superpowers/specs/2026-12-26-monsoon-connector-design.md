@@ -199,3 +199,35 @@ Per grant: 60 tool calls a minute and 2,000 a day, answered with a clear "try ag
 - Tool descriptions and input schemas, within the table above.
 - The rate-limit mechanism.
 - The consent page and Connections line layout, within the brand and the "clean, less text" rule.
+
+## Deviations agreed in the build plan
+
+- The per-person switch is a table `connector_access(person_id)`, not a column on `people`. Reason: `PERSON_COLUMNS` is read on every sign-in, so a new column would break the live app if code and schema were deployed in the wrong order.
+- The pending sign-in request is carried in a signed cookie `monsoon_connect`, not a `req` query value, so `/monsoon/connect` has no query and nothing to forge.
+- `/monsoon/connect` has its own small sign-in form (company code and passcode, plus a Google link); the form in `MonsoonApp.tsx` is not extracted.
+- The grant row is created at consent with no tokens; tokens are filled at the code exchange.
+
+## Requirements checked (2026-12-27)
+
+Read from official pages only. Nothing was tried against a live chat app.
+
+### Confirmed
+
+- Claude on the web, Desktop, mobile and Cowork uses the callback `https://claude.ai/api/mcp/auth_callback`. Claude Code uses `http://localhost` or `http://127.0.0.1` on any port. (https://claude.com/docs/connectors/building/authentication.md)
+- ChatGPT uses `https://chatgpt.com/connector_platform_oauth_redirect` **only if** the login server meets its issuer-identification rule: metadata has `authorization_response_iss_parameter_supported: true`, `issuer` matches the `authorization_servers` entry, and every successful and error authorization response returns `iss` equal to it. Otherwise it uses `https://chatgpt.com/connector/oauth/{callback_id}`, which differs per connection and is not on our list. So the build must return `iss`. (https://developers.openai.com/plugins/build/auth.md)
+- Dynamic client registration is still accepted by both. Both also support Client ID Metadata Documents. Claude picks them only when the metadata advertises them; ChatGPT prefers them when available, though the person adding the server can choose registration. (both pages above)
+- PKCE `S256` is required by both, and the metadata must list it. (both pages above)
+- ChatGPT sends a `resource` parameter on the authorization and token requests. (https://developers.openai.com/plugins/build/auth.md)
+- Claude follows the 2025-03-26, 2025-06-18 and 2025-11-25 authorization specifications. (https://claude.com/docs/connectors/building.md)
+- The current MCP protocol version is 2026-07-28, which drops the `initialize` handshake. A client that speaks both falls back to `initialize` after a `400` whose body is not one of the new protocol errors. (https://modelcontextprotocol.io/specification/versioning, https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
+- In 2025-11-25, a `GET` may be answered 405, an invalid `Origin` must get 403, an unsupported `MCP-Protocol-Version` header must get 400, and a missing one is taken as 2025-03-26. (https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+- Claude: custom connectors on Free (one only), Pro, Max, Ultra, Team and Enterprise; on Team and Enterprise an Owner adds them (Enterprise also allows a custom role). (https://support.claude.com/en/articles/11175166-custom-connectors)
+- ChatGPT: the help article names only Business and Enterprise/Edu, on the web, with admins or owners in control. (https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt)
+- Terms: OpenAI's App Developer Terms also cover unpublished custom connectors. They require a privacy notice shown before personal data is processed, the person's authorisation, no more personal data than needed, reasonable security, and reporting of breaches; they ban payment card data and HIPAA health data, and give OpenAI a licence to use what the connector returns. (https://openai.com/policies/developer-apps-terms/)
+- Terms: Anthropic's Software Directory Policy is written for directory listings; the page does not say it covers custom connectors. No rule found that forbids a read-only connector of this kind. (https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy)
+
+### Not confirmed
+
+- `https://claude.com/api/mcp/auth_callback`: not found on any official page read. Left off the allowed list.
+- Whether ChatGPT Plus or Pro can add a custom MCP server: the help article does not mention them, and neither does https://developers.openai.com/plugins/deploy/connect-chatgpt.
+- That ChatGPT speaks the 2025 protocol versions: its pages cite the 2025-11-25 and 2026-07-28 authorization specifications but state no supported protocol versions.
