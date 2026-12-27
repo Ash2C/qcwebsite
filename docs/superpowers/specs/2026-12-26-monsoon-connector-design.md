@@ -206,6 +206,8 @@ Per grant: 60 tool calls a minute and 2,000 a day, answered with a clear "try ag
 - The pending sign-in request is carried in a signed cookie `monsoon_connect`, not a `req` query value, so `/monsoon/connect` has no query and nothing to forge.
 - `/monsoon/connect` has its own small sign-in form (company code and passcode, plus a Google link); the form in `MonsoonApp.tsx` is not extracted.
 - The grant row is created at consent with no tokens; tokens are filled at the code exchange.
+- The token endpoint is not rate-limited per address. Tokens are 256-bit secrets, so the only exposure is load.
+- The reason given for running `migrate` before the deploy ("account loading reads the new column") no longer applies: access lives in the `connector_access` table, so the app with the switch off never touches the new tables. `migrate` still goes first, for the admin commands.
 
 ## Requirements checked (2026-12-27)
 
