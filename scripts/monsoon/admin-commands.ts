@@ -8,6 +8,7 @@ import type { ClientBase } from "pg";
 import { POOLER_HOST, PROJECT_REF } from "../../src/lib/monsoon/accounts/address";
 import { generatePasscode, hashPasscode, hashToken, newToken } from "../../src/lib/monsoon/accounts/crypto";
 import { ConsentError } from "./gmail-oauth";
+import { setAccess } from "../../src/lib/monsoon/connector/store";
 import { clearToken, findOwner } from "../../src/lib/monsoon/gmail/link";
 import { GMAIL_MAILBOXES, mailboxFor, oauthClientFor, type GmailMailbox } from "../../src/lib/monsoon/gmail/owner";
 import { CRM_LATEST_VERSION } from "../../src/lib/monsoon/accounts/crm-schema.generated";
@@ -55,6 +56,8 @@ const USAGE = [
   "  link <code>",
   "  script <code> <pipeline key> [--login-only]",
   "  status",
+  "  connector on|off <code> <OWNER>",
+  "  connector list <code>",
   "  ask-review",
   "  people <code>",
   "  suspend|resume <code>",
@@ -72,6 +75,11 @@ const GMAIL_LINK_MINUTES = 10;
 /** What `forget` leaves in place of the email and name on a sign-up request. */
 const FORGOTTEN = "forgotten";
 const NOT_CONNECTED = "The pipeline is not connected until host runs again successfully.";
+/**
+ * Joins a person `p` to the grants `g` that still work: not revoked, holding tokens, and made since the
+ * person's last passcode reset or suspension.
+ */
+const LIVE_GRANT = "g.person_id = p.id AND g.revoked_at IS NULL AND g.refresh_hash IS NOT NULL AND g.session_no = p.session_no";
 const CODE_RE = /^[a-z0-9-]{3,32}$/;
 const KEY_RE = /^[a-z0-9-]{2,32}$/;
 const OWNER_RE = /^[A-Z]{2,4}$/;
@@ -628,7 +636,14 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
               p.connected && p.connected_at ? `${p.key} connected ${p.connected_at.toISOString().slice(0, 10)}` : `${p.key} not connected`,
             )
             .join(", ");
-          out(`${c.code} | ${c.status} | ${c.people} people | ${pipes || "no pipelines"} | Claude key ${c.has_key ? "set" : "missing"} | key holder ${c.key_person ?? "none"}`);
+          const con = await db.query(
+            `SELECT count(DISTINCT p.id)::int AS people, count(g.id)::int AS apps
+               FROM connector_access a JOIN people p ON p.id = a.person_id
+               LEFT JOIN connector_grants g ON ${LIVE_GRANT}
+              WHERE p.customer_id = $1 AND a.enabled`,
+            [c.id],
+          );
+          out(`${c.code} | ${c.status} | ${c.people} people | ${pipes || "no pipelines"} | Claude key ${c.has_key ? "set" : "missing"} | key holder ${c.key_person ?? "none"} | connector: ${con.rows[0].people} people, ${con.rows[0].apps} apps`);
         }
         if (cs.rowCount === 0) out("No customers.");
         return 0;
@@ -783,6 +798,42 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
           await db.query("ROLLBACK").catch(() => undefined);
           throw err;
         }
+        return 0;
+      }
+      case "connector": {
+        // Who may connect a chat app (ChatGPT, Claude) to their CRM. Never selects a token or code hash.
+        if (sub !== "on" && sub !== "off" && sub !== "list") return usage(out);
+        const { pos } = parseArgs(argv.slice(2));
+        const wanted = sub === "list" ? 1 : 2;
+        need(pos, wanted);
+        if (pos.length > wanted) fail(`connector ${sub} takes a company code${sub === "list" ? " only" : " and an owner key"}`);
+        const c = await customer(pos[0]);
+        if (sub === "list") {
+          const r = await db.query(
+            `SELECT p.owner_key, p.display_name, k.name AS app, g.last_used_at
+               FROM connector_access a JOIN people p ON p.id = a.person_id
+               LEFT JOIN connector_grants g ON ${LIVE_GRANT}
+               LEFT JOIN connector_clients k ON k.id = g.client_id
+              WHERE p.customer_id = $1 AND a.enabled
+              ORDER BY p.owner_key, k.name, g.created_at`,
+            [c.id],
+          );
+          for (const row of r.rows as { owner_key: string; display_name: string; app: string | null; last_used_at: Date | null }[]) {
+            // The app chose its own name when it registered, so control characters are dropped.
+            const app =
+              row.app === null
+                ? "no apps connected"
+                : `${row.app.replace(/[\u0000-\u001f\u007f-\u009f]/g, "")} | ${row.last_used_at ? `last used ${row.last_used_at.toISOString().slice(0, 10)}` : "never used"}`;
+            out(`${row.owner_key} | ${row.display_name} | ${app}`);
+          }
+          if (r.rowCount === 0) out(`No one in ${pos[0]} has the connector.`);
+          return 0;
+        }
+        const owner = checkOwner(pos[1]);
+        const person = await db.query("SELECT id FROM people WHERE customer_id = $1 AND owner_key = $2", [c.id, owner]);
+        if (!person.rowCount) fail(`no person ${owner} for ${pos[0]}`);
+        await setAccess(person.rows[0].id, sub === "on", db);
+        out(`Connector ${sub} for ${owner}.`);
         return 0;
       }
       case "gmail": {

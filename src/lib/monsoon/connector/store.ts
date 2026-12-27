@@ -1,6 +1,6 @@
 // Connector rows in the accounts database: who may connect, the chat apps that registered, their
 // grants and codes, and the call log. Takes and keeps token and code hashes only, never the values.
-import type { Client } from "pg";
+import type { Client, ClientBase } from "pg";
 import { withAccountsDb, withAccountsQuick } from "../accounts/store";
 import { ACCESS_SECONDS, CODE_SECONDS, PER_DAY, PER_MINUTE } from "./config";
 
@@ -63,17 +63,18 @@ export async function hasAccess(personId: string): Promise<boolean> {
   return r.rowCount === 1;
 }
 
-/** Turning access off also revokes every grant of that person, in the same statement. */
-export async function setAccess(personId: string, on: boolean): Promise<void> {
+/**
+ * Turning access off also revokes every grant of that person, in the same statement.
+ * The admin tool passes its own connection `db`; the app passes none.
+ */
+export async function setAccess(personId: string, on: boolean, db?: ClientBase): Promise<void> {
   if (!isId(personId)) return;
-  await query(
-    on
+  const sql = on
       ? `INSERT INTO connector_access (person_id) VALUES ($1)
          ON CONFLICT (person_id) DO UPDATE SET enabled = true, enabled_at = now()`
       : `WITH off AS (UPDATE connector_access SET enabled = false WHERE person_id = $1)
-         UPDATE connector_grants SET revoked_at = now() WHERE person_id = $1 AND revoked_at IS NULL`,
-    [personId],
-  );
+         UPDATE connector_grants SET revoked_at = now() WHERE person_id = $1 AND revoked_at IS NULL`;
+  await (db ? db.query(sql, [personId]) : query(sql, [personId]));
 }
 
 async function inTransaction(db: Client, work: () => Promise<void>): Promise<void> {

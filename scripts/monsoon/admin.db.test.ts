@@ -1395,6 +1395,114 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     });
   });
 
+  describe("connector", () => {
+    let ann: { id: string; customer_id: string; session_no: number };
+
+    /** A live grant for Ann, as the consent page and token exchange would leave it. */
+    const grant = async (app: string, lastUsed: string | null = null): Promise<void> => {
+      const c = await client.query(
+        "INSERT INTO connector_clients (id, name, redirect_uris) VALUES (gen_random_uuid(), $1, '{}') RETURNING id",
+        [app],
+      );
+      await client.query(
+        `INSERT INTO connector_grants (id, customer_id, person_id, client_id, session_no, access_hash, refresh_hash, last_used_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7)`,
+        [ann.customer_id, ann.id, c.rows[0].id, ann.session_no, `ah-secret-${app}`, `rh-secret-${app}`, lastUsed],
+      );
+    };
+    const revoked = async () =>
+      (await client.query("SELECT count(*)::int AS n FROM connector_grants WHERE revoked_at IS NOT NULL")).rows[0].n;
+
+    beforeEach(async () => {
+      // The admin tool must use its own connection, never the app's accounts address.
+      vi.stubEnv("MONSOON_ACCOUNTS_DATABASE_URL", "postgresql://nobody:x@127.0.0.1:1/monsoon_test_none");
+      await run(["customer", "add", "acme", "Acme"]);
+      await run(["person", "add", "acme", "Ann", "AN"]);
+      await run(["person", "add", "acme", "Bob", "BO"]);
+      ann = (await client.query("SELECT id, customer_id, session_no FROM people WHERE owner_key = 'AN'")).rows[0];
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it("connector on then list shows the person", async () => {
+      expect(await run(["connector", "list", "acme"])).toBe(0);
+      expect(text()).toBe("No one in acme has the connector.");
+      expect(await run(["connector", "on", "acme", "AN"])).toBe(0);
+      expect(text()).toBe("Connector on for AN.");
+      expect(await run(["connector", "list", "acme"])).toBe(0);
+      expect(text()).toBe("AN | Ann | no apps connected");
+    });
+
+    it("connector list shows each live grant's app and last-used date, and no hashes", async () => {
+      await run(["connector", "on", "acme", "AN"]);
+      await run(["connector", "on", "acme", "BO"]);
+      await grant("ChatGPT");
+      await grant("Claude\u001b[2J", "2026-12-20T10:00:00Z");
+      await grant("Old");
+      await client.query("UPDATE connector_grants SET revoked_at = now() WHERE access_hash = 'ah-secret-Old'");
+      expect(await run(["connector", "list", "acme"])).toBe(0);
+      expect(lines).toEqual([
+        "AN | Ann | ChatGPT | never used",
+        "AN | Ann | Claude[2J | last used 2026-12-20",
+        "BO | Bob | no apps connected",
+      ]);
+    });
+
+    it("a grant that a passcode reset has ended is not listed or counted", async () => {
+      await run(["connector", "on", "acme", "AN"]);
+      await grant("Claude");
+      await run(["person", "reset", "acme", "AN"]);
+      await run(["connector", "list", "acme"]);
+      expect(text()).toBe("AN | Ann | no apps connected");
+      await run(["status"]);
+      expect(text()).toContain("connector: 1 people, 0 apps");
+    });
+
+    it("status counts the people and apps of each customer", async () => {
+      await run(["customer", "add", "other", "Other"]);
+      await run(["connector", "on", "acme", "AN"]);
+      await run(["connector", "on", "acme", "BO"]);
+      await grant("Claude");
+      expect(await run(["status"])).toBe(0);
+      expect(lines[0]).toMatch(/^acme \| .* \| connector: 2 people, 1 apps$/);
+      expect(lines[1]).toMatch(/^other \| .* \| connector: 0 people, 0 apps$/);
+      expect(text()).not.toContain("secret");
+    });
+
+    it("connector off revokes a live grant", async () => {
+      await run(["connector", "on", "acme", "AN"]);
+      await grant("Claude");
+      expect(await run(["connector", "off", "acme", "AN"])).toBe(0);
+      expect(text()).toBe("Connector off for AN.");
+      expect(await revoked()).toBe(1);
+      expect((await client.query("SELECT enabled FROM connector_access")).rows).toEqual([{ enabled: false }]);
+      await run(["connector", "list", "acme"]);
+      expect(text()).toBe("No one in acme has the connector.");
+    });
+
+    it("an unknown person exits 1 and changes nothing", async () => {
+      await run(["connector", "on", "acme", "AN"]);
+      await grant("Claude");
+      for (const sub of ["on", "off"]) {
+        expect(await run(["connector", sub, "acme", "ZZ"])).toBe(1);
+        expect(text()).toBe("Error: no person ZZ for acme");
+      }
+      expect(await run(["connector", "off", "nope", "AN"])).toBe(1);
+      expect(text()).toBe("Error: no customer with code nope");
+      expect((await client.query("SELECT person_id, enabled FROM connector_access")).rows).toEqual([{ person_id: ann.id, enabled: true }]);
+      expect(await revoked()).toBe(0);
+    });
+
+    it("refuses a missing or extra argument and an unknown subcommand", async () => {
+      expect(await run(["connector", "on", "acme"])).toBe(1);
+      expect(text()).toBe("Error: missing arguments");
+      expect(await run(["connector", "on", "acme", "AN", "BO"])).toBe(1);
+      expect(await run(["connector", "list", "acme", "AN"])).toBe(1);
+      expect(await run(["connector", "bogus"])).toBe(1);
+      expect(text()).toMatch(/usage/i);
+      expect((await client.query("SELECT count(*)::int AS n FROM connector_access")).rows[0].n).toBe(0);
+    });
+  });
+
   it("unknown command prints usage and exits 1", async () => {
     expect(await run(["bogus"])).toBe(1);
     expect(text()).toMatch(/usage/i);
