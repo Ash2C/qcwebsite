@@ -308,16 +308,19 @@ ALTER TABLE setup_links DROP CONSTRAINT IF EXISTS setup_links_purpose_check,
 
 INSERT INTO accounts_migrations (version) VALUES (9) ON CONFLICT DO NOTHING;
 
--- Version 10: the connector (the read-only MCP server ChatGPT and Claude add). Access is off until a
--- row in connector_access names the person. Tokens and codes are stored only as SHA-256 hashes. A
+-- Version 10: the connector (the read-only MCP server ChatGPT and Claude add). Access is off until an
+-- enabled row in connector_access names the person; turning it off keeps the row. Tokens and codes are stored only as SHA-256 hashes. A
 -- refresh token that has been swapped is kept in connector_old_refresh, so its return revokes the
 -- grant. A tool call is one 'connector' activity row naming the tool and the app, never arguments or
 -- results. Every action list above also names 'connector', 'connector_connect' and
 -- 'connector_disconnect', for the same reason as 'profile'.
 CREATE TABLE IF NOT EXISTS connector_access (
   person_id UUID PRIMARY KEY REFERENCES people(id),
+  enabled BOOLEAN NOT NULL DEFAULT true,
   enabled_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- For a table made before the column was in it.
+ALTER TABLE connector_access ADD COLUMN IF NOT EXISTS enabled BOOLEAN NOT NULL DEFAULT true;
 CREATE TABLE IF NOT EXISTS connector_clients (
   id UUID PRIMARY KEY,
   name TEXT NOT NULL CHECK (length(name) <= 100),
@@ -338,6 +341,7 @@ CREATE TABLE IF NOT EXISTS connector_grants (
   last_used_at TIMESTAMPTZ NULL,
   revoked_at TIMESTAMPTZ NULL
 );
+CREATE INDEX IF NOT EXISTS connector_grants_person ON connector_grants (person_id);
 CREATE TABLE IF NOT EXISTS connector_old_refresh (
   hash TEXT PRIMARY KEY,
   grant_id UUID NOT NULL REFERENCES connector_grants(id)

@@ -84,7 +84,9 @@ describe.skipIf(!db.available)("connector store", () => {
     await client.query(sql);
     expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(10);
     expect((await client.query("SELECT count(*)::int AS n FROM activity")).rows[0].n).toBe(3);
-    for (const list of sql.match(/action IN \([^)]*\)/g) ?? []) {
+    const lists = sql.match(/action IN \([^)]*\)/g) ?? [];
+    expect(lists).toHaveLength(6);
+    for (const list of lists) {
       for (const action of ["'connector'", "'connector_connect'", "'connector_disconnect'"]) expect(list).toContain(action);
     }
   });
@@ -104,6 +106,33 @@ describe.skipIf(!db.available)("connector store", () => {
     await setAccess(ann, false);
     expect(await hasAccess(ann)).toBe(false);
     expect(await hasAccess("not-a-uuid")).toBe(false);
+  });
+
+  it("access turned on again after off is true, and the earlier grants stay revoked", async () => {
+    await setAccess(ann, true);
+    await connected("1");
+    await client.query("UPDATE connector_access SET enabled_at = now() - interval '1 day'");
+    await setAccess(ann, false);
+    expect((await client.query("SELECT enabled FROM connector_access")).rows).toEqual([{ enabled: false }]);
+    await setAccess(ann, true);
+    expect(await hasAccess(ann)).toBe(true);
+    const row = await client.query("SELECT enabled_at > now() - interval '1 minute' AS fresh FROM connector_access");
+    expect(row.rows).toEqual([{ fresh: true }]);
+    expect(await grantForAccess("a-1")).toBeNull();
+    expect(await rotate("r-1", { accessHash: "a2", refreshHash: "r2" })).toBeNull();
+  });
+
+  it("turning access off for a person who never had it does nothing and does not throw", async () => {
+    await expect(setAccess(bob, false)).resolves.toBeUndefined();
+    expect(await hasAccess(bob)).toBe(false);
+    expect((await client.query("SELECT count(*)::int AS n FROM connector_access")).rows[0].n).toBe(0);
+  });
+
+  it("an access table made without the enabled column gains it, on for the people already in it", async () => {
+    await setAccess(ann, true);
+    await client.query("ALTER TABLE connector_access DROP COLUMN enabled");
+    await client.query(readFileSync(join(__dirname, "..", "accounts", "schema.sql"), "utf8"));
+    expect(await hasAccess(ann)).toBe(true);
   });
 
   it("a code redeems once", async () => {

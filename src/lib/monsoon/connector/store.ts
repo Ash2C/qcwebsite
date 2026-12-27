@@ -59,7 +59,7 @@ export async function findClient(id: string): Promise<{ id: string; name: string
 
 export async function hasAccess(personId: string): Promise<boolean> {
   if (!isId(personId)) return false;
-  const r = await query("SELECT 1 FROM connector_access WHERE person_id = $1", [personId]);
+  const r = await query("SELECT 1 FROM connector_access WHERE person_id = $1 AND enabled", [personId]);
   return r.rowCount === 1;
 }
 
@@ -68,8 +68,9 @@ export async function setAccess(personId: string, on: boolean): Promise<void> {
   if (!isId(personId)) return;
   await query(
     on
-      ? "INSERT INTO connector_access (person_id) VALUES ($1) ON CONFLICT DO NOTHING"
-      : `WITH removed AS (DELETE FROM connector_access WHERE person_id = $1)
+      ? `INSERT INTO connector_access (person_id) VALUES ($1)
+         ON CONFLICT (person_id) DO UPDATE SET enabled = true, enabled_at = now()`
+      : `WITH off AS (UPDATE connector_access SET enabled = false WHERE person_id = $1)
          UPDATE connector_grants SET revoked_at = now() WHERE person_id = $1 AND revoked_at IS NULL`,
     [personId],
   );
