@@ -20,6 +20,8 @@ vi.mock("./api", () => ({
   disconnectGranolaKey: vi.fn(),
   loadRequests: vi.fn(),
   actOnRequest: vi.fn(),
+  loadChatApps: vi.fn(),
+  disconnectChatApp: vi.fn(),
 }));
 const m = vi.mocked(api);
 
@@ -89,6 +91,7 @@ beforeEach(() => {
   importJobs = [];
   m.loadUserPage.mockResolvedValue(reply(PAGE));
   m.loadGranolaKey.mockResolvedValue(granola(GRANOLA_OFF));
+  m.loadChatApps.mockResolvedValue({ status: 404, body: null } as never);
 });
 afterEach(() => {
   cleanup();
@@ -437,6 +440,76 @@ describe("UserPanel", () => {
       expect(rowButton).toBeDisabled();
       finishAdd(reply(PAGE));
       await waitFor(() => expect(rowButton).toBeEnabled());
+    });
+  });
+
+  describe("Chat apps", () => {
+    const ADDRESS = "quantcloud.com/api/mcp";
+    const APP = { id: "g1", name: "Claude", connectedOn: "2025-03-05" };
+    const chat = (enabled: boolean, apps: object[] = []) =>
+      ({ status: 200, body: { enabled, address: ADDRESS, apps } }) as never;
+
+    it("shows no Chat apps row when not enabled", async () => {
+      for (const answer of [chat(false), { status: 404, body: null } as never, { status: 502, body: null } as never]) {
+        m.loadChatApps.mockResolvedValue(answer);
+        await view();
+        await waitFor(() => expect(m.loadChatApps).toHaveBeenCalled());
+        expect(screen.queryByText("Chat apps")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
+        cleanup();
+      }
+      m.loadChatApps.mockRejectedValue(new Error("net"));
+      await view();
+      expect(screen.queryByText("Chat apps")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("shows the address and copies it whole", async () => {
+      const user = userEvent.setup();
+      const writeText = vi.spyOn(navigator.clipboard, "writeText");
+      m.loadChatApps.mockResolvedValue(chat(true));
+      await view();
+      expect(await screen.findByText("Chat apps")).toBeInTheDocument();
+      expect(screen.getByText(ADDRESS)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Copy" }));
+      expect(writeText).toHaveBeenCalledWith(`https://${ADDRESS}`);
+    });
+
+    it("shows the app and removes it after Disconnect", async () => {
+      const user = userEvent.setup();
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      m.loadChatApps.mockResolvedValueOnce(chat(true, [APP])).mockResolvedValue(chat(true));
+      m.disconnectChatApp.mockResolvedValue({ status: 200, body: { ok: true } });
+      await view();
+      expect(await screen.findByText("Claude")).toBeInTheDocument();
+      expect(screen.getByText(`connected ${shortDay("2025-03-05")}`)).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Disconnect" }));
+      expect(confirm).toHaveBeenCalledWith("Disconnect Claude?");
+      expect(m.disconnectChatApp).not.toHaveBeenCalled();
+
+      confirm.mockReturnValue(true);
+      await user.click(screen.getByRole("button", { name: "Disconnect" }));
+      expect(m.disconnectChatApp).toHaveBeenCalledWith("g1");
+      await waitFor(() => expect(screen.queryByText("Claude")).toBeNull());
+      expect(screen.getByText("Chat apps")).toBeInTheDocument();
+    });
+
+    it("keeps the app when Disconnect does not reach the server, and hands a 401 to the passcode screen", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      m.loadChatApps.mockResolvedValue(chat(true, [APP]));
+      m.disconnectChatApp.mockRejectedValueOnce(new Error("net"));
+      await view();
+      const button = await screen.findByRole("button", { name: "Disconnect" });
+      await user.click(button);
+      await waitFor(() => expect(button).toBeEnabled());
+      expect(screen.getByText("Claude")).toBeInTheDocument();
+      expect(onUnauthorized).not.toHaveBeenCalled();
+
+      m.disconnectChatApp.mockResolvedValue({ status: 401, body: { error: "unauthorized" } });
+      await user.click(button);
+      await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
     });
   });
 
