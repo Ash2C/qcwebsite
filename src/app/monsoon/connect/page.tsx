@@ -57,7 +57,8 @@ export default async function ConnectPage() {
         appName={client.name}
         appHost={new URL(pending.redirectUri).host}
         signedIn={account !== null}
-        pipelines={account ? account.pipelines.map((p) => p.label) : []}
+        // Only the connected ones, as the tools read no other.
+        pipelines={account ? account.pipelines.filter((p) => p.connected).map((p) => p.label) : []}
         allowed={account ? await hasAccess(account.person.id) : false}
         google={googleConfigured()}
         binding={account ? consentBinding(held, account.person.id) : ""}

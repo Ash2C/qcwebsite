@@ -1,5 +1,5 @@
 // Dynamic client registration (RFC 7591): a chat app names itself and the addresses it may be
-// sent back to. Open to anyone, so the redirect list is the guard and each address is limited.
+// sent back to. Open to anyone, so the redirect list is the guard, and registrations are limited per address and in total.
 import { hashAddress } from "@/lib/monsoon/accounts/crypto";
 import { beginAttempt, failuresSince, settleAttempt, withAccountsDb } from "@/lib/monsoon/accounts/store";
 import { readJson } from "@/lib/monsoon/body";
@@ -16,6 +16,8 @@ const MAX_NAME = 100;
 const MAX_REDIRECTS = 5;
 const MAX_URI = 500;
 const PER_HOUR = 20;
+// From all addresses together: a caller with many addresses cannot fill the table.
+const PER_HOUR_ALL = 200;
 const HOUR_MS = 60 * 60 * 1000;
 // Counted in sign_in_attempts under a code no company can have (a company code has no colon).
 const ATTEMPT_CODE = "connector:register";
@@ -43,7 +45,7 @@ async function underLimit(addressHash: string): Promise<boolean> {
   return withAccountsDb(async (db) => {
     const id = await beginAttempt(db, { code: ATTEMPT_CODE, addressHash });
     const recent = await failuresSince(db, ATTEMPT_CODE, addressHash, Date.now() - HOUR_MS);
-    if (recent.pair <= PER_HOUR) return true;
+    if (recent.pair <= PER_HOUR && recent.code <= PER_HOUR_ALL) return true;
     // A refusal is kept as a record but not counted.
     await settleAttempt(db, id, null);
     return false;

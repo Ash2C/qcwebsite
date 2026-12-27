@@ -20,6 +20,7 @@ vi.mock("@/lib/monsoon/connector/store", async (original) => {
 
 const accounts = makeAccountsTestDb();
 const crm = makeTestDb("mcp");
+const otherCrm = makeTestDb("mcpother");
 const REDIRECT = "https://claude.ai/api/mcp/auth_callback";
 const TOKEN = "live-access-token";
 const LIMIT = "Too many requests. Try again shortly.";
@@ -224,6 +225,38 @@ describe.skipIf(!accounts.available)("POST /api/mcp", { timeout: 20_000 }, () =>
     const out = await Promise.all(Array.from({ length: 6 }, () => call("find_contacts", { query: "Sam" })));
     expect(out.filter((o) => o.text === LIMIT)).toHaveLength(4);
     expect(await activity()).toHaveLength(60);
+  });
+
+  it("one customer's token reaches that customer's CRM only, though both have a pipeline key main", async () => {
+    await otherCrm.reset();
+    const theirs = randomUUID();
+    const other = await otherCrm.connect();
+    try {
+      const org = randomUUID();
+      const person = randomUUID();
+      await other.query("INSERT INTO orgs (id, name, name_key, source) VALUES ($1, 'Borealis', 'borealis', 'test')", [org]);
+      await other.query("INSERT INTO people (id, org_id, name, name_key, source) VALUES ($1, $2, 'Sam Berg', 'sam berg', 'test')", [person, org]);
+      await other.query("INSERT INTO members (id, person_id, role, stage, source) VALUES ($1, $2, 'investor', 'contacted', 'test')", [theirs, person]);
+    } finally {
+      await other.end();
+    }
+    const beta = (await client.query("INSERT INTO customers (code, name) VALUES ('beta-co', 'Beta') RETURNING id")).rows[0].id;
+    const main = (
+      await client.query(
+        "INSERT INTO pipelines (customer_id, key, label, default_role) VALUES ($1, 'main', 'Main', 'investor') RETURNING id",
+        [beta],
+      )
+    ).rows[0].id;
+    await client.query("UPDATE pipelines SET db_url_enc = $1 WHERE id = $2", [encryptSecret(otherCrm.url(), beta, `pipeline:${main}`), main]);
+
+    const found = await call("find_contacts", { query: "Sam", pipeline: "main" });
+    expect(found.isError).toBe(false);
+    expect(found.text).toContain("Sam Ortiz");
+    expect(found.text).not.toContain("Sam Berg");
+    const reached = await call("get_contact", { member_id: theirs, pipeline: "main" });
+    expect(reached.isError).toBe(true);
+    expect(reached.text).toContain("No such contact.");
+    expect(reached.text).not.toContain("Berg");
   });
 
   it("when the call cannot be counted the tool is not run", async () => {

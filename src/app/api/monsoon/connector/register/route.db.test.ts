@@ -127,6 +127,19 @@ describe.skipIf(!db.available)("POST /api/monsoon/connector/register", { timeout
     expect((await POST(post(body))).status).toBe(201);
   });
 
+  it("allows 200 registrations an hour from all addresses together", async () => {
+    await client.query(
+      `INSERT INTO sign_in_attempts (code, address_hash, ok)
+       SELECT 'connector:register', 'elsewhere-' || n, false FROM generate_series(1, 199) n`,
+    );
+    const body = { redirect_uris: [REDIRECT] };
+    expect((await POST(post(body))).status).toBe(201);
+    const over = await POST(post(body, "198.51.100.1"));
+    expect(over.status).toBe(429);
+    expect(await over.json()).toEqual({ error: "too_many_requests" });
+    expect(await clients()).toBe(1);
+  });
+
   it("answers server_error and logs no message when the database cannot be reached", async () => {
     vi.stubEnv("MONSOON_ACCOUNTS_DATABASE_URL", "postgresql://u:p@127.0.0.1:1/x");
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);

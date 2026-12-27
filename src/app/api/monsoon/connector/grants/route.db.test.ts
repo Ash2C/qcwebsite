@@ -97,6 +97,16 @@ describe.skipIf(!db.available)("/api/monsoon/connector/grants", { timeout: 20_00
     });
   });
 
+  it("GET leaves out an app connected before the person was suspended and resumed", async () => {
+    await connect(ann, "a");
+    // Suspending ends the person's sessions; resuming does not bring the old number back.
+    await client.query("UPDATE people SET session_no = 2 WHERE id = $1", [ann]);
+    const session = signSession({ customerId: cid, personId: ann, sessionNo: 2 });
+    const res = await GET(new Request(URL_, { headers: { cookie: `monsoon_session=${session}` } }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).apps).toEqual([]);
+  });
+
   it("DELETE revokes it and the access token stops resolving", async () => {
     const id = await connect(ann, "a");
     expect(await grantForAccess("access-a")).not.toBeNull();

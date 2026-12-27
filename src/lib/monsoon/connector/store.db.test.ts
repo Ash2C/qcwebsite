@@ -224,6 +224,23 @@ describe.skipIf(!db.available)("connector store", () => {
     expect(await grantForAccess("a3")).toBeNull();
   });
 
+  it("rotate refuses and revokes a grant made before the person's sessions were ended", async () => {
+    await connected("1");
+    await connected("2", bob);
+    await client.query("UPDATE people SET session_no = session_no + 1 WHERE id = $1", [ann]);
+    expect(await rotate("r-1", { accessHash: "a9", refreshHash: "r9" })).toBeNull();
+    const revoked = await client.query("SELECT revoked_at IS NOT NULL AS revoked FROM connector_grants WHERE person_id = $1", [ann]);
+    expect(revoked.rows).toEqual([{ revoked: true }]);
+    expect((await client.query("SELECT count(*)::int AS n FROM connector_old_refresh")).rows[0].n).toBe(0);
+    expect(await rotate("r-2", { accessHash: "a8", refreshHash: "r8" })).toEqual({ clientId: app });
+  });
+
+  it("listGrants leaves out a grant made before the person's sessions were ended", async () => {
+    await connected("1");
+    await client.query("UPDATE people SET session_no = session_no + 1 WHERE id = $1", [ann]);
+    expect(await listGrants(ann)).toEqual([]);
+  });
+
   it("a new grant for the same person and client revokes the earlier one", async () => {
     const other = (await registerClient("ChatGPT", [REDIRECT])).id;
     await connected("1");

@@ -134,6 +134,15 @@ describe.skipIf(!db.available)("POST /api/monsoon/connector/token", { timeout: 2
     await refused(await refresh(second.refresh_token));
   });
 
+  it("refuses a refresh after the person's sessions were ended, and revokes the grant", async () => {
+    const first = await tokens(await exchange());
+    await client.query("UPDATE people SET session_no = session_no + 1 WHERE id = $1", [ann]);
+    await refused(await refresh(first.refresh_token));
+    const rows = await client.query("SELECT revoked_at IS NOT NULL AS revoked FROM connector_grants");
+    expect(rows.rows).toEqual([{ revoked: true }]);
+    expect(await resolves(first.access_token)).toBe(false);
+  });
+
   it("refuses an unknown refresh token", async () => {
     await refused(await refresh(newSecret()));
   });

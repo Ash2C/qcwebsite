@@ -161,8 +161,20 @@ export async function redeemCode(
   return null;
 }
 
-/** Swaps a refresh token for new tokens. "reused": an already swapped token came back, so the grant is revoked. */
+/**
+ * Swaps a refresh token for new tokens. "reused": an already swapped token came back, so the grant is
+ * revoked. Null also for a grant made before the person's sessions were ended (a suspension, a passcode
+ * reset) or whose person is gone, and that grant is revoked.
+ */
 export async function rotate(refreshHash: string, next: TokenHashes): Promise<{ clientId: string } | "reused" | null> {
+  // First, so that the statement below never moves such a grant on: access would refuse its tokens,
+  // and the app would refresh again, for ever.
+  await query(
+    `UPDATE connector_grants g SET revoked_at = now()
+      WHERE g.refresh_hash = $1 AND g.revoked_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM people p WHERE p.id = g.person_id AND p.session_no = g.session_no)`,
+    [refreshHash],
+  );
   // One statement, as in redeemCode: only one of two requests at once can move the grant on.
   const moved = await query(
     `WITH moved AS (
@@ -198,11 +210,15 @@ export async function touchGrant(id: string): Promise<void> {
   await query("UPDATE connector_grants SET last_used_at = now() WHERE id = $1", [id]);
 }
 
-/** The person's connections: grants that are not revoked and have tokens, newest first. */
+/**
+ * The person's connections: grants that are not revoked, have tokens and were made since the person's
+ * sessions were last ended, newest first.
+ */
 export async function listGrants(personId: string): Promise<Grant[]> {
   if (!isId(personId)) return [];
   const r = await query(
-    `${GRANT_SQL} WHERE g.person_id = $1 AND g.revoked_at IS NULL AND g.refresh_hash IS NOT NULL
+    `${GRANT_SQL} JOIN people p ON p.id = g.person_id AND p.session_no = g.session_no
+      WHERE g.person_id = $1 AND g.revoked_at IS NULL AND g.refresh_hash IS NOT NULL
       ORDER BY g.created_at DESC, g.id`,
     [personId],
   );

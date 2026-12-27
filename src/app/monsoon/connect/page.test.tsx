@@ -42,7 +42,12 @@ beforeEach(() => {
   store.hasAccess.mockReset().mockResolvedValue(true);
   requireAccount.mockReset().mockResolvedValue({
     ok: true,
-    account: { person: { id: "p1" }, pipelines: [{ label: "Traxo" }, { label: "Zero One" }] },
+    account: { person: { id: "p1" }, pipelines: [
+        { label: "Traxo", connected: true },
+        { label: "Not set up", connected: false },
+        { label: "Zero One", connected: true },
+      ],
+    },
   });
 });
 afterEach(() => vi.unstubAllEnvs());
