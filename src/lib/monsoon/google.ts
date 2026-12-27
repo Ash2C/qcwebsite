@@ -22,6 +22,8 @@ const MIN_SECRET = 32;
 const STATE_PREFIX = "google-state:";
 const STATE_VERSION = "g1";
 const NO_LINK = "-";
+// In the link's place: the sign-in began on the connector's consent page.
+const CONNECT = "connect";
 const NONCE = /^[A-Za-z0-9_-]{43}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const GOOGLE_SUB = /^\d{1,64}$/;
@@ -36,7 +38,7 @@ const MAX_REPLY_CHARS = 100_000;
 
 /** Who is linking, and the session number they were signed in under when they started. */
 export type GoogleLink = { customerId: string; personId: string; sessionNo: number };
-export type GoogleState = { nonce: string; link?: GoogleLink };
+export type GoogleState = { nonce: string; link?: GoogleLink; connect?: true };
 export type GoogleIdentity = { ok: true; sub: string; email: string; name: string } | { ok: false };
 
 function secret(): string {
@@ -94,11 +96,11 @@ function stateHmac(payload: string): string {
   return createHmac("sha256", secret()).update(STATE_PREFIX + payload).digest("hex");
 }
 
-/** `g1.<nonce>.<expiry>.<customer~person~session number or ->.<hmac>`; good for ten minutes. Throws on a malformed payload. */
+/** `g1.<nonce>.<expiry>.<customer~person~session number, "connect" or ->.<hmac>`; good for ten minutes. Throws on a malformed payload. */
 export function signState(payload: GoogleState, nowMs: number = Date.now()): string {
   if (secret().length < MIN_SECRET) throw new Error("Monsoon is not configured");
   if (!NONCE.test(payload.nonce)) throw new Error("malformed nonce");
-  let link = NO_LINK;
+  let link = payload.connect ? CONNECT : NO_LINK;
   if (payload.link) {
     const { customerId, personId, sessionNo } = payload.link;
     if (!UUID.test(customerId) || !UUID.test(personId)) throw new Error("malformed link");
@@ -125,6 +127,7 @@ export function verifyState(state: string | null | undefined, nowMs: number = Da
     const left = Number(expiry) * 1000 - nowMs;
     if (left <= 0 || left > GOOGLE_STATE_SECONDS * 1000) return null;
     if (link === NO_LINK) return { nonce };
+    if (link === CONNECT) return { nonce, connect: true };
     const ids = link.split("~");
     if (ids.length !== 3 || !UUID.test(ids[0]) || !UUID.test(ids[1]) || !SESSION_NO.test(ids[2])) return null;
     const sessionNo = Number(ids[2]);

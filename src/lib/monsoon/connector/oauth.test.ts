@@ -80,6 +80,11 @@ describe("pending request", () => {
     }
   });
 
+  it("allows a signer whose clock is up to 30 seconds ahead", () => {
+    expect(verifyPending(signPending(PENDING, T + 30_000), T)).toEqual(PENDING);
+    expect(verifyPending(signPending(PENDING, T + 32_000), T)).toBeNull();
+  });
+
   it("refuses a missing value and one signed with a different secret", () => {
     expect(verifyPending(undefined, T)).toBeNull();
     expect(verifyPending("", T)).toBeNull();

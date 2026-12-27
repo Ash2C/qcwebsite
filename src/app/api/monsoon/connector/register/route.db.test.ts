@@ -67,6 +67,12 @@ describe.skipIf(!db.available)("POST /api/monsoon/connector/register", { timeout
     expect((await res.json()).client_name).toBe("a" + "b".repeat(99));
   });
 
+  it("strips invisible format characters from the name", async () => {
+    // A right-to-left override, a zero-width space and joiner, an isolate and a byte-order mark.
+    const res = await POST(post({ client_name: "\u202eCla\u200bu\u200dde\u2066\ufeff", redirect_uris: [REDIRECT] }));
+    expect((await res.json()).client_name).toBe("Claude");
+  });
+
   it("register refuses https://evil.example/cb", async () => {
     const res = await POST(post({ redirect_uris: ["https://evil.example/cb"] }));
     expect(res.status).toBe(400);

@@ -29,9 +29,12 @@ function allowedRedirects(value: unknown): value is string[] {
   );
 }
 
-/** The name is shown to the person at consent: no control characters (Postgres also refuses NUL). */
+/**
+ * The name is shown to the person at consent: no control characters (Postgres also refuses NUL) and
+ * no invisible format characters (bidi overrides, zero-width), which could disguise it.
+ */
 function clientName(value: unknown): string {
-  const name = typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim() : "";
+  const name = typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f-\u009f\p{Cf}]/gu, "").trim() : "";
   return name.slice(0, MAX_NAME) || "Chat app";
 }
 

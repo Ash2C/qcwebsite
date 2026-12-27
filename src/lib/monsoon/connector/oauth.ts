@@ -11,6 +11,8 @@ const MIN_SECRET = 32;
 const PENDING_PREFIX = "connect.v1.";
 const MAX_STATE = 2000;
 const MAX_PENDING = 20_000;
+// Another server instance may have signed it, with a clock slightly ahead of this one.
+const SKEW_MS = 30_000;
 const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
 const MAX_ZONE = 64;
 
@@ -64,7 +66,7 @@ export function verifyPending(value: string | undefined, nowMs: number = Date.no
       expiry: number;
     };
     const left = expiry * 1000 - nowMs;
-    if (!(left > 0 && left <= PENDING_SECONDS * 1000)) return null;
+    if (!(left > 0 && left <= PENDING_SECONDS * 1000 + SKEW_MS)) return null;
     return pending;
   } catch {
     return null;

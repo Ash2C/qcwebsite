@@ -92,6 +92,14 @@ describe("the signed state", () => {
     expect(signState({ nonce }, NOW)).toMatch(/^[A-Za-z0-9._~-]+$/);
   });
 
+  it("round-trips the connect mark, which cannot be added to a signed state", () => {
+    const nonce = newNonce();
+    const marked = signState({ nonce, connect: true }, NOW);
+    expect(verifyState(marked, NOW)).toEqual({ nonce, connect: true });
+    const plain = signState({ nonce }, NOW).split(".");
+    expect(verifyState([plain[0], plain[1], plain[2], marked.split(".")[3], plain[4]].join("."), NOW)).toBeNull();
+  });
+
   it("lasts ten minutes and no longer", () => {
     expect(GOOGLE_STATE_SECONDS).toBe(600);
     const state = signState({ nonce: newNonce() }, NOW);

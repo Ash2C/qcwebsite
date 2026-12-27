@@ -133,6 +133,17 @@ describe("GET /api/monsoon/google/start", () => {
     }
   });
 
+  it("connect=1 marks the state, and nothing else does", async () => {
+    const stateOf = async (request: Request) => verifyState(new URL((await GET(request)).headers.get("location") ?? "").searchParams.get("state"));
+    expect((await stateOf(get("?connect=1")))?.connect).toBe(true);
+    for (const q of ["", "?connect=0", "?connect=true"]) expect((await stateOf(get(q)))?.connect).toBeUndefined();
+    // A link keeps its own meaning.
+    signInAs(fakeAccount());
+    const linked = await stateOf(signedIn("?link=1&connect=1"));
+    expect(linked?.link).toBeDefined();
+    expect(linked?.connect).toBeUndefined();
+  });
+
   it("only link=1 exactly asks for a link", async () => {
     signInAs(fakeAccount());
     for (const q of ["?link=0", "?link=true", "?link=", "?LINK=1"]) {
