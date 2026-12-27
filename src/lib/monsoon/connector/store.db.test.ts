@@ -13,6 +13,7 @@ import {
   recordCall,
   redeemCode,
   registerClient,
+  reserveCall,
   revokeGrant,
   rotate,
   setAccess,
@@ -319,5 +320,47 @@ describe.skipIf(!db.available)("connector store", () => {
     expect(await callsSince(ann, 60)).toBe(2);
     expect(await callsSince(ann, 86_400)).toBe(3);
     expect(await callsSince("not-a-uuid", 60)).toBe(0);
+  });
+
+  const reserve = (personId = ann) =>
+    reserveCall({ customerId: cid, personId, pipelineKey: "main", tool: "find_contacts", app: "Claude" });
+  const earlier = (n: number, ago: string) =>
+    client.query(
+      `INSERT INTO activity (customer_id, person_id, action, at)
+       SELECT $1, $2, 'connector', now() - $3::interval FROM generate_series(1, $4)`,
+      [cid, ann, ago, n],
+    );
+  const rows = async () => (await client.query("SELECT count(*)::int AS n FROM activity")).rows[0].n;
+
+  it("reserveCall under the limit writes one connector row and says yes", async () => {
+    await earlier(59, "1 second");
+    await earlier(5, "2 minutes");
+    expect(await reserve()).toBe(true);
+    const r = await client.query("SELECT customer_id, person_id, pipeline_key, action, tool, app FROM activity WHERE tool IS NOT NULL");
+    expect(r.rows).toEqual([
+      { customer_id: cid, person_id: ann, pipeline_key: "main", action: "connector", tool: "find_contacts", app: "Claude" },
+    ]);
+  });
+
+  it("reserveCall at 60 in the last minute refuses and writes nothing, for that person only", async () => {
+    await earlier(60, "1 second");
+    expect(await reserve()).toBe(false);
+    expect(await rows()).toBe(60);
+    expect(await reserve(bob)).toBe(true);
+  });
+
+  it("reserveCall at 2,000 in 24 hours refuses and writes nothing", async () => {
+    await earlier(1999, "1 hour");
+    await earlier(5, "25 hours");
+    expect(await reserve()).toBe(true);
+    expect(await reserve()).toBe(false);
+    expect(await rows()).toBe(2005);
+  });
+
+  it("reserveCall at once never passes the limit", async () => {
+    await earlier(57, "1 second");
+    const out = await Promise.all(Array.from({ length: 8 }, () => reserve()));
+    expect(out.filter(Boolean)).toHaveLength(3);
+    expect(await rows()).toBe(60);
   });
 });

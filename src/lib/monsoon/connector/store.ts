@@ -2,7 +2,7 @@
 // grants and codes, and the call log. Takes and keeps token and code hashes only, never the values.
 import type { Client } from "pg";
 import { withAccountsDb, withAccountsQuick } from "../accounts/store";
-import { ACCESS_SECONDS, CODE_SECONDS } from "./config";
+import { ACCESS_SECONDS, CODE_SECONDS, PER_DAY, PER_MINUTE } from "./config";
 
 export type Grant = {
   id: string;
@@ -239,6 +239,38 @@ export async function recordCall(a: {
   } catch (err) {
     console.error(`monsoon: recordCall failed (${err instanceof Error ? err.constructor.name : "Error"})`);
   }
+}
+
+/**
+ * Counts and records one tool call: writes its 'connector' row only while the person is under both
+ * limits, and says whether it did. Never the call's arguments. Throws when the database fails.
+ */
+export async function reserveCall(a: {
+  customerId: string;
+  personId: string;
+  pipelineKey: string | null;
+  tool: string;
+  app: string;
+}): Promise<boolean> {
+  let written = false;
+  await withAccountsDb((db) =>
+    inTransaction(db, async () => {
+      // Held before the count, so calls made at once are counted one after another. Its own name, so
+      // that it does not wait on the person's other locks.
+      await db.query("SELECT pg_advisory_xact_lock(hashtextextended('connector_call:' || $1::text, 0))", [a.personId]);
+      const r = await db.query(
+        `INSERT INTO activity (customer_id, person_id, pipeline_key, action, tool, app)
+         SELECT $1, $2, $3, 'connector', $4, $5
+          WHERE (SELECT count(*) FROM activity
+                  WHERE person_id = $2 AND action = 'connector' AND at > now() - interval '60 seconds') < $6
+            AND (SELECT count(*) FROM activity
+                  WHERE person_id = $2 AND action = 'connector' AND at > now() - interval '24 hours') < $7`,
+        [a.customerId, a.personId, a.pipelineKey, a.tool, a.app, PER_MINUTE, PER_DAY],
+      );
+      written = r.rowCount === 1;
+    }),
+  );
+  return written;
 }
 
 /** The person's tool calls in the last `seconds` seconds. */
