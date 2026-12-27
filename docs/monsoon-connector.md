@@ -40,9 +40,9 @@ Neither app has been tried against the live site yet.
 
 ## Switching off
 
-- One person: `npm run monsoon:admin connector off <code> <owner-key>`. Their connections end at once and they have to connect again if switched back on.
+- One person: `npm run monsoon:admin connector off <code> <owner-key>`. Their connections end at once and they have to connect again if switched back on. It prints the person, the company and how many apps it disconnected.
 - Everyone: remove `MONSOON_CONNECTOR` and redeploy. Every connector address then answers 404. Existing connections are kept and work again if it is switched back on.
-- Resetting a person's passcode or suspending a person ends their connections. Suspending a company stops its connections while it is suspended.
+- Resetting a person's passcode, or `forget` for a company, also switches access off, so run `connector on` again if they should have it. Suspending a person ends their connections. Suspending a company stops its connections while it is suspended.
 
 ## Limits
 

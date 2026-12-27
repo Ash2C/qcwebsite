@@ -1398,8 +1398,8 @@ describe.skipIf(!db.available)("monsoon admin", () => {
   describe("connector", () => {
     let ann: { id: string; customer_id: string; session_no: number };
 
-    /** A live grant for Ann, as the consent page and token exchange would leave it. */
-    const grant = async (app: string, lastUsed: string | null = null): Promise<void> => {
+    /** A live grant, for Ann unless another person is named, as the consent page and token exchange would leave it. */
+    const grant = async (app: string, lastUsed: string | null = null, who = ann): Promise<void> => {
       const c = await client.query(
         "INSERT INTO connector_clients (id, name, redirect_uris) VALUES (gen_random_uuid(), $1, '{}') RETURNING id",
         [app],
@@ -1407,7 +1407,7 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       await client.query(
         `INSERT INTO connector_grants (id, customer_id, person_id, client_id, session_no, access_hash, refresh_hash, last_used_at)
          VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7)`,
-        [ann.customer_id, ann.id, c.rows[0].id, ann.session_no, `ah-secret-${app}`, `rh-secret-${app}`, lastUsed],
+        [who.customer_id, who.id, c.rows[0].id, who.session_no, `ah-secret-${app}`, `rh-secret-${app}`, lastUsed],
       );
     };
     const revoked = async () =>
@@ -1427,7 +1427,7 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       expect(await run(["connector", "list", "acme"])).toBe(0);
       expect(text()).toBe("No one in acme has the connector.");
       expect(await run(["connector", "on", "acme", "AN"])).toBe(0);
-      expect(text()).toBe("Connector on for AN.");
+      expect(text()).toBe("Connector on for Ann (AN) at Acme (acme).");
       expect(await run(["connector", "list", "acme"])).toBe(0);
       expect(text()).toBe("AN | Ann | no apps connected");
     });
@@ -1447,10 +1447,10 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       ]);
     });
 
-    it("a grant that a passcode reset has ended is not listed or counted", async () => {
+    it("a grant that a suspension has ended is not listed or counted", async () => {
       await run(["connector", "on", "acme", "AN"]);
       await grant("Claude");
-      await run(["person", "reset", "acme", "AN"]);
+      await run(["person", "suspend", "acme", "AN"]);
       await run(["connector", "list", "acme"]);
       expect(text()).toBe("AN | Ann | no apps connected");
       await run(["status"]);
@@ -1472,11 +1472,94 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       await run(["connector", "on", "acme", "AN"]);
       await grant("Claude");
       expect(await run(["connector", "off", "acme", "AN"])).toBe(0);
-      expect(text()).toBe("Connector off for AN.");
+      expect(text()).toBe("Connector off for Ann (AN) at Acme (acme); apps disconnected: 1.");
       expect(await revoked()).toBe(1);
       expect((await client.query("SELECT enabled FROM connector_access")).rows).toEqual([{ enabled: false }]);
       await run(["connector", "list", "acme"]);
       expect(text()).toBe("No one in acme has the connector.");
+    });
+
+    it("off says when access was already off, whether it was never given or already taken away", async () => {
+      const already = "Connector was already off for Ann (AN) at Acme (acme).";
+      expect(await run(["connector", "off", "acme", "AN"])).toBe(0);
+      expect(text()).toBe(already);
+      await run(["connector", "on", "acme", "AN"]);
+      await run(["connector", "off", "acme", "AN"]);
+      expect(text()).toBe("Connector off for Ann (AN) at Acme (acme); apps disconnected: 0.");
+      await run(["connector", "off", "acme", "AN"]);
+      expect(text()).toBe(already);
+    });
+
+    /** A second customer with its own AN. */
+    const otherAnn = async (): Promise<typeof ann> => {
+      await run(["customer", "add", "other", "Other"]);
+      await run(["person", "add", "other", "Anya", "AN"]);
+      return (await client.query("SELECT id, customer_id, session_no FROM people WHERE display_name = 'Anya'")).rows[0];
+    };
+    const state = async (who: typeof ann) => ({
+      access: (await client.query("SELECT enabled FROM connector_access WHERE person_id = $1", [who.id])).rows,
+      live: (await client.query("SELECT count(*)::int AS n FROM connector_grants WHERE person_id = $1 AND revoked_at IS NULL", [who.id]))
+        .rows[0].n,
+    });
+
+    it("the same owner key in another customer is left alone by on, off and list", async () => {
+      const anya = await otherAnn();
+      // Both directions, so that a lookup that ignored the company could not pass by picking the right row.
+      for (const [code, mine, theirs, line] of [
+        ["acme", ann, anya, "AN | Ann | no apps connected"],
+        ["other", anya, ann, "AN | Anya | no apps connected"],
+      ] as const) {
+        await run(["connector", "on", code, "AN"]);
+        expect(await state(mine)).toMatchObject({ access: [{ enabled: true }] });
+        await run(["connector", "list", code]);
+        expect(lines, code).toContain(line);
+        expect(lines, code).toHaveLength(1);
+        await client.query("UPDATE connector_access SET enabled = false");
+        expect((await state(theirs)).access.every((a: { enabled: boolean }) => !a.enabled)).toBe(true);
+      }
+      await run(["connector", "on", "acme", "AN"]);
+      await run(["connector", "on", "other", "AN"]);
+      await grant("Claude");
+      await grant("ChatGPT", null, anya);
+      await run(["connector", "list", "acme"]);
+      expect(lines).toEqual(["AN | Ann | Claude | never used"]);
+      await run(["connector", "off", "acme", "AN"]);
+      expect(await state(ann)).toEqual({ access: [{ enabled: false }], live: 0 });
+      expect(await state(anya)).toEqual({ access: [{ enabled: true }], live: 1 });
+      await run(["connector", "on", "acme", "AN"]);
+      await grant("Claude again");
+      await run(["connector", "off", "other", "AN"]);
+      expect(await state(anya)).toEqual({ access: [{ enabled: false }], live: 0 });
+      expect(await state(ann)).toEqual({ access: [{ enabled: true }], live: 1 });
+    });
+
+    it("person reset switches access off and revokes the person's grant, and nobody else's", async () => {
+      const anya = await otherAnn();
+      await run(["connector", "on", "acme", "AN"]);
+      await run(["connector", "on", "other", "AN"]);
+      await grant("Claude");
+      await grant("ChatGPT", null, anya);
+      expect(await run(["person", "reset", "acme", "AN"])).toBe(0);
+      expect(await state(ann)).toEqual({ access: [{ enabled: false }], live: 0 });
+      expect(await state(anya)).toEqual({ access: [{ enabled: true }], live: 1 });
+    });
+
+    it("forget switches access off and revokes grants for that customer's people only", async () => {
+      const anya = await otherAnn();
+      const bob = (await client.query("SELECT id, customer_id, session_no FROM people WHERE owner_key = 'BO'")).rows[0];
+      await run(["connector", "on", "acme", "AN"]);
+      await run(["connector", "on", "acme", "BO"]);
+      await run(["connector", "on", "other", "AN"]);
+      await grant("Claude");
+      await grant("Claude for Bob", null, bob);
+      await grant("ChatGPT", null, anya);
+      expect(await run(["forget", "acme"])).toBe(0);
+      expect(lines).toContain("Connector access switched off: 2.");
+      expect(await state(ann)).toEqual({ access: [{ enabled: false }], live: 0 });
+      expect(await state(bob)).toEqual({ access: [{ enabled: false }], live: 0 });
+      expect(await state(anya)).toEqual({ access: [{ enabled: true }], live: 1 });
+      await run(["forget", "acme"]);
+      expect(lines).toContain("Connector access switched off: 0.");
     });
 
     it("an unknown person exits 1 and changes nothing", async () => {
