@@ -95,11 +95,15 @@ export default function TodoCard({
   children?: ReactNode;
 }) {
   const [later, setLater] = useState(false);
+  // The day in Later's date box, saved only by its own button: an iPhone fills an empty box with
+  // today, and reports it as a change, the moment the calendar opens.
+  const [picked, setPicked] = useState("");
   const today = localToday();
   const layer = useRef<HTMLDivElement>(null);
   // The layer scrolls on its own (a very long to-do): a swipe down goes back only from its top.
   const swipe = useSwipe({ onLeft: onNext, onRight: onPrev, onDown: onBack, atTop: () => (layer.current?.scrollTop ?? 0) <= 0 });
   const overdue = bucketOf(todo.dueDate, today) === "overdue";
+  const canMove = /^\d{4}-\d{2}-\d{2}$/.test(picked) && picked > today;
   const moved = movedWords(todo.movedCount);
   const c = todo.contact;
   const who = c ? (c.company ? `${c.name} · ${c.company}` : c.name) : null;
@@ -178,10 +182,8 @@ export default function TodoCard({
                     aria-label="Pick a date"
                     min={addDays(today, 1)}
                     disabled={disabled}
-                    onChange={(e) => {
-                      const day = e.target.value;
-                      if (/^\d{4}-\d{2}-\d{2}$/.test(day)) onLater(day, formatDay(day));
-                    }}
+                    value={picked}
+                    onChange={(e) => setPicked(e.target.value)}
                     className="min-h-[44px] min-w-0 bg-transparent text-[16px] text-neutral-900 focus:outline-none dark:text-white dark:[color-scheme:dark]"
                   />
                 </label>
@@ -204,9 +206,30 @@ export default function TodoCard({
             <div className="flex min-h-[48px] items-center justify-between gap-2">
               <div className="-ml-3 flex gap-1">
                 {later ? (
-                  <button type="button" className={quiet} onClick={() => setLater(false)}>
-                    Cancel
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className={quiet}
+                      onClick={() => {
+                        setLater(false);
+                        setPicked("");
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    {/* In this row, so the date box does not move under its open calendar. iPhones ignore `min`. */}
+                    {canMove ? (
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => onLater(picked, formatDay(picked))}
+                        aria-label={`Move to ${formatDay(picked)}`}
+                        className={`${primaryButton} !min-h-[44px] !w-auto`}
+                      >
+                        Move
+                      </button>
+                    ) : null}
+                  </>
                 ) : (
                   <>
                     {offerHelp ? (

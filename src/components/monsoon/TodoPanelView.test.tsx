@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TodoPanel, { EMPTY_TODOS, doneThisWeek, grouped, type TodosState } from "./TodoPanel";
 import * as api from "./api";
 import type { Todo } from "./api";
-import { addDays, localToday } from "./todoDates";
+import { addDays, formatDay, localToday } from "./todoDates";
 
 vi.mock("./api", () => ({ loadTodos: vi.fn(), todoAction: vi.fn(), searchContacts: vi.fn(), todoHelp: vi.fn() }));
 const m = vi.mocked(api);
@@ -252,7 +252,19 @@ describe("to-dos as cards", () => {
     const day = addDays(TODAY, 20);
     m.todoAction.mockResolvedValueOnce(written({ ...t.late, dueDate: day }));
     await user.click(screen.getByRole("button", { name: "Later" }));
-    fireEvent.change(screen.getByLabelText("Pick a date"), { target: { value: day } });
+    const box = screen.getByLabelText("Pick a date");
+    // An iPhone fills an empty date box with today, and says so, the moment its calendar opens.
+    fireEvent.change(box, { target: { value: TODAY } });
+    expect(m.todoAction).not.toHaveBeenCalled();
+    expect(screen.getByRole("article", { name: "Chase the NDA" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Move to/ })).toBeNull();
+    // Browsing the days saves nothing either: only Move to does.
+    fireEvent.change(box, { target: { value: addDays(TODAY, 9) } });
+    fireEvent.change(box, { target: { value: day } });
+    expect(box).toHaveValue(day);
+    expect(m.todoAction).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: `Move to ${formatDay(day)}` }));
+    expect(m.todoAction).toHaveBeenCalledTimes(1);
     expect(m.todoAction).toHaveBeenCalledWith("traxo", { action: "edit", id: t.late.id, dueDate: day });
     expect(await screen.findByText(/^Moved to (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d/)).toBeInTheDocument();
   });
