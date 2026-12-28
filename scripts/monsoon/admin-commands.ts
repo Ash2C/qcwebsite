@@ -8,6 +8,7 @@ import type { ClientBase } from "pg";
 import { POOLER_HOST, PROJECT_REF } from "../../src/lib/monsoon/accounts/address";
 import { generatePasscode, hashPasscode, hashToken, newToken } from "../../src/lib/monsoon/accounts/crypto";
 import { ConsentError } from "./gmail-oauth";
+import { setAccess } from "../../src/lib/monsoon/connector/store";
 import { clearToken, findOwner } from "../../src/lib/monsoon/gmail/link";
 import { GMAIL_MAILBOXES, mailboxFor, oauthClientFor, type GmailMailbox } from "../../src/lib/monsoon/gmail/owner";
 import { CRM_LATEST_VERSION } from "../../src/lib/monsoon/accounts/crm-schema.generated";
@@ -55,6 +56,8 @@ const USAGE = [
   "  link <code>",
   "  script <code> <pipeline key> [--login-only]",
   "  status",
+  "  connector on|off <code> <OWNER>",
+  "  connector list <code>",
   "  ask-review",
   "  people <code>",
   "  suspend|resume <code>",
@@ -72,6 +75,13 @@ const GMAIL_LINK_MINUTES = 10;
 /** What `forget` leaves in place of the email and name on a sign-up request. */
 const FORGOTTEN = "forgotten";
 const NOT_CONNECTED = "The pipeline is not connected until host runs again successfully.";
+/**
+ * Joins a person `p` to the grants `g` that still work: not revoked, holding tokens, and made since the
+ * person's last passcode reset or suspension.
+ */
+const LIVE_GRANT = "g.person_id = p.id AND g.revoked_at IS NULL AND g.refresh_hash IS NOT NULL AND g.session_no = p.session_no";
+/** Names are typed by other people (an app at registration, a person at sign-up), so control characters are dropped. */
+const printable = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
 const CODE_RE = /^[a-z0-9-]{3,32}$/;
 const KEY_RE = /^[a-z0-9-]{2,32}$/;
 const OWNER_RE = /^[A-Z]{2,4}$/;
@@ -294,14 +304,14 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
         parseArgs(argv.slice(1));
         const t = await db.query("SELECT to_regclass('public.accounts_migrations') AS t");
         if (t.rows[0].t) {
-          const v = await db.query("SELECT 1 FROM accounts_migrations WHERE version = 9");
+          const v = await db.query("SELECT 1 FROM accounts_migrations WHERE version = 10");
           if (v.rowCount) {
-            out("Schema already applied (version 9).");
+            out("Schema already applied (version 10).");
             return 0;
           }
         }
         await db.query(readFile(join(process.cwd(), "src", "lib", "monsoon", "accounts", "schema.sql")));
-        out("Schema applied (version 9).");
+        out("Schema applied (version 10).");
         return 0;
       }
       case "customer": {
@@ -355,11 +365,21 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
           let r;
           if (sub === "reset") {
             const passcode = generatePasscode();
-            r = await db.query(
-              // A reset can hand the seat to someone else: their Granola connection and Google link do not go with it.
-              "UPDATE people SET passcode_hash = $3, session_no = session_no + 1, google_sub = NULL, granola_key_enc = NULL, granola_status = NULL, granola_checked_at = NULL, granola_key_set_at = NULL WHERE customer_id = $1 AND owner_key = $2 RETURNING id",
-              [c.id, owner, await hashPasscode(passcode)],
-            );
+            const hash = await hashPasscode(passcode);
+            await db.query("BEGIN");
+            try {
+              r = await db.query(
+                // A reset can hand the seat to someone else: their Granola connection and Google link do not go with it.
+                "UPDATE people SET passcode_hash = $3, session_no = session_no + 1, google_sub = NULL, granola_key_enc = NULL, granola_status = NULL, granola_checked_at = NULL, granola_key_set_at = NULL WHERE customer_id = $1 AND owner_key = $2 RETURNING id",
+                [c.id, owner, hash],
+              );
+              // Nor does the connector: only `connector on` gives it.
+              if (r.rowCount) await setAccess(r.rows[0].id, false, db);
+              await db.query("COMMIT");
+            } catch (err) {
+              await db.query("ROLLBACK").catch(() => undefined);
+              throw err;
+            }
             if (r.rowCount) {
               out(passcode);
               out("Send this passcode to the person now. It cannot be shown again.");
@@ -628,7 +648,14 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
               p.connected && p.connected_at ? `${p.key} connected ${p.connected_at.toISOString().slice(0, 10)}` : `${p.key} not connected`,
             )
             .join(", ");
-          out(`${c.code} | ${c.status} | ${c.people} people | ${pipes || "no pipelines"} | Claude key ${c.has_key ? "set" : "missing"} | key holder ${c.key_person ?? "none"}`);
+          const con = await db.query(
+            `SELECT count(DISTINCT p.id)::int AS people, count(g.id)::int AS apps
+               FROM connector_access a JOIN people p ON p.id = a.person_id
+               LEFT JOIN connector_grants g ON ${LIVE_GRANT}
+              WHERE p.customer_id = $1 AND a.enabled`,
+            [c.id],
+          );
+          out(`${c.code} | ${c.status} | ${c.people} people | ${pipes || "no pipelines"} | Claude key ${c.has_key ? "set" : "missing"} | key holder ${c.key_person ?? "none"} | connector: ${con.rows[0].people} people, ${con.rows[0].apps} apps`);
         }
         if (cs.rowCount === 0) out("No customers.");
         return 0;
@@ -749,6 +776,12 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
                 AND (granola_key_enc IS NOT NULL OR granola_status IS NOT NULL OR granola_checked_at IS NOT NULL OR granola_key_set_at IS NOT NULL)`,
             [c.id],
           );
+          // The connector goes off for each of them, which also ends their chat apps' grants.
+          const connector = await db.query(
+            "SELECT p.id, COALESCE(a.enabled, false) AS enabled FROM people p LEFT JOIN connector_access a ON a.person_id = p.id WHERE p.customer_id = $1",
+            [c.id],
+          );
+          for (const row of connector.rows as { id: string }[]) await setAccess(row.id, false, db);
           // Sign-up requests that became this customer, or whose Google id one of its people linked: the
           // email and name are blanked. The row, its Google id and its status stay, so the same Google
           // account cannot quietly ask again. Before the links below are cleared, while they still say whose they are.
@@ -774,6 +807,7 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
           }
           out(`People signed out: ${people.rowCount ?? 0}. Unused setup links expired: ${links.rowCount ?? 0}.`);
           out(`Granola keys cleared: ${granola.rowCount ?? 0}.`);
+          out(`Connector access switched off: ${(connector.rows as { enabled: boolean }[]).filter((p) => p.enabled).length}.`);
           out(`Google links cleared: ${google.rowCount ?? 0}.`);
           out(`Sign-up requests blanked: ${requests.rowCount ?? 0}.`);
           out(
@@ -783,6 +817,53 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
           await db.query("ROLLBACK").catch(() => undefined);
           throw err;
         }
+        return 0;
+      }
+      case "connector": {
+        // Who may connect a chat app (ChatGPT, Claude) to their CRM. Never selects a token or code hash.
+        if (sub !== "on" && sub !== "off" && sub !== "list") return usage(out);
+        const { pos } = parseArgs(argv.slice(2));
+        const wanted = sub === "list" ? 1 : 2;
+        need(pos, wanted);
+        if (pos.length > wanted) fail(`connector ${sub} takes a company code${sub === "list" ? " only" : " and an owner key"}`);
+        const c = await customer(pos[0]);
+        if (sub === "list") {
+          const r = await db.query(
+            `SELECT p.owner_key, p.display_name, k.name AS app, g.last_used_at
+               FROM connector_access a JOIN people p ON p.id = a.person_id
+               LEFT JOIN connector_grants g ON ${LIVE_GRANT}
+               LEFT JOIN connector_clients k ON k.id = g.client_id
+              WHERE p.customer_id = $1 AND a.enabled
+              ORDER BY p.owner_key, k.name, g.created_at`,
+            [c.id],
+          );
+          for (const row of r.rows as { owner_key: string; display_name: string; app: string | null; last_used_at: Date | null }[]) {
+            const app =
+              row.app === null
+                ? "no apps connected"
+                : `${printable(row.app)} | ${row.last_used_at ? `last used ${row.last_used_at.toISOString().slice(0, 10)}` : "never used"}`;
+            out(`${row.owner_key} | ${printable(row.display_name)} | ${app}`);
+          }
+          if (r.rowCount === 0) out(`No one in ${pos[0]} has the connector.`);
+          return 0;
+        }
+        const owner = checkOwner(pos[1]);
+        // Read before the change: the lines below say whom it touched and what it took away.
+        const found = await db.query(
+          `SELECT p.id, p.display_name, COALESCE(a.enabled, false) AS enabled, count(g.id)::int AS apps
+             FROM people p
+             LEFT JOIN connector_access a ON a.person_id = p.id
+             LEFT JOIN connector_grants g ON ${LIVE_GRANT}
+            WHERE p.customer_id = $1 AND p.owner_key = $2
+            GROUP BY p.id, p.display_name, a.enabled`,
+          [c.id, owner],
+        );
+        const person = found.rows[0] ?? fail(`no person ${owner} for ${pos[0]}`);
+        await setAccess(person.id, sub === "on", db);
+        const who = `${printable(person.display_name)} (${owner}) at ${printable(c.name)} (${pos[0]})`;
+        if (sub === "on") out(`Connector on for ${who}.`);
+        else if (!person.enabled && person.apps === 0) out(`Connector was already off for ${who}.`);
+        else out(`Connector off for ${who}; apps disconnected: ${person.apps}.`);
         return 0;
       }
       case "gmail": {

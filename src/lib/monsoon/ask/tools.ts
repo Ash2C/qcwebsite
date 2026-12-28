@@ -33,6 +33,7 @@ import {
   recentActivity,
   searchNotes,
   clip,
+  type ContactDetail,
   type MemberKind,
 } from "./queries";
 
@@ -72,6 +73,8 @@ export type ToolContext = {
   show?: boolean;
   /** The group switches, read once per request; absent on a CRM below schema version 3 (no groups). */
   switches?: GroupSwitches;
+  /** Set only for a call from the connector (a chat app outside Monsoon): text the Gmail job wrote is hidden. */
+  connector?: true;
   /** Set only for the Gmail owner with a link for this pipeline; without it the email tools do not exist. */
   gmail?: GmailAsk;
 };
@@ -478,11 +481,39 @@ function withOwner(rows: unknown[]): unknown[] {
   return rows.map((r) => (isObj(r) && !r.owner ? { ...r, owner: "unassigned" } : r));
 }
 
+/**
+ * The connector's get_contact, made to fit one result, which has no argument to narrow it with: the
+ * oldest timeline entries are left out first. Should the rest alone leave no room for the newest
+ * entry (long notes beside many people), the notes are shortened too.
+ */
+function fitContact(contact: ContactDetail): unknown {
+  const withNewest = (c: ContactDetail, n: number) =>
+    n < contact.timeline.length
+      ? { ...c, timeline: c.timeline.slice(0, n), timelineTruncated: true, timelineLeftOut: c.timelineTotal - n }
+      : c;
+  const fits = (c: ContactDetail, n: number) => JSON.stringify(withNewest(c, n)).length <= MAX_RESULT_CHARS;
+  let base = contact;
+  if (!fits(base, Math.min(1, base.timeline.length))) {
+    const short = (text: string | null) => clip(text, SHORT_NOTES);
+    base = {
+      ...base,
+      notes: short(base.notes),
+      person: base.person && { ...base.person, notes: short(base.person.notes) },
+      org: base.org && { ...base.org, notes: short(base.org.notes) },
+    };
+  }
+  let n = base.timeline.length;
+  while (n > 0 && !fits(base, n)) n -= 1;
+  return withNewest(base, n);
+}
+
 async function dispatch(ctx: ToolContext, name: string, a: Record<string, string | number>): Promise<ToolOutcome> {
   const { db, today } = ctx;
   const bind = { customer: ctx.customerId, estate: ctx.estate };
   // Statement timeout for this lookup: what is left of the request minus 3 seconds, at least 1 second.
-  const opts = ctx.remainingMs ? { timeoutMs: Math.max(1000, ctx.remainingMs() - 3000) } : undefined;
+  const timed = ctx.remainingMs ? { timeoutMs: Math.max(1000, ctx.remainingMs() - 3000) } : undefined;
+  // Every query below is given these, so none can show a connector the Gmail job's text.
+  const opts = ctx.connector ? { ...timed, hideGmail: true } : timed;
   const read = (result: unknown): ToolOutcome => ({ result, refs: extractRefs(result) });
   const target: Target = {
     ...(typeof a.member_id === "string" ? { memberId: a.member_id } : {}),
@@ -493,7 +524,13 @@ async function dispatch(ctx: ToolContext, name: string, a: Record<string, string
       return read(slim(await findContacts(db, a.query as string, opts)));
     case "get_contact": {
       const r = await getContact(db, a.member_id as string, today, opts);
-      return read(r ?? { error: "No such contact." });
+      if (!r) return read({ error: "No such contact." });
+      if (!ctx.connector) return read(r);
+      if (!ctx.todos) return read(fitContact(r));
+      const { open } = await listTodos(db, ctx.todos.viewer, today, { memberId: r.memberId, ...opts });
+      const openTodos = slim(open.slice(0, OPEN_ROWS).map((t) => ({ id: t.id, title: t.title, dueDate: t.dueDate, due: t.due })));
+      const rest = open.length - OPEN_ROWS;
+      return read(fitContact({ ...r, openTodos, ...(rest > 0 ? { openTodosNotShown: rest } : {}) } as ContactDetail));
     }
     case "get_person": {
       const r = await getPerson(db, a.person_id as string, opts);
@@ -617,15 +654,20 @@ async function dispatch(ctx: ToolContext, name: string, a: Record<string, string
 
 const TODO_ROWS = 50;
 const ADDED_ROWS = 25; // as many as the left pane can highlight
+// For the connector only: ticked-off to-dos in list_todos, open ones in get_contact, and how far
+// notes are cut when a contact would not fit otherwise.
+const DONE_ROWS = 20;
+const OPEN_ROWS = 20;
+const SHORT_NOTES = 2000;
 
 /** To-do rows for the model, `total` of them in all: added until the next would pass the budget, so the result always fits the loop's limit. */
-function todoRows(rows: Record<string, unknown>[], total: number): Record<string, unknown> {
+function todoRows(rows: Record<string, unknown>[], total: number, budget = TODO_BUDGET): Record<string, unknown> {
   const shown: unknown[] = [];
   let size = 0;
   for (const r of rows) {
     const row = slim(r);
     const chars = JSON.stringify(row).length + 1;
-    if (size + chars > TODO_BUDGET) break;
+    if (size + chars > budget) break;
     size += chars;
     shown.push(row);
   }
@@ -684,7 +726,7 @@ async function todoTool(ctx: ToolContext, viewer: Viewer, name: string, a: Recor
         memberId = found.member.memberId;
         if (found.member.about !== null && typeof target.personId === "string") aboutOnly = target.personId;
       }
-      const { open } = await listTodos(db, viewer, today, { ...(memberId ? { memberId } : {}), ...opts });
+      const { open, done } = await listTodos(db, viewer, today, { ...(memberId ? { memberId } : {}), ...opts });
       const rows = open.filter(
         (t) => (a.due === undefined || t.due === a.due) && (aboutOnly === undefined || t.contact?.aboutPersonId === aboutOnly),
       );
@@ -699,7 +741,17 @@ async function todoTool(ctx: ToolContext, viewer: Viewer, name: string, a: Recor
         ...(t.movedCount > 0 ? { movedCount: t.movedCount } : {}),
         ...(t.contact ? contactRow(t.contact) : {}),
       }));
-      return read(todoRows(list, rows.length));
+      if (!ctx.connector) return read(todoRows(list, rows.length));
+      // The day each was ticked off, on the user's own clock.
+      const dayOf = (at: string) => new Date(Date.parse(at) + (ctx.offsetMinutes ?? 0) * 60_000).toISOString().slice(0, 10);
+      const recentlyDone = slim(
+        done
+          .filter((t) => aboutOnly === undefined || t.contact?.aboutPersonId === aboutOnly)
+          .slice(0, DONE_ROWS)
+          .map((t) => ({ id: t.id, title: t.title, ...(t.closedAt ? { doneOn: dayOf(t.closedAt) } : {}) })),
+      );
+      // The ticked-off ones come out of the same budget, so together they still fit one result.
+      return read({ ...todoRows(list, rows.length, TODO_BUDGET - JSON.stringify(recentlyDone).length), recentlyDone });
     }
     case "list_added_todos": {
       const from = text("from_date");

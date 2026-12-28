@@ -4,7 +4,12 @@ import { describe, expect, it } from "vitest";
 import { ORG_DETAIL_COLUMNS, PERSON_DETAIL_COLUMNS, UPDATE_ORGS, UPDATE_PEOPLE } from "./details";
 
 const ROOT = join(__dirname, "..", "..");
-const SCAN = [join(ROOT, "lib", "monsoon"), join(ROOT, "app", "api", "monsoon")];
+const SCAN = [
+  join(ROOT, "lib", "monsoon"),
+  join(ROOT, "app", "api", "monsoon"),
+  join(ROOT, "app", "api", "mcp"),
+  join(ROOT, "app", ".well-known"),
+];
 const TESTING = join(ROOT, "lib", "monsoon", "testing") + sep;
 // The admin tool writes to the accounts database, so it is held to the same rule.
 const SCRIPT_FILES = ["admin.ts", "admin-commands.ts"].map((f) => join(ROOT, "..", "scripts", "monsoon", f));
@@ -323,6 +328,8 @@ describe("never delete", () => {
     expect(found).toContain("lib/monsoon/capture.ts");
     expect(found).toContain("lib/monsoon/accounts/store.ts");
     expect(found).toContain("app/api/monsoon/bootstrap/route.ts");
+    expect(found).toContain("app/api/mcp/route.ts");
+    expect(found.some((f) => f.startsWith("app/.well-known/"))).toBe(true);
     expect(found).toContain("../scripts/monsoon/admin.ts");
     expect(found).toContain("../scripts/monsoon/admin-commands.ts");
     for (const f of SCRIPT_FILES) expect(readFileSync(f, "utf8").length, f).toBeGreaterThan(0);

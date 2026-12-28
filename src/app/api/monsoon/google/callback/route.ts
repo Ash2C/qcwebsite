@@ -36,6 +36,7 @@ export const maxDuration = 30;
 // Every place this route can send the browser. Fixed strings: nothing from the request is added.
 const TARGETS = {
   app: "/monsoon",
+  connect: "/monsoon/connect",
   received: "/monsoon/request?status=received",
   waiting: "/monsoon/request?status=waiting",
   declined: "/monsoon/request?status=declined",
@@ -97,7 +98,7 @@ export async function GET(request: Request) {
       await recordActivity({ customerId: found.customer.id, personId: found.person.id, pipelineKey: null, action: "sign_in" });
       // A new client's free trial starts at their first sign-in (once only; never fails the sign-in).
       await startTrialClock(found.customer.id);
-      const response = page("app");
+      const response = page(state.connect ? "connect" : "app");
       setSessionCookie(response, { customerId: found.customer.id, personId: found.person.id, sessionNo: found.person.sessionNo });
       return response;
     }

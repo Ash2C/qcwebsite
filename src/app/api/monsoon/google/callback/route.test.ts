@@ -197,6 +197,27 @@ describe("GET /api/monsoon/google/callback", () => {
       expect(lib.linkGoogle).not.toHaveBeenCalled();
     });
 
+    it("state.connect sends a signed-in person to /monsoon/connect", async () => {
+      lib.findPersonByGoogleSub.mockResolvedValue(FOUND);
+      const nonce = newNonce();
+      const res = await GET(callback({ state: signState({ nonce, connect: true }), cookie: nonce }));
+      await expectPage(res, "/monsoon/connect");
+      expect(sessionCookie(res)).toBeDefined();
+    });
+
+    it("without it, to /monsoon as before", async () => {
+      lib.findPersonByGoogleSub.mockResolvedValue(FOUND);
+      await expectPage(await GET(callback()), "/monsoon");
+    });
+
+    it("state.connect changes nothing for someone who is not let in", async () => {
+      lib.findSignup.mockResolvedValue(signup("pending"));
+      const nonce = newNonce();
+      const res = await GET(callback({ state: signState({ nonce, connect: true }), cookie: nonce }));
+      await expectPage(res, "/monsoon/request?status=waiting");
+      expect(sessionCookie(res)).toBeUndefined();
+    });
+
     it("a suspended person, or a person of a suspended customer, is told it was not approved: no session, no request", async () => {
       // Not found as an active person, yet the Google id is on a person.
       lib.googleIdHeld.mockResolvedValue(true);

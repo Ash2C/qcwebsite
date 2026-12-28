@@ -40,28 +40,28 @@ describe.skipIf(!db.available)("monsoon admin", () => {
 
   it("migrate is idempotent", async () => {
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toContain("Schema already applied (version 9).");
-    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(9);
+    expect(text()).toContain("Schema already applied (version 10).");
+    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(10);
   });
 
-  it("migrate applies version 9 to an empty database and says so", async () => {
+  it("migrate applies version 10 to an empty database and says so", async () => {
     await client.query("DROP SCHEMA public CASCADE");
     await client.query("CREATE SCHEMA public");
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 9).");
+    expect(text()).toBe("Schema applied (version 10).");
     expect((await client.query("SELECT to_regclass('public.person_notes') AS t")).rows[0].t).not.toBeNull();
     expect((await client.query("SELECT to_regclass('public.gmail_link') AS t")).rows[0].t).not.toBeNull();
   });
 
-  it("migrate brings a version 3 database up to version 9", async () => {
+  it("migrate brings a version 3 database up to version 10", async () => {
     await client.query("DELETE FROM accounts_migrations WHERE version >= 4");
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 9).");
+    expect(text()).toBe("Schema applied (version 10).");
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema already applied (version 9).");
+    expect(text()).toBe("Schema already applied (version 10).");
   });
 
-  it("migrate brings a version 4 database up to version 9", async () => {
+  it("migrate brings a version 4 database up to version 10", async () => {
     // A database as the live one is today: version 4 applied, with no Granola columns, the version 4
     // action list, a profile activity row, and no version 5 marker.
     await run(["customer", "add", "acme", "Acme"]);
@@ -81,18 +81,18 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     await expect(granola()).rejects.toMatchObject({ code: "23514" });
 
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 9).");
-    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(9);
+    expect(text()).toBe("Schema applied (version 10).");
+    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(10);
     const p = await client.query("SELECT display_name, granola_key_enc, granola_status, granola_checked_at, granola_key_set_at FROM people");
     expect(p.rows).toEqual([
       { display_name: "Ann", granola_key_enc: null, granola_status: null, granola_checked_at: null, granola_key_set_at: null },
     ]);
     await granola();
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema already applied (version 9).");
+    expect(text()).toBe("Schema already applied (version 10).");
   });
 
-  it("migrate brings a version 5 database up to version 9, keeping people and their passcodes", async () => {
+  it("migrate brings a version 5 database up to version 10, keeping people and their passcodes", async () => {
     // A database as the live one is today: version 5, no signups table, passcodes required, no Google
     // id, no shared schema, and the version 5 action list.
     await run(["customer", "add", "acme", "Acme"]);
@@ -113,16 +113,16 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     await expect(approve()).rejects.toMatchObject({ code: "23514" });
 
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 9).");
+    expect(text()).toBe("Schema applied (version 10).");
     const p = await client.query("SELECT display_name, passcode_hash, google_sub FROM people");
     expect(p.rows).toEqual([{ display_name: "Ann", passcode_hash: before, google_sub: null }]);
     expect((await client.query("SELECT to_regclass('public.signups') AS t")).rows[0].t).not.toBeNull();
     await approve();
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema already applied (version 9).");
+    expect(text()).toBe("Schema already applied (version 10).");
   });
 
-  it("migrate brings a version 8 database up to version 9 (the Gmail link), keeping its rows", async () => {
+  it("migrate brings a version 8 database up to version 10 (the Gmail link), keeping its rows", async () => {
     // A database as the live one is before Gmail: version 8, no gmail_link table, the version 8 action
     // list and setup link purposes, a speak activity row and an unused key link, and no version 9 marker.
     await run(["customer", "add", "acme", "Acme"]);
@@ -145,8 +145,8 @@ describe.skipIf(!db.available)("monsoon admin", () => {
          ADD CONSTRAINT setup_links_purpose_check CHECK (purpose IN ('connect', 'replace', 'host', 'key'))`,
     );
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 9).");
-    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(9);
+    expect(text()).toBe("Schema applied (version 10).");
+    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(10);
     expect((await client.query("SELECT to_regclass('public.gmail_link') AS t")).rows[0].t).not.toBeNull();
     expect((await client.query("SELECT count(*)::int AS n FROM activity WHERE action = 'speak'")).rows[0].n).toBe(1);
     expect((await client.query("SELECT count(*)::int AS n FROM setup_links WHERE token_hash = 'v8key'")).rows[0].n).toBe(1);
@@ -155,7 +155,7 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       "INSERT INTO setup_links (customer_id, token_hash, purpose, expires_at) SELECT id, 'v9gm', 'gmail', now() + interval '10 minutes' FROM customers",
     );
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema already applied (version 9).");
+    expect(text()).toBe("Schema already applied (version 10).");
   });
 
   it("reset gives a passcode to a person who signed up with Google and had none", async () => {
@@ -1392,6 +1392,197 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       expect(await upgrade(["acme", "main"], { MONSOON_SHARED_DB_ADMIN_URL: SHARED_URL })).toBe(1);
       expect(lines).toEqual(["Error: The stored schema is not this customer's."]);
       expect(connects).toHaveLength(0);
+    });
+  });
+
+  describe("connector", () => {
+    let ann: { id: string; customer_id: string; session_no: number };
+
+    /** A live grant, for Ann unless another person is named, as the consent page and token exchange would leave it. */
+    const grant = async (app: string, lastUsed: string | null = null, who = ann): Promise<void> => {
+      const c = await client.query(
+        "INSERT INTO connector_clients (id, name, redirect_uris) VALUES (gen_random_uuid(), $1, '{}') RETURNING id",
+        [app],
+      );
+      await client.query(
+        `INSERT INTO connector_grants (id, customer_id, person_id, client_id, session_no, access_hash, refresh_hash, last_used_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7)`,
+        [who.customer_id, who.id, c.rows[0].id, who.session_no, `ah-secret-${app}`, `rh-secret-${app}`, lastUsed],
+      );
+    };
+    const revoked = async () =>
+      (await client.query("SELECT count(*)::int AS n FROM connector_grants WHERE revoked_at IS NOT NULL")).rows[0].n;
+
+    beforeEach(async () => {
+      // The admin tool must use its own connection, never the app's accounts address.
+      vi.stubEnv("MONSOON_ACCOUNTS_DATABASE_URL", "postgresql://nobody:x@127.0.0.1:1/monsoon_test_none");
+      await run(["customer", "add", "acme", "Acme"]);
+      await run(["person", "add", "acme", "Ann", "AN"]);
+      await run(["person", "add", "acme", "Bob", "BO"]);
+      ann = (await client.query("SELECT id, customer_id, session_no FROM people WHERE owner_key = 'AN'")).rows[0];
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it("connector on then list shows the person", async () => {
+      expect(await run(["connector", "list", "acme"])).toBe(0);
+      expect(text()).toBe("No one in acme has the connector.");
+      expect(await run(["connector", "on", "acme", "AN"])).toBe(0);
+      expect(text()).toBe("Connector on for Ann (AN) at Acme (acme).");
+      expect(await run(["connector", "list", "acme"])).toBe(0);
+      expect(text()).toBe("AN | Ann | no apps connected");
+    });
+
+    it("connector list shows each live grant's app and last-used date, and no hashes", async () => {
+      await run(["connector", "on", "acme", "AN"]);
+      await run(["connector", "on", "acme", "BO"]);
+      await grant("ChatGPT");
+      await grant("Claude\u001b[2J", "2026-12-20T10:00:00Z");
+      await grant("Old");
+      await client.query("UPDATE connector_grants SET revoked_at = now() WHERE access_hash = 'ah-secret-Old'");
+      expect(await run(["connector", "list", "acme"])).toBe(0);
+      expect(lines).toEqual([
+        "AN | Ann | ChatGPT | never used",
+        "AN | Ann | Claude[2J | last used 2026-12-20",
+        "BO | Bob | no apps connected",
+      ]);
+    });
+
+    it("a grant that a suspension has ended is not listed or counted", async () => {
+      await run(["connector", "on", "acme", "AN"]);
+      await grant("Claude");
+      await run(["person", "suspend", "acme", "AN"]);
+      await run(["connector", "list", "acme"]);
+      expect(text()).toBe("AN | Ann | no apps connected");
+      await run(["status"]);
+      expect(text()).toContain("connector: 1 people, 0 apps");
+    });
+
+    it("status counts the people and apps of each customer", async () => {
+      await run(["customer", "add", "other", "Other"]);
+      await run(["connector", "on", "acme", "AN"]);
+      await run(["connector", "on", "acme", "BO"]);
+      await grant("Claude");
+      expect(await run(["status"])).toBe(0);
+      expect(lines[0]).toMatch(/^acme \| .* \| connector: 2 people, 1 apps$/);
+      expect(lines[1]).toMatch(/^other \| .* \| connector: 0 people, 0 apps$/);
+      expect(text()).not.toContain("secret");
+    });
+
+    it("connector off revokes a live grant", async () => {
+      await run(["connector", "on", "acme", "AN"]);
+      await grant("Claude");
+      expect(await run(["connector", "off", "acme", "AN"])).toBe(0);
+      expect(text()).toBe("Connector off for Ann (AN) at Acme (acme); apps disconnected: 1.");
+      expect(await revoked()).toBe(1);
+      expect((await client.query("SELECT enabled FROM connector_access")).rows).toEqual([{ enabled: false }]);
+      await run(["connector", "list", "acme"]);
+      expect(text()).toBe("No one in acme has the connector.");
+    });
+
+    it("off says when access was already off, whether it was never given or already taken away", async () => {
+      const already = "Connector was already off for Ann (AN) at Acme (acme).";
+      expect(await run(["connector", "off", "acme", "AN"])).toBe(0);
+      expect(text()).toBe(already);
+      await run(["connector", "on", "acme", "AN"]);
+      await run(["connector", "off", "acme", "AN"]);
+      expect(text()).toBe("Connector off for Ann (AN) at Acme (acme); apps disconnected: 0.");
+      await run(["connector", "off", "acme", "AN"]);
+      expect(text()).toBe(already);
+    });
+
+    /** A second customer with its own AN. */
+    const otherAnn = async (): Promise<typeof ann> => {
+      await run(["customer", "add", "other", "Other"]);
+      await run(["person", "add", "other", "Anya", "AN"]);
+      return (await client.query("SELECT id, customer_id, session_no FROM people WHERE display_name = 'Anya'")).rows[0];
+    };
+    const state = async (who: typeof ann) => ({
+      access: (await client.query("SELECT enabled FROM connector_access WHERE person_id = $1", [who.id])).rows,
+      live: (await client.query("SELECT count(*)::int AS n FROM connector_grants WHERE person_id = $1 AND revoked_at IS NULL", [who.id]))
+        .rows[0].n,
+    });
+
+    it("the same owner key in another customer is left alone by on, off and list", async () => {
+      const anya = await otherAnn();
+      // Both directions, so that a lookup that ignored the company could not pass by picking the right row.
+      for (const [code, mine, theirs, line] of [
+        ["acme", ann, anya, "AN | Ann | no apps connected"],
+        ["other", anya, ann, "AN | Anya | no apps connected"],
+      ] as const) {
+        await run(["connector", "on", code, "AN"]);
+        expect(await state(mine)).toMatchObject({ access: [{ enabled: true }] });
+        await run(["connector", "list", code]);
+        expect(lines, code).toContain(line);
+        expect(lines, code).toHaveLength(1);
+        await client.query("UPDATE connector_access SET enabled = false");
+        expect((await state(theirs)).access.every((a: { enabled: boolean }) => !a.enabled)).toBe(true);
+      }
+      await run(["connector", "on", "acme", "AN"]);
+      await run(["connector", "on", "other", "AN"]);
+      await grant("Claude");
+      await grant("ChatGPT", null, anya);
+      await run(["connector", "list", "acme"]);
+      expect(lines).toEqual(["AN | Ann | Claude | never used"]);
+      await run(["connector", "off", "acme", "AN"]);
+      expect(await state(ann)).toEqual({ access: [{ enabled: false }], live: 0 });
+      expect(await state(anya)).toEqual({ access: [{ enabled: true }], live: 1 });
+      await run(["connector", "on", "acme", "AN"]);
+      await grant("Claude again");
+      await run(["connector", "off", "other", "AN"]);
+      expect(await state(anya)).toEqual({ access: [{ enabled: false }], live: 0 });
+      expect(await state(ann)).toEqual({ access: [{ enabled: true }], live: 1 });
+    });
+
+    it("person reset switches access off and revokes the person's grant, and nobody else's", async () => {
+      const anya = await otherAnn();
+      await run(["connector", "on", "acme", "AN"]);
+      await run(["connector", "on", "other", "AN"]);
+      await grant("Claude");
+      await grant("ChatGPT", null, anya);
+      expect(await run(["person", "reset", "acme", "AN"])).toBe(0);
+      expect(await state(ann)).toEqual({ access: [{ enabled: false }], live: 0 });
+      expect(await state(anya)).toEqual({ access: [{ enabled: true }], live: 1 });
+    });
+
+    it("forget switches access off and revokes grants for that customer's people only", async () => {
+      const anya = await otherAnn();
+      const bob = (await client.query("SELECT id, customer_id, session_no FROM people WHERE owner_key = 'BO'")).rows[0];
+      await run(["connector", "on", "acme", "AN"]);
+      await run(["connector", "on", "acme", "BO"]);
+      await run(["connector", "on", "other", "AN"]);
+      await grant("Claude");
+      await grant("Claude for Bob", null, bob);
+      await grant("ChatGPT", null, anya);
+      expect(await run(["forget", "acme"])).toBe(0);
+      expect(lines).toContain("Connector access switched off: 2.");
+      expect(await state(ann)).toEqual({ access: [{ enabled: false }], live: 0 });
+      expect(await state(bob)).toEqual({ access: [{ enabled: false }], live: 0 });
+      expect(await state(anya)).toEqual({ access: [{ enabled: true }], live: 1 });
+      await run(["forget", "acme"]);
+      expect(lines).toContain("Connector access switched off: 0.");
+    });
+
+    it("an unknown person exits 1 and changes nothing", async () => {
+      await run(["connector", "on", "acme", "AN"]);
+      await grant("Claude");
+      for (const sub of ["on", "off"]) {
+        expect(await run(["connector", sub, "acme", "ZZ"])).toBe(1);
+        expect(text()).toBe("Error: no person ZZ for acme");
+      }
+      expect(await run(["connector", "off", "nope", "AN"])).toBe(1);
+      expect(text()).toBe("Error: no customer with code nope");
+      expect((await client.query("SELECT person_id, enabled FROM connector_access")).rows).toEqual([{ person_id: ann.id, enabled: true }]);
+      expect(await revoked()).toBe(0);
+    });
+
+    it("refuses a missing or extra argument and an unknown subcommand", async () => {
+      expect(await run(["connector", "on", "acme"])).toBe(1);
+      expect(text()).toBe("Error: missing arguments");
+      expect(await run(["connector", "on", "acme", "AN", "BO"])).toBe(1);
+      expect(await run(["connector", "list", "acme", "AN"])).toBe(1);
+      expect(await run(["connector", "bogus"])).toBe(1);
+      expect(text()).toMatch(/usage/i);
+      expect((await client.query("SELECT count(*)::int AS n FROM connector_access")).rows[0].n).toBe(0);
     });
   });
 

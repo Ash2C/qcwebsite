@@ -8,6 +8,7 @@ const db = makeAccountsTestDb();
 const TABLES = [
   "accounts_migrations", "customers", "people", "pipelines", "setup_links", "sign_in_attempts", "activity",
   "person_work", "person_notes", "signups", "trial_uses", "trial_key_health", "ask_feedback", "gmail_link",
+  "connector_access", "connector_clients", "connector_grants", "connector_old_refresh", "connector_codes",
 ];
 
 describe.skipIf(!db.available)("accounts schema", () => {
@@ -28,11 +29,11 @@ describe.skipIf(!db.available)("accounts schema", () => {
     return r.rows[0].id;
   }
 
-  it("creates all fourteen tables and records migrations 1 to 9", async () => {
+  it("creates all nineteen tables and records migrations 1 to 10", async () => {
     const r = await client.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
     expect(r.rows.map((x) => x.tablename).sort()).toEqual([...TABLES].sort());
     const m = await client.query("SELECT version FROM accounts_migrations");
-    expect(m.rows.map((x) => x.version).sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(m.rows.map((x) => x.version).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   });
 
   it("applies defaults to customers", async () => {
@@ -120,7 +121,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
     const { join } = await import("node:path");
     await client.query(readFileSync(join(__dirname, "schema.sql"), "utf8"));
     const m = await client.query("SELECT count(*)::int AS n FROM accounts_migrations");
-    expect(m.rows[0].n).toBe(9);
+    expect(m.rows[0].n).toBe(10);
   });
 
   it("version 4: people gain phone and email, and the two page tables have their columns", async () => {
@@ -505,7 +506,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
       const l = await c2.query("SELECT purpose FROM setup_links WHERE token_hash = 'v1tok'");
       expect(l.rows[0].purpose).toBe("connect");
       const m = await c2.query("SELECT max(version)::int AS v FROM accounts_migrations");
-      expect(m.rows[0].v).toBe(9);
+      expect(m.rows[0].v).toBe(10);
     } finally {
       await c2.end();
       await db.reset();

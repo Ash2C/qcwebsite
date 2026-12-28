@@ -2,6 +2,7 @@
 // a signed state carrying the same nonce. With ?link=1 a signed-in person is linking their Google
 // account, and that person (from the session, never from the request) goes into the signed state,
 // with the session number they are signed in under: a seat reset before they return makes it stale.
+// With ?connect=1 the state remembers that the sign-in began on the connector's consent page.
 import { NextResponse } from "next/server";
 import { requireAccount } from "@/lib/monsoon/accounts/account";
 import { SESSION_COOKIE, cookieValue, verifySession } from "@/lib/monsoon/auth";
@@ -25,7 +26,8 @@ export async function GET(request: Request) {
   }
 
   let link: GoogleLink | undefined;
-  if (new URL(request.url).searchParams.get("link") === "1") {
+  const query = new URL(request.url).searchParams;
+  if (query.get("link") === "1") {
     const auth = await requireAccount(request);
     if (!auth.ok) return auth.response;
     // The account was loaded from this same cookie, and only when its session number is the current one.
@@ -37,7 +39,8 @@ export async function GET(request: Request) {
   }
 
   const nonce = newNonce();
-  const state = signState(link ? { nonce, link } : { nonce });
+  const connect = query.get("connect") === "1" ? ({ connect: true } as const) : {};
+  const state = signState(link ? { nonce, link } : { nonce, ...connect });
   // The address is built from configuration only; nothing in the request reaches it.
   const response = new NextResponse(null, {
     status: 302,

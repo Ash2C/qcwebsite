@@ -25,7 +25,10 @@ export type ActivityAction =
   | "google_link"
   | "approve"
   | "speak"
-  | "gmail";
+  | "gmail"
+  | "connector"
+  | "connector_connect"
+  | "connector_disconnect";
 
 export type FeedbackKind =
   | "up"

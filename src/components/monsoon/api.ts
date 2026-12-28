@@ -415,6 +415,24 @@ export function disconnectGranolaKey(): Promise<GranolaReply> {
   return granolaPost({ disconnect: true });
 }
 
+export type ChatApps = { enabled: boolean; address: string; apps: { id: string; name: string; connectedOn: string }[] };
+
+/** The chat apps the signed-in person connected. 404 while the connector is switched off. */
+export async function loadChatApps(): Promise<ApiResult<ChatApps | { error: string } | null>> {
+  return parse(await request("/api/monsoon/connector/grants", { cache: "no-store" }, TIMEOUT_MS.quick));
+}
+
+/** Ends one chat app's access. */
+export async function disconnectChatApp(id: string): Promise<ApiResult<{ ok: true } | { error: string } | null>> {
+  return parse(
+    await request(
+      "/api/monsoon/connector/grants",
+      { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) },
+      TIMEOUT_MS.standard,
+    ),
+  );
+}
+
 export type SignInOptions = { google: boolean; signups: boolean };
 const NO_GOOGLE: SignInOptions = { google: false, signups: false };
 

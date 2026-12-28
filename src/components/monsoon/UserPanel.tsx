@@ -3,7 +3,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { GranolaKeyState } from "@/lib/monsoon/accounts/granola-key";
 import type { PageInput, UserPage } from "@/lib/monsoon/accounts/profile";
-import { addUserNote, loadGranolaKey, loadRequests, loadUserPage, saveUserPage, type EstateInfo } from "./api";
+import {
+  addUserNote,
+  disconnectChatApp,
+  loadChatApps,
+  loadGranolaKey,
+  loadRequests,
+  loadUserPage,
+  saveUserPage,
+  type ChatApps,
+  type EstateInfo,
+} from "./api";
 import { shortDay } from "./labels";
 import GranolaKeyPanel, { GRANOLA_STATE } from "./GranolaKeyPanel";
 import ImportPanel, { NEW_IMPORT_JOB, type ImportJob, type ImportJobChange } from "./ImportPanel";
@@ -105,6 +115,9 @@ export default function UserPanel({
   const [granolaOpen, setGranolaOpen] = useState(false);
   // Google: null while Sign in with Google is off (or not yet known), and then there is no row.
   const [google, setGoogle] = useState<"linked" | "not_linked" | null>(null);
+  // Chat apps: null unless the connector is on for this person, and then there are no rows.
+  const [chat, setChat] = useState<ChatApps | null>(null);
+  const [disconnecting, setDisconnecting] = useState<string | null>(null);
   // Requests: only the approver has the entry. `waiting` is null until the count is known.
   const [canApprove, setCanApprove] = useState(false);
   const [waiting, setWaiting] = useState<number | null>(null);
@@ -163,6 +176,36 @@ export default function UserPanel({
       }
     })();
   }, []);
+
+  // The connected chat apps. A failure of any kind leaves what is shown as it is.
+  const loadChat = useCallback(async () => {
+    try {
+      const res = await loadChatApps();
+      if (alive.current && res.status === 200 && res.body && "enabled" in res.body) setChat(res.body.enabled ? res.body : null);
+    } catch {
+      // unknown
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadChat();
+  }, [loadChat]);
+
+  async function disconnect(app: ChatApps["apps"][number]) {
+    if (!window.confirm(`Disconnect ${app.name}?`)) return;
+    setDisconnecting(app.id);
+    try {
+      const res = await disconnectChatApp(app.id);
+      if (!alive.current) return;
+      if (res.status === 401) return calls.current.onUnauthorized();
+      // Whatever the answer, the server's list says what is still connected.
+      await loadChat();
+    } catch {
+      // not reached: the row stays
+    } finally {
+      if (alive.current) setDisconnecting(null);
+    }
+  }
 
   // How many requests are waiting, for the approver only. A failure of any kind leaves the entry
   // without a number; the Requests screen itself says what is wrong.
@@ -285,6 +328,7 @@ export default function UserPanel({
   }
   const rowLook = "flex min-h-[52px] w-full items-center justify-between gap-3 px-4 py-3 text-left text-[17px]";
   const rowState = "flex items-center gap-2 text-[15px] text-neutral-600 dark:text-neutral-400";
+  const rowButton = secondaryButton.replace("w-full", "shrink-0");
   const chevron = (
     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M9 5l7 7-7 7" />
@@ -517,6 +561,41 @@ export default function UserPanel({
                   </svg>
                 </span>
               </button>
+              {chat && (
+                <div className={rowLook}>
+                  <span className="flex min-w-0 flex-col">
+                    <span className="font-medium">Chat apps</span>
+                    <span className={`${rowState} break-all`}>{chat.address}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className={rowButton}
+                    // The whole address: the chat apps ask for one that starts with https://.
+                    onClick={() => void navigator.clipboard?.writeText(`https://${chat.address}`).catch(() => {})}
+                  >
+                    Copy
+                  </button>
+                </div>
+              )}
+              {chat?.apps.map((app) => (
+                <div key={app.id} className={rowLook}>
+                  <span className="flex min-w-0 flex-col">
+                    <span id={`u-app-${app.id}`} className="break-words font-medium">
+                      {app.name}
+                    </span>
+                    <span className={rowState}>connected {shortDay(app.connectedOn)}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className={rowButton}
+                    aria-describedby={`u-app-${app.id}`}
+                    disabled={disconnecting === app.id}
+                    onClick={() => void disconnect(app)}
+                  >
+                    Disconnect
+                  </button>
+                </div>
+              ))}
             </div>
           </section>
         </>
