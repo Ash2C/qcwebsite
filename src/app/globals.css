@@ -24,7 +24,9 @@
     @apply bg-qc-cyan/30 text-qc-text;
   }
   :focus-visible {
-    outline: 2px solid theme("colors.qc-cyan");
+    /* The brand accent: marigold on the dark ground. The Monsoon layout sets --focus-ring to blue
+       while its light theme shows, where marigold would be too faint to see. */
+    outline: 2px solid var(--focus-ring, theme("colors.ms-marigold"));
     outline-offset: 3px;
   }
 }

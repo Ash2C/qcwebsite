@@ -891,7 +891,7 @@ export default function ProfileView({
             tabIndex={0}
             role="region"
             aria-label="Timeline"
-            className={`order-1 xl:sticky xl:top-4 xl:order-none xl:col-start-2 xl:-m-1 xl:max-h-[calc(100dvh-11rem)] xl:min-w-0 xl:overflow-y-auto xl:p-1 focus-visible:outline-ms-blue dark:focus-visible:outline-ms-marigold ${paneScrollbar}`}
+            className={`order-1 xl:sticky xl:top-4 xl:order-none xl:col-start-2 xl:-m-1 xl:max-h-[calc(100dvh-11rem)] xl:min-w-0 xl:overflow-y-auto xl:p-1 ${paneScrollbar}`}
           >
             {timeline}
           </div>
