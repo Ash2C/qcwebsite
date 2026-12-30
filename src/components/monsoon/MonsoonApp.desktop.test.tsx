@@ -900,3 +900,136 @@ describe("changing several contacts from the Ask list", () => {
     expect(stagePill("Jane Tan").getByText("Lead")).toBeInTheDocument();
   });
 });
+
+describe("the done count in the header", () => {
+  const done = (id: string, daysAgo: number) => ({
+    id, title: `Done ${id}`, dueDate: null, firstDueDate: null, movedCount: 0, status: "done", outcome: null,
+    closedAt: new Date(Date.now() - daysAgo * 86_400_000).toISOString(), owner: null, mine: true, due: "undated", contact: null,
+  });
+  const count = () => header().querySelector("[data-done-week]");
+
+  it("shows on To do's Monsoon view only", async () => {
+    const user = userEvent.setup();
+    m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [], done: [done("a", 1), done("b", 3), done("c", 30)] } } as never);
+    render(<MonsoonApp />);
+    await waitFor(() => expect(count()).toHaveTextContent("✓2"));
+    expect(count()).toHaveAttribute("title", "2 done in the last 7 days");
+    await user.click(viewSwitch());
+    expect(count()).toBeNull();
+    await user.click(viewSwitch());
+    expect(count()).toHaveTextContent("✓2");
+    await user.click(headerTab("Contacts"));
+    expect(count()).toBeNull();
+  });
+});
+
+describe("closing a contact goes back to where it was opened from", () => {
+  const ROW = {
+    id: "t1", title: "Send deck", dueDate: null, firstDueDate: null, movedCount: 0, status: "open", outcome: null,
+    closedAt: null, owner: null, mine: true, due: "undated",
+    contact: {
+      memberId: "m1", memberKind: "person", name: "Jane Tan", company: "Acme Capital", personId: "p1", orgId: "o1",
+      aboutPersonId: null, aboutName: null, stage: "lead", stageLabel: "Lead", priority: null, lastAction: null,
+    },
+  };
+  const PERSON = {
+    kind: "person", personId: "p1", orgId: "o1", name: "Jane Tan", title: "Partner", company: "Acme Capital",
+    email: null, phone: null, linkedin: null, country: null, website: null, notes: null,
+    member: null, memberOf: null, timelineOf: null, timeline: [], timelineTotal: 0, people: [],
+  };
+  const COMPANY = {
+    ...PERSON, kind: "company", personId: null, name: "Acme Capital", title: null, company: null,
+    people: [{ personId: "p2", name: "Ravi Patel", title: "Analyst" }],
+  };
+  const HIT = { kind: "person", personId: "p1", orgId: "o1", name: "Jane Tan", title: "Partner", company: "Acme Capital", email: null, member: null, memberOf: null };
+  const profiles = () =>
+    m.loadProfile.mockImplementation((async (_estate: string, target: { personId?: string }) => ({
+      status: 200,
+      body: { profile: target.personId === "p1" ? PERSON : target.personId === "p2" ? { ...PERSON, personId: "p2", name: "Ravi Patel" } : COMPANY },
+    })) as never);
+  const card = () => within(left()).queryByRole("region", { name: "Send deck" });
+  const back = (label: string) => within(left()).findByRole("button", { name: label });
+  const searchBox = () => within(left()).queryByRole("textbox", { name: "Search contacts" });
+  const refAnswer = () =>
+    m.askCrm.mockResolvedValue({ status: 200, body: { answer: "Jane.", refs: [{ memberId: "m1", personId: "p1", name: "Jane Tan", company: "Acme Capital", kind: "person" }], proposals: [] } } as never);
+
+  /** A to-do's card on To do, then its contact by the name on the card. */
+  async function fromTodoCard(user: User) {
+    m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [ROW], done: [] } } as never);
+    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [HIT] } } as never);
+    profiles();
+    await opened();
+    await user.click(await within(left()).findByRole("button", { name: "Send deck" }));
+    await user.click(within(card()!).getByRole("button", { name: /Jane Tan/ }));
+    expect(await within(left()).findByRole("heading", { name: "Jane Tan" })).toBeInTheDocument();
+  }
+
+  it("from a to-do card: the link says To do, and the same card is still open", async () => {
+    const user = userEvent.setup();
+    await fromTodoCard(user);
+    expect(within(left()).queryByRole("button", { name: "‹ Contacts" })).not.toBeInTheDocument();
+    await user.click(await back("‹ To do"));
+    expect(headerTab("To do")).toHaveAttribute("aria-pressed", "true");
+    expect(card()).toBeInTheDocument();
+  });
+
+  it("from the capture screen: the link says Back, and what was typed is kept", async () => {
+    const user = userEvent.setup();
+    profiles();
+    refAnswer();
+    render(<MonsoonApp />);
+    await ready();
+    await user.type(screen.getByLabelText("Name"), "Ravi Patel");
+    await user.type(askBox(), "Who is Jane?{Enter}");
+    await user.click(await within(pane()).findByRole("button", { name: /Jane Tan/ }));
+    await user.click(await back("‹ Back"));
+    expect(screen.getByLabelText("Name")).toHaveValue("Ravi Patel");
+    for (const name of ["To do", "Contacts"]) expect(headerTab(name)).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("a header tab forgets where the contact was opened from", async () => {
+    const user = userEvent.setup();
+    await fromTodoCard(user);
+    // The profile has a header element of its own, so the tabs are found by their group.
+    const tab = (name: string) => within(screen.getByRole("group", { name: "Mode" })).getByRole("button", { name });
+    await user.click(tab("To do"));
+    await user.click(tab("Contacts"));
+    await user.click(await back("‹ Contacts"));
+    await toList(user);
+    expect(tab("Contacts")).toHaveAttribute("aria-pressed", "true");
+    expect(searchBox()).toBeInTheDocument();
+  });
+
+  it("another contact opened from the first one's company still goes back to To do", async () => {
+    const user = userEvent.setup();
+    await fromTodoCard(user);
+    await user.click(await within(left()).findByRole("button", { name: "Acme Capital" }));
+    await user.click(await within(left()).findByRole("button", { name: /Ravi Patel/ }));
+    expect(await within(left()).findByRole("heading", { name: "Ravi Patel" })).toBeInTheDocument();
+    await user.click(await back("‹ To do"));
+    expect(card()).toBeInTheDocument();
+  });
+
+  it("a contact opened from the Contacts list goes back to the list", async () => {
+    const user = userEvent.setup();
+    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [HIT] } } as never);
+    profiles();
+    await opened();
+    await user.click(headerTab("Contacts"));
+    await toList(user);
+    await user.click(await within(left()).findByRole("button", { name: /Jane Tan/ }));
+    await user.click(await back("‹ Contacts"));
+    expect(searchBox()).toBeInTheDocument();
+  });
+
+  it("an Ask list that replaces the contact forgets where it was opened from", async () => {
+    const user = userEvent.setup();
+    await fromTodoCard(user);
+    const view = { kind: "contacts", note: "Showed 1 contact", label: "1 contact", title: "Warm", contacts: [{ ref: { memberId: "m1", personId: "p1", name: "Jane Tan", company: "Acme Capital", kind: "person" }, stage: "lead", lastActionAt: null, reason: null }] };
+    m.askCrm.mockResolvedValue({ status: 200, body: { answer: "One.", refs: [], proposals: [], view } } as never);
+    await user.type(askBox(), "Who is warm?{Enter}");
+    await within(left()).findByText("From Ask:");
+    await user.click(within(left()).getByRole("button", { name: "Open Jane Tan" }));
+    expect(await back("‹ Contacts")).toBeInTheDocument();
+  });
+});

@@ -100,7 +100,7 @@ function AddButton({ disabled, choices }: { disabled: boolean; choices: { label:
 
 /**
  * The header bar of the desktop layout: the logo, the To do / Contacts switch, the view switch, the Add
- * button, the CRM switcher (only with more than one CRM), the light / dark switch, the Claude chip and
+ * button, the done-this-week count, the CRM switcher (only with more than one CRM), the light / dark switch, the Claude chip and
  * the person's name with its menu.
  * It holds no state of the app: MonsoonApp says what is current and what is disabled.
  */
@@ -110,6 +110,7 @@ export default function DesktopHeader({
   modeDisabled,
   viewSwitch,
   add,
+  doneWeek = 0,
   estates,
   estateKey,
   onEstate,
@@ -126,6 +127,8 @@ export default function DesktopHeader({
   /** Left out or null where what is shown has no Monsoon view. */
   viewSwitch?: { on: boolean; toggle(): void } | null;
   add: { disabled: boolean; choices: { label: string; disabled: boolean; onSelect(): void }[] };
+  /** To-dos done in the last 7 days; drawn only when above 0. */
+  doneWeek?: number;
   estates: { key: string; label: string; available: boolean }[];
   estateKey: string | undefined;
   onEstate(key: string): void;
@@ -165,6 +168,12 @@ export default function DesktopHeader({
         {viewSwitch ? <ViewSwitch on={viewSwitch.on} onToggle={viewSwitch.toggle} size="h-10 w-10" title="Monsoon view" /> : null}
       </div>
       <AddButton {...add} />
+      {/* After Add, so nothing before it moves when the count comes and goes. */}
+      {doneWeek > 0 ? (
+        <span data-done-week title={`${doneWeek} done in the last 7 days`} className="px-1 text-[14px] font-semibold tabular-nums text-ms-blue dark:text-ms-marigold">
+          {`✓${doneWeek}`}
+        </span>
+      ) : null}
       <div className="flex-1" />
       {estates.length > 1 && (
         <select

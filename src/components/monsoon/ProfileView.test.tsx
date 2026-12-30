@@ -64,6 +64,19 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("ProfileView", () => {
+  it("the back link reads Contacts, or the label it is given", async () => {
+    m.loadProfile.mockResolvedValue(profile());
+    view();
+    await flush();
+    expect(screen.getByRole("button", { name: "‹ Contacts" })).toBeInTheDocument();
+    cleanup();
+    const handlers = view({ backLabel: "‹ To do" });
+    await flush();
+    expect(screen.queryByRole("button", { name: "‹ Contacts" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "‹ To do" }));
+    expect(handlers.onBack).toHaveBeenCalledTimes(1);
+  });
+
   it("the type, stage and priority bubbles each open their chooser under the name, one at a time", async () => {
     m.loadProfile.mockResolvedValue(profile({ member: MEMBER, memberOf: "self" }));
     const roles = [{ key: "lp_prospect", label: "LP prospect" }, { key: "introducer", label: "Introducer" }];

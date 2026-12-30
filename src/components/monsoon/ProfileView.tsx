@@ -245,8 +245,11 @@ export default function ProfileView({
   run,
   onAsk,
   askDisabled = false,
+  backLabel = "‹ Contacts",
 }: {
   askDisabled?: boolean;
+  /** The text of the back link, which says where it goes; the phone's close button has none. */
+  backLabel?: string;
   /** Opens Ask; the full-screen contact has no bottom bar, so its top row offers it. */
   onAsk?: () => void;
   /**
@@ -416,7 +419,7 @@ export default function ProfileView({
       disabled={actionBusy}
       className="-ml-2 min-h-[44px] self-start px-2 text-[17px] font-medium text-ms-blue disabled:opacity-50 dark:text-ms-marigold"
     >
-      ‹ Contacts
+      {backLabel}
     </button>
   );
 

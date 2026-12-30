@@ -726,12 +726,17 @@ export default function MonsoonApp() {
   // Opens a profile (from a chip in an answer, a To do row, the batch review, the match line or the
   // save line): Contacts with that profile open behind Ask, whose window is minimised so the profile
   // can be read. The conversation stays as it is.
-  // On the phone a contact opened from another tab (a to-do card, the capture screen) takes the
-  // whole screen; closing it goes back to that tab.
+  // A contact opened from another tab (a to-do card, the capture screen) goes back to that tab when
+  // closed.
   const [contactFrom, setContactFrom] = useState<"capture" | Mode | null>(null);
+  // It is forgotten once that contact is no longer there to close: on the desktop it can also be left
+  // by Add, an Ask list or a change of CRM, and the next contact opened from the list goes back there.
+  useEffect(() => {
+    if (mode !== "contacts" || contacts.open === null) setContactFrom(null);
+  }, [mode, contacts.open]);
   function openContact(target: ContactTarget) {
     if (askBusy || profileBusy) return;
-    if (!wide && mode !== "contacts") setContactFrom(mode);
+    if (mode !== "contacts") setContactFrom(mode);
     setContacts((c) => withOpen(c, target));
     setKeyOpen(false);
     setUserOpen(false);
@@ -1335,6 +1340,7 @@ export default function MonsoonApp() {
           ...(estate?.todos ? [{ label: "New to-do", disabled: tabLocked, onSelect: newTodo }] : []),
         ],
       }}
+      doneWeek={viewSwitch?.done ?? 0}
       estates={estates}
       estateKey={estateKey}
       onEstate={(key) => {
@@ -1551,6 +1557,8 @@ export default function MonsoonApp() {
               setContactFrom(null);
               setMode(contactFrom);
             }}
+            // The phone closes with a cross; the desktop's back link says where it goes.
+            backLabel={!wide ? undefined : contactFrom === "todo" ? "‹ To do" : contactFrom === "capture" ? "‹ Back" : undefined}
             onOpenAsk={bleed ? () => openAsk(voice.phone === false ? { focus: true } : undefined) : undefined}
             askDisabled={askBlocked}
             onAddTodo={wide && estate.todos ? addTodoFor : undefined}

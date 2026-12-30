@@ -181,6 +181,7 @@ export default function ContactsPanel({
   onOpenAsk,
   askDisabled,
   onClosed,
+  backLabel,
 }: {
   estate: EstateInfo;
   state: ContactsState;
@@ -207,6 +208,8 @@ export default function ContactsPanel({
   fullBleed?: boolean;
   /** Called when the open contact is closed (the cross, a swipe down or back). */
   onClosed?: () => void;
+  /** The open contact's back link, when closing goes somewhere other than the list. */
+  backLabel?: string;
   /** Opens Ask from the full-screen contact, which has no bottom bar. */
   onOpenAsk?: () => void;
   askDisabled?: boolean;
@@ -405,6 +408,7 @@ export default function ContactsPanel({
         estate={estate}
         target={open}
         onBack={goBack}
+        backLabel={backLabel}
         onOpen={(target) => onChange((s) => withOpen(s, target))}
         onUnauthorized={onUnauthorized}
         onLoadFailed={() => onChange((s) => (s.autoResearch ? { ...s, autoResearch: false } : s))}
