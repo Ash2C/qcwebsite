@@ -397,6 +397,8 @@ export default function MonsoonApp() {
   // --- The left pane follows the conversation (desktop layout only) -----------------------------
   // What an Ask answer pointed at on the To do tab: rows to highlight, and a bucket to scroll to.
   const [todoFocus, setTodoFocus] = useState<{ bucket: TodoDue | null; ids: string[]; nonce: number } | null>(null);
+  // Counts every focus, also across clears: the To do panel tells a new one from a handled one by it.
+  const focusCount = useRef(0);
   // The latest of everything applyView reads: it runs from inside a send that began on an older render.
   const paneRef = useRef({ wide, estateKey: estate?.key, mode, contacts, todos, keyOpen, userOpen });
   paneRef.current = { wide, estateKey: estate?.key, mode, contacts, todos, keyOpen, userOpen };
@@ -442,7 +444,7 @@ export default function MonsoonApp() {
       // A profile left open behind the To do tab is closed, unless it holds unsaved typing.
       setContacts((c) => (c.open !== null && !c.draft ? withOpen(c, null) : c));
       if (force) setTodos((t) => (t.form ? { ...t, form: null } : t));
-      setTodoFocus((f) => ({ bucket: view.bucket, ids: view.todoIds, nonce: (f?.nonce ?? 0) + 1 }));
+      setTodoFocus({ bucket: view.bucket, ids: view.todoIds, nonce: ++focusCount.current });
       setMode("todo");
     }
     return "applied";
@@ -1311,7 +1313,12 @@ export default function MonsoonApp() {
           ? {
               on: (todos.view ?? "monsoon") === "monsoon",
               done: (todos.view ?? "monsoon") === "monsoon" ? doneThisWeek(todos.done) : 0,
-              toggle: () => setTodos((t) => ({ ...t, view: (t.view ?? "monsoon") === "monsoon" ? "list" : "monsoon", card: null })),
+              // What Ask pointed at is used up once the user picks a view themselves: a panel mounted
+              // again (a layout change, back from Groups) would otherwise act on it a second time.
+              toggle: () => {
+                setTodoFocus(null);
+                setTodos((t) => ({ ...t, view: (t.view ?? "monsoon") === "monsoon" ? "list" : "monsoon", card: null }));
+              },
             }
           : null;
   const desktopHeader = wide ? (

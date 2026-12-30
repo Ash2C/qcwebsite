@@ -702,6 +702,55 @@ describe("the left pane follows the conversation", () => {
     expect(screen.getByText("Snap or choose a photo")).toBeInTheDocument();
   });
 
+  describe("a used to-do focus", () => {
+    const row = (id: string, title: string) => ({ id, title, dueDate: null, firstDueDate: null, movedCount: 0, status: "open", outcome: null, closedAt: null, owner: null, mine: true, due: "undated", contact: null });
+    const dots = () => within(left()).queryByRole("region", { name: "To do view" });
+    const card = () => screen.queryByRole("article", { name: "Send deck" });
+    const toDots = (user: ReturnType<typeof userEvent.setup>) => user.click(within(header()).getByRole("button", { name: "Monsoon view" }));
+
+    /** Ask shows a to-do in the list; the user goes back to the dots and opens a card. */
+    async function cardAfterFocus(user: ReturnType<typeof userEvent.setup>) {
+      m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [row("t1", "Send deck"), row("t2", "Sort files")], done: [] } } as never);
+      m.askCrm.mockResolvedValue(withView("One stands out.", { kind: "todos", note: "Opened To do on the left", label: "To do", bucket: null, todoIds: ["t2"] }));
+      render(<MonsoonApp />);
+      await ready();
+      await askIt(user, "What should I do?");
+      await waitFor(() => expect(within(left()).getByText("Sort files").closest("li")).toHaveAttribute("data-highlight", "true"));
+      await toDots(user);
+      await user.click(await within(left()).findByRole("button", { name: "Send deck" }));
+      expect(card()).toBeInTheDocument();
+    }
+
+    it("is not replayed by narrowing and widening: the card stays open on the dots", async () => {
+      const user = userEvent.setup();
+      await cardAfterFocus(user);
+      act(() => screenWidth.set(false));
+      act(() => screenWidth.set(true));
+      await act(async () => {});
+      expect(dots()).toBeInTheDocument();
+      expect(card()).toBeInTheDocument();
+    });
+
+    it("is not replayed after Groups and Back: the card stays open on the dots", async () => {
+      const user = userEvent.setup();
+      m.fetchGroups.mockReturnValue(new Promise(() => {}) as never);
+      await cardAfterFocus(user);
+      await user.click(within(header()).getByRole("button", { name: "Dana Lee" }));
+      await user.click(screen.getByRole("menuitem", { name: "Groups" }));
+      await user.click(await within(left()).findByRole("button", { name: /Back/ }));
+      expect(dots()).toBeInTheDocument();
+      expect(card()).toBeInTheDocument();
+    });
+
+    it("does not swallow the next one: Ask showing to-dos again brings the list back", async () => {
+      const user = userEvent.setup();
+      await cardAfterFocus(user);
+      await askIt(user, "Show me again");
+      await waitFor(() => expect(within(left()).getByText("Sort files").closest("li")).toHaveAttribute("data-highlight", "true"));
+      expect(dots()).not.toBeInTheDocument();
+    });
+  });
+
   describe("review fixes", () => {
     it("a to-do being typed is not lost when a contacts view arrives: the view is held", async () => {
       const user = userEvent.setup();
