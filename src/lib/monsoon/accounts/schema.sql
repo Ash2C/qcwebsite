@@ -362,3 +362,27 @@ ALTER TABLE connector_codes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE activity ADD COLUMN IF NOT EXISTS tool TEXT NULL, ADD COLUMN IF NOT EXISTS app TEXT NULL;
 
 INSERT INTO accounts_migrations (version) VALUES (10) ON CONFLICT DO NOTHING;
+
+-- Version 11: AI usage. One row per action and model per request, written after the response is sent:
+-- counts, an estimated cost and which key paid. It never holds a question, an answer, a contact, a
+-- person or an error message. cost_usd is NULL when the model had no price on file.
+CREATE TABLE IF NOT EXISTS ai_usage (
+  id BIGSERIAL PRIMARY KEY,
+  at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  customer_id UUID NOT NULL REFERENCES customers(id),
+  action TEXT NOT NULL CHECK (action IN ('read', 'tidy', 'ask', 'research', 'todo_help', 'import_map', 'email_summary')),
+  model TEXT NOT NULL,
+  key_source TEXT NOT NULL CHECK (key_source IN ('own', 'trial')),
+  calls INT NOT NULL,
+  failed_calls INT NOT NULL,
+  input_tokens BIGINT NOT NULL,
+  cache_write_tokens BIGINT NOT NULL,
+  cache_read_tokens BIGINT NOT NULL,
+  output_tokens BIGINT NOT NULL,
+  web_searches INT NOT NULL,
+  cost_usd NUMERIC(14,8) NULL
+);
+CREATE INDEX IF NOT EXISTS ai_usage_customer_at ON ai_usage (customer_id, at);
+ALTER TABLE ai_usage ENABLE ROW LEVEL SECURITY;
+
+INSERT INTO accounts_migrations (version) VALUES (11) ON CONFLICT DO NOTHING;

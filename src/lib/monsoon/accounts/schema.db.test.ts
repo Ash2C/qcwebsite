@@ -9,6 +9,7 @@ const TABLES = [
   "accounts_migrations", "customers", "people", "pipelines", "setup_links", "sign_in_attempts", "activity",
   "person_work", "person_notes", "signups", "trial_uses", "trial_key_health", "ask_feedback", "gmail_link",
   "connector_access", "connector_clients", "connector_grants", "connector_old_refresh", "connector_codes",
+  "ai_usage",
 ];
 
 describe.skipIf(!db.available)("accounts schema", () => {
@@ -29,11 +30,11 @@ describe.skipIf(!db.available)("accounts schema", () => {
     return r.rows[0].id;
   }
 
-  it("creates all nineteen tables and records migrations 1 to 10", async () => {
+  it("creates all twenty tables and records migrations 1 to 11", async () => {
     const r = await client.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
     expect(r.rows.map((x) => x.tablename).sort()).toEqual([...TABLES].sort());
     const m = await client.query("SELECT version FROM accounts_migrations");
-    expect(m.rows.map((x) => x.version).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(m.rows.map((x) => x.version).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   });
 
   it("applies defaults to customers", async () => {
@@ -121,7 +122,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
     const { join } = await import("node:path");
     await client.query(readFileSync(join(__dirname, "schema.sql"), "utf8"));
     const m = await client.query("SELECT count(*)::int AS n FROM accounts_migrations");
-    expect(m.rows[0].n).toBe(10);
+    expect(m.rows[0].n).toBe(11);
   });
 
   it("version 4: people gain phone and email, and the two page tables have their columns", async () => {
@@ -200,7 +201,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
     expect((await client.query("SELECT count(*)::int AS n FROM activity WHERE action = 'profile'")).rows[0].n).toBe(1);
     await client.query("INSERT INTO activity (customer_id, action) VALUES ($1, 'profile')", [id]);
     // Every list in the file names it, so no block can narrow the check part-way through a run.
-    const lists = sql.match(/action IN \([^)]*\)/g) ?? [];
+    const lists = (sql.match(/action IN \([^)]*\)/g) ?? []).filter((l) => l.includes("'sign_in'")); // not ai_usage's own list
     expect(lists.length).toBeGreaterThanOrEqual(3);
     for (const l of lists) expect(l).toContain("'profile'");
   });
@@ -251,7 +252,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
       granola_key_enc: "k1.a.b.c",
       granola_status: "no_access",
     });
-    const lists = sql.match(/action IN \([^)]*\)/g) ?? [];
+    const lists = (sql.match(/action IN \([^)]*\)/g) ?? []).filter((l) => l.includes("'sign_in'")); // not ai_usage's own list
     expect(lists.length).toBeGreaterThanOrEqual(4);
     for (const l of lists) expect(l).toContain("'granola'");
   });
@@ -324,7 +325,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
     expect((await client.query("SELECT count(*)::int AS n FROM activity")).rows[0].n).toBe(2);
     expect((await client.query("SELECT passcode_hash, google_sub FROM people")).rows[0]).toEqual({ passcode_hash: null, google_sub: "3001" });
     expect((await client.query("SELECT status FROM signups")).rows[0].status).toBe("declined");
-    const lists = sql.match(/action IN \([^)]*\)/g) ?? [];
+    const lists = (sql.match(/action IN \([^)]*\)/g) ?? []).filter((l) => l.includes("'sign_in'")); // not ai_usage's own list
     expect(lists.length).toBeGreaterThanOrEqual(5);
     for (const l of lists) {
       expect(l).toContain("'google_link'");
@@ -492,6 +493,24 @@ describe.skipIf(!db.available)("accounts schema", () => {
     expect((await client.query("SELECT count(*)::int AS n FROM gmail_link")).rows[0].n).toBe(1);
   });
 
+  it("version 11 adds ai_usage with row level security", async () => {
+    const id = await customer();
+    const ins = (action: string, source: string) =>
+      client.query(
+        `INSERT INTO ai_usage (customer_id, action, model, key_source, calls, failed_calls, input_tokens, cache_write_tokens,
+           cache_read_tokens, output_tokens, web_searches, cost_usd) VALUES ($1, $2, 'm', $3, 1, 0, 1, 0, 0, 1, 0, NULL)`,
+        [id, action, source],
+      );
+    for (const a of ["read", "tidy", "ask", "research", "todo_help", "import_map", "email_summary"]) await ins(a, "own");
+    await ins("ask", "trial");
+    await expect(ins("speak", "own")).rejects.toMatchObject({ code: "23514" });
+    await expect(ins("ask", "shared")).rejects.toMatchObject({ code: "23514" });
+    const r = await client.query("SELECT relrowsecurity FROM pg_class WHERE oid = 'public.ai_usage'::regclass");
+    expect(r.rows[0].relrowsecurity).toBe(true);
+    await client.query(readFileSync(join(__dirname, "schema.sql"), "utf8"));
+    expect((await client.query("SELECT count(*)::int AS n FROM ai_usage")).rows[0].n).toBe(8);
+  });
+
   it("version 2 applies over a version 1 database", async () => {
     await db.reset();
     const c2 = await db.connect();
@@ -506,7 +525,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
       const l = await c2.query("SELECT purpose FROM setup_links WHERE token_hash = 'v1tok'");
       expect(l.rows[0].purpose).toBe("connect");
       const m = await c2.query("SELECT max(version)::int AS v FROM accounts_migrations");
-      expect(m.rows[0].v).toBe(10);
+      expect(m.rows[0].v).toBe(11);
     } finally {
       await c2.end();
       await db.reset();

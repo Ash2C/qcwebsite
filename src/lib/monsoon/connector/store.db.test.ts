@@ -75,7 +75,7 @@ describe.skipIf(!db.available)("connector store", () => {
     return (await grantForAccess(`a-${n}`))!.id;
   }
 
-  it("schema is at version 10 and re-runs cleanly", async () => {
+  it("schema is at version 11 and re-runs cleanly", async () => {
     await connected("1");
     await recordCall({ customerId: cid, personId: ann, pipelineKey: null, action: "connector_connect", tool: null, app: "Claude" });
     await recordCall({ customerId: cid, personId: ann, pipelineKey: null, action: "connector_disconnect", tool: null, app: "Claude" });
@@ -83,9 +83,10 @@ describe.skipIf(!db.available)("connector store", () => {
     const sql = readFileSync(join(__dirname, "..", "accounts", "schema.sql"), "utf8");
     await client.query(sql);
     await client.query(sql);
-    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(10);
+    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(11);
     expect((await client.query("SELECT count(*)::int AS n FROM activity")).rows[0].n).toBe(3);
-    const lists = sql.match(/action IN \([^)]*\)/g) ?? [];
+    // The activity lists only: ai_usage has an action list of its own.
+    const lists = (sql.match(/action IN \([^)]*\)/g) ?? []).filter((l) => l.includes("'sign_in'"));
     expect(lists).toHaveLength(6);
     for (const list of lists) {
       for (const action of ["'connector'", "'connector_connect'", "'connector_disconnect'"]) expect(list).toContain(action);

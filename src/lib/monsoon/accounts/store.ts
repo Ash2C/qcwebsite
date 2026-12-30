@@ -1,6 +1,7 @@
 // Accounts database access: customer and person lookups, a 60-second cache of encrypted rows,
 // sign-in attempts and activity. Holds no contact data. Nothing here decrypts anything.
 import { Client } from "pg";
+import type { AiUsageRow } from "../ai-usage";
 import { clientConfig } from "../db";
 import { poolKey, withReusedConnection } from "../pipelinePool";
 import { noted } from "../timing";
@@ -353,6 +354,29 @@ export async function recordActivity(a: {
   } catch (err) {
     console.error(`monsoon: recordActivity failed (${err instanceof Error ? err.constructor.name : "Error"})`);
   }
+}
+
+/** The usage log's one write per request (see ai-usage). Throws when it fails; the recorder logs that. */
+export async function recordAiUsage(customerId: string, rows: AiUsageRow[]): Promise<void> {
+  if (rows.length === 0) return;
+  const values: unknown[] = [];
+  const tuples = rows.map((r) => {
+    const row = [
+      customerId, r.action, r.model, r.keySource, r.calls, r.failedCalls,
+      r.input, r.cacheWrite, r.cacheRead, r.output, r.webSearches, r.costUsd,
+    ];
+    const first = values.length + 1;
+    values.push(...row);
+    return `(${row.map((_, i) => `$${first + i}`).join(", ")})`;
+  });
+  await withAccountsQuick((db) =>
+    db.query(
+      `INSERT INTO ai_usage (customer_id, action, model, key_source, calls, failed_calls,
+         input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, web_searches, cost_usd)
+       VALUES ${tuples.join(", ")}`,
+      values,
+    ),
+  );
 }
 
 /** Rows of this action by this person in the last 24 hours. */

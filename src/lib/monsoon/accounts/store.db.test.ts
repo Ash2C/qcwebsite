@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Client } from "pg";
+import type { AiUsageRow } from "../ai-usage";
 import { makeAccountsTestDb } from "../testing/db";
 import {
   FEEDBACK_DAILY_LIMIT,
@@ -10,6 +11,7 @@ import {
   findCustomerByCode,
   loadAccountRows,
   recordActivity,
+  recordAiUsage,
   recordAttempt,
   recordFeedback,
   reserveSpeak,
@@ -213,6 +215,40 @@ describe.skipIf(!db.available)("accounts store", () => {
     await recordActivity({ customerId: cid, personId: pid, pipelineKey: "first", action: "capture" });
     const r = await client.query("SELECT person_id, pipeline_key, action FROM activity");
     expect(r.rows).toEqual([{ person_id: pid, pipeline_key: "first", action: "capture" }]);
+  });
+
+  const usageRow: AiUsageRow = {
+    action: "research", model: "claude-haiku-5-5", keySource: "own", calls: 3, failedCalls: 1,
+    input: 11, cacheWrite: 12, cacheRead: 13, output: 14, webSearches: 5, costUsd: 0.00000001,
+  };
+
+  it("recordAiUsage writes one line per row", async () => {
+    const { cid } = await seed();
+    await recordAiUsage(cid, [usageRow, { ...usageRow, action: "ask", keySource: "trial", model: "claude-new-9", costUsd: null }]);
+    const r = await client.query(
+      `SELECT customer_id, action, model, key_source, calls, failed_calls, input_tokens::int AS i, cache_write_tokens::int AS cw,
+              cache_read_tokens::int AS cr, output_tokens::int AS o, web_searches, cost_usd::text AS cost FROM ai_usage ORDER BY id`,
+    );
+    const same = { customer_id: cid, calls: 3, failed_calls: 1, i: 11, cw: 12, cr: 13, o: 14, web_searches: 5 };
+    expect(r.rows).toEqual([
+      { ...same, action: "research", model: "claude-haiku-5-5", key_source: "own", cost: "0.00000001" },
+      { ...same, action: "ask", model: "claude-new-9", key_source: "trial", cost: null },
+    ]);
+  });
+
+  it("recordAiUsage does nothing for no rows", async () => {
+    vi.stubEnv("MONSOON_ACCOUNTS_DATABASE_URL", "postgresql://u:p@127.0.0.1:1/x");
+    await expect(recordAiUsage("c", [])).resolves.toBeUndefined();
+  });
+
+  it("recordAiUsage rejects when the table is missing", async () => {
+    const { cid } = await seed();
+    await client.query("ALTER TABLE ai_usage RENAME TO ai_usage_away");
+    try {
+      await expect(recordAiUsage(cid, [usageRow])).rejects.toMatchObject({ code: "42P01" });
+    } finally {
+      await client.query("ALTER TABLE ai_usage_away RENAME TO ai_usage");
+    }
   });
 
   it("recordActivity with an unreachable db resolves without throwing", async () => {
