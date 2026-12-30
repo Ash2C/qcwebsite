@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAccount } from "@/lib/monsoon/accounts/account";
 import { readOnly } from "@/lib/monsoon/ask/queries";
 import { recentContacts, searchContacts } from "@/lib/monsoon/contacts";
+import { listExplore } from "@/lib/monsoon/explore";
 import { GROUPS, type ContactGroup } from "@/lib/monsoon/group-names";
 import { groupsOn, groupsReady, readSwitches } from "@/lib/monsoon/groups";
 import { listBoard, listImported, listImports, listMembers, listStages, sortHits, withWork, SORTS, type Sort } from "@/lib/monsoon/sift";
@@ -16,6 +17,7 @@ const MIN_QUERY = 2;
 const MAX_QUERY = 100;
 const MAX_LABEL = 80;
 const MAX_STAGE = 60;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * The Contacts list. `q` (2+ characters) searches; without it the pipeline is listed. `high=1`
@@ -30,6 +32,10 @@ const MAX_STAGE = 60;
  *
  * `board=1` answers `{ board }` instead: the Monsoon view, every stage in pipeline order with its count and a dot
  * for each contact (capped a stage). `since` (the `asOf` of an earlier answer) marks the dots added or moved after it as fresh. Only `group` and `role` (one role's contacts only) apply to it besides; it shows the groups the plain list would.
+ *
+ * `explore=1` answers `{ explore }` instead: every member of the groups the plain list would show (or of
+ * the `group` asked for), in short, for the desktop list to count and filter. With `member=<id>` it is that
+ * member only, whatever its group.
  *
  * `group` is `default` (or missing), `all` or a group name. By default a list shows the groups switched
  * on for Contacts (all of them, with `allShown: true`, when none is); a search or an import list shows every group
@@ -58,11 +64,14 @@ async function get(request: Request) {
   const askedGroup = (params.get("group") ?? "").trim().toLowerCase();
   const named = GROUPS.find((g) => g === askedGroup);
   const board = params.get("board") === "1";
+  const explore = params.get("explore") === "1";
+  const memberId = params.get("member");
+  if (explore && memberId !== null && !UUID_RE.test(memberId)) return NextResponse.json({ error: "Unknown contact" }, { status: 400 });
   const roleParam = params.get("role") ?? "";
   const sinceParam = params.get("since") ?? "";
   const boardRole = /^[A-Za-z0-9_-]{1,60}$/.test(roleParam) ? roleParam : "";
-  const searching = !board && label === "" && q.length >= MIN_QUERY;
-  const importing = !board && label !== "";
+  const searching = !board && !explore && label === "" && q.length >= MIN_QUERY;
+  const importing = !board && !explore && label !== "";
 
   try {
     const body = await account.withDb(estate.key, async (db) => {
@@ -84,6 +93,7 @@ async function get(request: Request) {
         }
         const meta = { groupFilter: groups ?? null, ...(allShown ? { allShown: true } : {}) };
         const inGroups = groups ? { groups } : {};
+        if (explore) return { explore: await listExplore(db, memberId !== null ? { memberId } : inGroups), ...meta };
         if (board) {
           // Taken before the read, so nothing that happens during it is missed next time.
           const asOf = new Date().toISOString();

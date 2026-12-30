@@ -1,6 +1,7 @@
 // Thin client for the /api/monsoon routes. Every call resolves with { status, body }; a
 // non-2xx status is data, not an exception. Only a network failure rejects, and so does a
 // request that runs past its time limit (it is aborted): callers treat both alike.
+import type { Explore } from "@/lib/monsoon/explore";
 import type { CardFields, CardKind } from "@/lib/monsoon/extract";
 import type { CardMatch } from "@/lib/monsoon/match";
 import type { CaptureResult } from "@/lib/monsoon/capture";
@@ -319,6 +320,15 @@ export async function searchContacts(
   const params = new URLSearchParams({ estate, q, today: localDay() });
   siftParams(params, sift);
   return parse(await request(`/api/monsoon/contacts?${params}`, { cache: "no-store" }, TIMEOUT_MS.quick));
+}
+
+export type ExploreReply = { explore: Explore; groupFilter?: ContactGroup[] | null; allShown?: boolean };
+/** The desktop list: every shown member in short; with `member`, that one only. */
+export async function loadExplore(estate: string, opts: { group?: GroupChoice; member?: string } = {}): Promise<ApiResult<ExploreReply | { error: string }>> {
+  const params = new URLSearchParams({ estate, explore: "1" });
+  if (opts.group && opts.group !== "default") params.set("group", opts.group);
+  if (opts.member) params.set("member", opts.member);
+  return parse(await request(`/api/monsoon/contacts?${params}`, { cache: "no-store" }, TIMEOUT_MS.standard));
 }
 
 export async function loadProfile(
