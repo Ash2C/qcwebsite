@@ -311,7 +311,8 @@ export default function MonsoonApp() {
       setAsk(EMPTY_ASK);
       setPrepared(null);
       setSendRequest(null);
-      setContacts(START_CONTACTS);
+      // On the desktop, someone going through the list stays on the list in the next CRM.
+      setContacts((c) => (wide && c.view === "list" ? { ...START_CONTACTS, view: "list" } : START_CONTACTS));
       setTodos(EMPTY_TODOS);
       setTodoFocus(null);
       // The user's page is about one CRM too: its work fields and notes do not carry over.

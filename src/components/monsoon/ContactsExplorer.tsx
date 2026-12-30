@@ -6,6 +6,7 @@ import type { ExploreRow, ExploreStage } from "@/lib/monsoon/explore";
 import {
   arrange,
   dayOf,
+  entryLine,
   entryText,
   facets,
   keepPlaces,
@@ -506,7 +507,7 @@ export default function ContactsExplorer({
           </span>
           <span className="min-w-0">
             <span className={`block text-[14px] ${dim}`}>{`Last${lastDay ? ` ${shortDay(lastDay)}` : ""}`}</span>
-            <span className={`block truncate text-[15px] ${r.last ? "" : dim}`}>{r.last ? [capital(r.last.kind), r.last.text].filter(Boolean).join(": ") : "Not contacted yet"}</span>
+            <span className={`block truncate text-[15px] ${r.last ? "" : dim}`}>{r.last ? entryLine(r.last.kind, r.last.text) : "Not contacted yet"}</span>
           </span>
           <span className="min-w-0">
             <span className={`block text-[14px] ${late ? "font-semibold text-red-700 dark:text-red-300" : dim}`}>
@@ -534,7 +535,7 @@ export default function ContactsExplorer({
                   {past.map((t, i) => (
                     <li key={i} className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
                       <span className={dim}>{shortDay(dayOf(t.at))}</span>
-                      <span className="line-clamp-3 break-words">{[capital(actionLabel(t.kind, t.summary)), entryText(t.summary, 400)].filter(Boolean).join(": ")}</span>
+                      <span className="line-clamp-3 break-words">{entryLine(actionLabel(t.kind, t.summary), entryText(t.summary, 400))}</span>
                     </li>
                   ))}
                 </ul>
@@ -557,7 +558,7 @@ export default function ContactsExplorer({
                   </option>
                 ))}
               </select>
-              <button type="button" aria-pressed={r.priority === "high"} disabled={held} className={r.priority === "high" ? `${action} text-ms-blue ring-2 ring-ms-blue dark:text-ms-marigold dark:ring-ms-marigold` : action} onClick={() => void setHigh(r)}>
+              <button type="button" aria-pressed={r.priority === "high"} disabled={held} className={r.priority === "high" ? "h-11 rounded-xl bg-white px-4 text-[15px] font-semibold text-ms-blue ring-2 ring-ms-blue disabled:opacity-50 dark:bg-ms-night-soft dark:text-ms-marigold dark:ring-ms-marigold" : action} onClick={() => void setHigh(r)}>
                 {r.priority === "high" ? "★ High priority" : "High priority"}
               </button>
               <button type="button" disabled={busy} className={action} onClick={() => onOpen(personTarget(r))}>
@@ -631,7 +632,7 @@ export default function ContactsExplorer({
             All
             <span className="ml-1 tabular-nums">{counts.all}</span>
           </button>
-          {estate.roles.map((r) => typeButton(r.key, plural(r.label), counts.roles[r.key] ?? 0))}
+          {[...estate.roles].sort((x, y) => (tally[y.key] ?? 0) - (tally[x.key] ?? 0)).map((r) => typeButton(r.key, plural(r.label), counts.roles[r.key] ?? 0))}
         </div>
       ) : null}
       <div role="group" aria-label="Stage" className="grid grid-cols-[repeat(auto-fit,minmax(96px,1fr))] gap-2.5">

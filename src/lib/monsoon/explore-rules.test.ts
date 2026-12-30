@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ExploreRow } from "./explore";
-import { arrange, dayOf, facets, isQuiet, keepPlaces, NO_FILTERS, regionOf, tilesOf, type ExploreFilters } from "./explore-rules";
+import { arrange, dayOf, entryLine, facets, isQuiet, keepPlaces, NO_FILTERS, regionOf, tilesOf, type ExploreFilters } from "./explore-rules";
 
 const TODAY = "2026-12-30";
 const STAGES = ["uncontacted", "contacted", "engaged", "client", "parked", "passed"].map((key) => ({ key, label: key }));
@@ -44,6 +44,9 @@ describe("the explorer's rules", () => {
     expect(isQuiet(row("a", { last: last("2026-11-30") }), TODAY)).toBe(false);
     expect(isQuiet(row("a", { last: last("2026-11-29") }), TODAY)).toBe(true);
     expect(isQuiet(row("a"), TODAY)).toBe(false);
+  });
+  it("an entry's line never says its kind twice", () => {
+    expect([entryLine("call", "Spoke"), entryLine("email", "Email out: Deck"), entryLine("note", "")]).toEqual(["Call: Spoke", "Email out: Deck", "Note"]);
   });
   it("a date-only entry keeps its date", () => expect(dayOf("2026-12-10T00:00:00.000Z")).toBe("2026-12-10"));
   it("a count follows every filter but its own", () => {

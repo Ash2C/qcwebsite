@@ -66,6 +66,12 @@ export function entryText(summary: string | null, max = 160): string {
   return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
 }
 
+/** "Call: Spoke to them"; the kind is not said twice when the words already start with it ("Email out: Deck"). */
+export function entryLine(kind: string, text: string): string {
+  const label = kind.charAt(0).toUpperCase() + kind.slice(1);
+  return !text ? label : text.toLowerCase().startsWith(kind.toLowerCase()) ? text : `${label}: ${text}`;
+}
+
 type Skip = "stage" | "role" | "place";
 type Context = { filters: ExploreFilters; active: Set<string>; words: string[]; today: string };
 const contextOf = (filters: ExploreFilters, stages: ExploreStage[], today: string): Context => ({

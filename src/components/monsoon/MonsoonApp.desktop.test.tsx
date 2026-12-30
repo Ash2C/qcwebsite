@@ -459,6 +459,19 @@ describe("opening on To do, with the view switch and Add in the header", () => {
     expect(within(left()).queryByRole("button", { name: "High priority" })).not.toBeInTheDocument();
   });
 
+  it("changing CRM stays on the list, and on the view", async () => {
+    const user = userEvent.setup();
+    signedInWith(TRAXO, ZEROONE);
+    await opened();
+    await user.click(headerTab("Contacts"));
+    await user.selectOptions(within(header()).getByRole("combobox", { name: "CRM" }), "zeroone");
+    expect(viewSwitch()).toHaveAttribute("aria-pressed", "true");
+    await user.click(viewSwitch());
+    await user.selectOptions(within(header()).getByRole("combobox", { name: "CRM" }), "traxo");
+    expect(viewSwitch()).toHaveAttribute("aria-pressed", "false");
+    await waitFor(() => expect(m.loadExplore).toHaveBeenLastCalledWith("traxo", expect.anything()));
+  });
+
   it("desktop Contacts has one Monsoon view button, the header's", async () => {
     const user = userEvent.setup();
     await opened();
