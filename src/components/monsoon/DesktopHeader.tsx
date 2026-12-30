@@ -17,7 +17,10 @@ const menuBox =
 const menuItem =
   "min-h-[40px] rounded-lg px-3 text-left text-[14px] text-neutral-900 hover:bg-neutral-100 disabled:opacity-40 dark:text-white dark:hover:bg-white/10";
 
-/** A menu under its button: Escape closes it and returns focus to the button, a click outside closes it. */
+/**
+ * A menu under its button: Escape closes it and returns focus to the button, a click outside closes it.
+ * The Escape is heard before the page's own listeners and marked as used, so it closes only the menu.
+ */
 function useMenu() {
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -27,17 +30,18 @@ function useMenu() {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      e.preventDefault();
       setOpen(false);
       buttonRef.current?.focus();
     };
     const onDown = (e: PointerEvent | MouseEvent) => {
       if (!boxRef.current?.contains(e.target as Node)) setOpen(false);
     };
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
     document.addEventListener("pointerdown", onDown);
     document.addEventListener("mousedown", onDown);
     return () => {
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("pointerdown", onDown);
       document.removeEventListener("mousedown", onDown);
     };
@@ -49,6 +53,10 @@ function useMenu() {
 /** The Add button: one choice runs on the click, two or more open a menu. No choices, no button. */
 function AddButton({ disabled, choices }: { disabled: boolean; choices: { label: string; disabled: boolean; onSelect(): void }[] }) {
   const { open, setOpen, buttonRef, boxRef } = useMenu();
+  // Add going off closes its menu, so it does not come back by itself when Add is on again.
+  useEffect(() => {
+    if (disabled) setOpen(false);
+  }, [disabled, setOpen]);
   if (choices.length === 0) return null;
   const asks = choices.length > 1;
   return (
@@ -67,7 +75,7 @@ function AddButton({ disabled, choices }: { disabled: boolean; choices: { label:
         </svg>
         Add
       </button>
-      {asks && open && !disabled && (
+      {asks && open && (
         <div role="menu" aria-label="Add" className={`${menuBox} left-0`}>
           {choices.map((c) => (
             <button

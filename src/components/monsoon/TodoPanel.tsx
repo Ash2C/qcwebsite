@@ -539,8 +539,9 @@ export default function TodoPanel({
     const onBack = () => showCard(null, "left");
     if (inline) {
       keysRef.current = (e) => {
-        // Keys meant for a box move its cursor, and the what-happened sheet keeps the card as it is.
-        if (sheet || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        // A key already used (Escape closing a header menu) is done with. Keys meant for a box move its
+        // cursor, and the what-happened sheet keeps the card as it is.
+        if (e.defaultPrevented || sheet || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
         const from = e.target instanceof Element ? e.target : null;
         if (from?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
         if (e.key === "ArrowLeft") onPrev();

@@ -224,6 +224,24 @@ describe("DesktopHeader", () => {
     expect(only.onSelect).not.toHaveBeenCalled();
   });
 
+  it("an open Add menu closes when Add is disabled, and stays closed when Add is back", async () => {
+    const { props, user } = setup();
+    const again = (disabled: boolean) => (
+      <>
+        <DesktopHeader {...props} add={{ ...props.add, disabled }} />
+        <button type="button">Elsewhere</button>
+      </>
+    );
+    cleanup();
+    const { rerender } = render(again(false));
+    await user.click(addButton());
+    expect(screen.getByRole("menu", { name: "Add" })).toBeInTheDocument();
+    rerender(again(true));
+    rerender(again(false));
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(addButton()).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("a single disabled choice disables the button", () => {
     const [only] = twoChoices();
     only.disabled = true;

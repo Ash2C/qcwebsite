@@ -56,7 +56,7 @@ vi.mock("./askDevice", async (actual) => ({ ...(await actual<typeof import("./as
 
 const m = vi.mocked(api);
 
-/** Contacts opens on the Monsoon view; this goes to the list with its search box open, where these tests work. Nothing to do on a profile. */
+/** Contacts and To do open on their Monsoon view; this goes to the list (on the phone with its search box open), where these tests work. Nothing to do on a profile. */
 async function toList(user: { click(el: Element): Promise<void> }) {
   const chip = screen.queryByRole("button", { name: "Monsoon view" });
   if (chip?.getAttribute("aria-pressed") === "true") await user.click(chip);
@@ -102,10 +102,11 @@ afterEach(() => {
 });
 
 async function ready() {
-  // The phone opens on To do; these tests start from the capture screen, behind Add in the bottom bar.
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Save" }) ?? screen.queryByRole("navigation", { name: "Main" })).not.toBeNull());
+  // The app opens on To do; these tests start from the capture screen, behind Add (the header's, or the phone's bottom bar).
+  const bar = () => screen.queryByRole("navigation", { name: "Main" }) ?? screen.queryByRole("banner");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Save" }) ?? bar()).not.toBeNull());
   if (!screen.queryByRole("button", { name: "Save" })) {
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", { name: "Add" }));
+    fireEvent.click(within(bar()!).getByRole("button", { name: "Add" }));
     const item = screen.queryByRole("menuitem", { name: "New contact" });
     if (item) fireEvent.click(item);
   }
@@ -116,6 +117,25 @@ const left = () => screen.getByTestId("desktop-left");
 const header = () => screen.getByRole("banner");
 const askBox = () => screen.getByRole("textbox", { name: "Your question" });
 const answer = (text: string) => ({ status: 200, body: { answer: text, refs: [], proposals: [] } }) as never;
+type User = ReturnType<typeof userEvent.setup>;
+const addButton = () => within(header()).getByRole("button", { name: "Add" });
+const headerTab = (name: string) => within(header()).getByRole("button", { name });
+const viewSwitch = () => within(header()).getByRole("button", { name: "Monsoon view" });
+const dots = () => within(left()).queryByRole("region", { name: "To do view" });
+async function addFromHeader(user: User, item: "New contact" | "New to-do") {
+  await user.click(addButton());
+  await user.click(screen.getByRole("menuitem", { name: item }));
+}
+/** To do from the header, then its list. */
+async function todoList(user: User) {
+  await user.click(headerTab("To do"));
+  await toList(user);
+}
+/** The app as it opens, on To do: the dots, or the words for a list with nothing on it. */
+async function opened() {
+  render(<MonsoonApp />);
+  await waitFor(() => expect(dots() ?? screen.queryByText(/Nothing to do yet/)).toBeInTheDocument());
+}
 
 describe("the desktop layout", () => {
   it("shows the header, the panel on the left and Ask open on the right", async () => {
@@ -180,11 +200,12 @@ describe("the desktop layout", () => {
     await user.click(screen.getByRole("menuitem", { name: "Your page" }));
     await waitFor(() => expect(m.loadUserPage).toHaveBeenCalled());
     expect(within(left()).queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
-    for (const name of ["Capture", "To do", "Contacts"]) expect(within(header()).getByRole("button", { name })).toHaveAttribute("aria-pressed", "false");
+    for (const name of ["To do", "Contacts"]) expect(headerTab(name)).toHaveAttribute("aria-pressed", "false");
+    expect(within(header()).queryByRole("button", { name: "Monsoon view" })).not.toBeInTheDocument();
     await user.click(within(header()).getByRole("button", { name: "Dana Lee" }));
     await user.click(screen.getByRole("menuitem", { name: "Claude key" }));
     await waitFor(() => expect(m.loadClaudeKey).toHaveBeenCalled());
-    await user.click(within(header()).getByRole("button", { name: "Capture" }));
+    await addFromHeader(user, "New contact");
     expect(await within(left()).findByRole("button", { name: "Save" })).toBeInTheDocument();
     expect(within(pane()).getByRole("textbox", { name: "Your question" })).toBeInTheDocument();
   });
@@ -210,7 +231,7 @@ describe("the desktop layout", () => {
     await user.click(within(header()).getByRole("button", { name: "Dana Lee" }));
     await user.click(screen.getByRole("menuitem", { name: "Groups" }));
     expect(await within(left()).findByRole("heading", { name: "Groups — Traxo" })).toBeInTheDocument();
-    await user.click(within(header()).getByRole("button", { name: "Capture" }));
+    await addFromHeader(user, "New contact");
     expect(await within(left()).findByRole("button", { name: "Save" })).toBeInTheDocument();
   });
 
@@ -225,6 +246,7 @@ describe("the desktop layout", () => {
     expect(within(header()).getByRole("button", { name: "Contacts" })).toBeDisabled();
     expect(within(header()).getByRole("combobox", { name: "CRM" })).toBeDisabled();
     expect(within(header()).getByRole("button", { name: "Dana Lee" })).toBeDisabled();
+    expect(addButton()).toBeDisabled();
   });
 
   it("with no usable CRM there is no Ask pane", async () => {
@@ -267,7 +289,7 @@ describe("the desktop layout", () => {
     m.todoAction.mockResolvedValue({ status: 200, body: { status: "ok", todo: { ...row, status: "done" } } } as never);
     render(<MonsoonApp />);
     await ready();
-    await user.click(within(header()).getByRole("button", { name: "To do" }));
+    await todoList(user);
     await user.click(await screen.findByRole("button", { name: "Mark done: Sort files" }));
     const undo = await screen.findByRole("button", { name: "Undo" });
     const bar = undo.closest('[role="status"]') as HTMLElement;
@@ -290,7 +312,7 @@ describe("the desktop layout", () => {
       m.askCrm.mockResolvedValue(answer("Here is where things stand."));
       render(<MonsoonApp />);
       await ready();
-      await user.click(within(header()).getByRole("button", { name: "To do" }));
+      await todoList(user);
       // Prepare me is on the to-do's own view.
       await user.click(await screen.findByRole("button", { name: /^Send deck/ }));
       await user.click(screen.getByRole("button", { name: "Prepare me" }));
@@ -311,7 +333,7 @@ describe("the desktop layout", () => {
       const user = userEvent.setup();
       await prepareOnDesktop(user);
       expect(within(pane()).getByText("Looking at Jane Tan · Acme Capital")).toBeInTheDocument();
-      await user.click(within(header()).getByRole("button", { name: "Capture" }));
+      await addFromHeader(user, "New contact");
       expect(within(pane()).queryByText(/Looking at/)).not.toBeInTheDocument();
     });
 
@@ -322,13 +344,169 @@ describe("the desktop layout", () => {
       m.todoAction.mockReturnValue(new Promise(() => {}) as never);
       render(<MonsoonApp />);
       await ready();
-      await user.click(within(header()).getByRole("button", { name: "To do" }));
+      await todoList(user);
       await user.click(await screen.findByRole("button", { name: "Mark done: Send deck" }));
-      await waitFor(() => expect(within(header()).getByRole("button", { name: "Capture" })).toBeDisabled());
+      await waitFor(() => expect(addButton()).toBeDisabled());
       expect(within(header()).getByRole("button", { name: "Contacts" })).toBeDisabled();
       expect(within(header()).getByRole("combobox", { name: "CRM" })).toBeDisabled();
       expect(within(header()).getByRole("button", { name: "Dana Lee" })).toBeDisabled();
     });
+  });
+});
+
+describe("opening on To do, with the view switch and Add in the header", () => {
+  const todo = (id: string, title: string) => ({ id, title, dueDate: null, firstDueDate: null, movedCount: 0, status: "open", outcome: null, closedAt: null, owner: null, mine: true, due: "undated", contact: null });
+  const withTodos = () =>
+    m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [todo("t1", "Send deck"), todo("t2", "Sort files")], done: [] } } as never);
+  const card = (title: string) => within(left()).queryByRole("article", { name: title });
+  async function openCard(user: User, title = "Send deck") {
+    await opened();
+    await user.click(await within(left()).findByRole("button", { name: title }));
+    expect(card(title)).toBeInTheDocument();
+  }
+
+  it("opens on To do with the dots for a CRM with to-dos", async () => {
+    withTodos();
+    await opened();
+    expect(headerTab("To do")).toHaveAttribute("aria-pressed", "true");
+    expect(await within(left()).findByRole("button", { name: "Send deck" })).toBeInTheDocument();
+    expect(viewSwitch()).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    // The list's own Add is the header's now.
+    expect(screen.getAllByRole("button", { name: "Add" })).toHaveLength(1);
+  });
+
+  it("opens on the capture screen for a CRM without to-dos", async () => {
+    signedInWith({ ...TRAXO, todos: false });
+    render(<MonsoonApp />);
+    expect(await within(await screen.findByTestId("desktop-left")).findByRole("button", { name: "Save" })).toBeInTheDocument();
+    for (const name of ["To do", "Contacts"]) expect(headerTab(name)).toHaveAttribute("aria-pressed", "false");
+    expect(within(header()).queryByRole("button", { name: "Monsoon view" })).not.toBeInTheDocument();
+  });
+
+  it("Add, then New contact, shows the capture screen with no tab pressed, and a tab leaves it", async () => {
+    const user = userEvent.setup();
+    await opened();
+    await addFromHeader(user, "New contact");
+    expect(within(left()).getByText("Snap or choose a photo")).toBeInTheDocument();
+    for (const name of ["To do", "Contacts"]) expect(headerTab(name)).toHaveAttribute("aria-pressed", "false");
+    expect(within(header()).queryByRole("button", { name: "Monsoon view" })).not.toBeInTheDocument();
+    await user.click(headerTab("Contacts"));
+    expect(screen.queryByText("Snap or choose a photo")).not.toBeInTheDocument();
+    expect(headerTab("Contacts")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("Add, then New to-do, opens the to-do form, from a page too", async () => {
+    const user = userEvent.setup();
+    await opened();
+    await user.click(headerTab("Contacts"));
+    await user.click(within(header()).getByRole("button", { name: "Dana Lee" }));
+    await user.click(screen.getByRole("menuitem", { name: "Your page" }));
+    await addFromHeader(user, "New to-do");
+    expect(await within(left()).findByRole("heading", { name: "New to-do" })).toBeInTheDocument();
+    expect(headerTab("To do")).toHaveAttribute("aria-pressed", "true");
+    // The form has no Monsoon view.
+    expect(within(header()).queryByRole("button", { name: "Monsoon view" })).not.toBeInTheDocument();
+  });
+
+  it("a CRM without to-dos: Add goes straight to capture, and To do has no view switch", async () => {
+    const user = userEvent.setup();
+    signedInWith({ ...TRAXO, todos: false });
+    render(<MonsoonApp />);
+    await screen.findByRole("button", { name: "Save" });
+    await user.click(headerTab("To do"));
+    expect(within(header()).queryByRole("button", { name: "Monsoon view" })).not.toBeInTheDocument();
+    await user.click(addButton());
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(within(left()).getByRole("button", { name: "Save" })).toBeInTheDocument();
+  });
+
+  it("the header switch toggles To do between the dots and the list, and Contacts between the view and the list", async () => {
+    const user = userEvent.setup();
+    withTodos();
+    await opened();
+    await within(left()).findByRole("button", { name: "Send deck" });
+    await user.click(viewSwitch());
+    expect(dots()).not.toBeInTheDocument();
+    expect(within(left()).getByRole("button", { name: "Mark done: Send deck" })).toBeInTheDocument();
+    expect(viewSwitch()).toHaveAttribute("aria-pressed", "false");
+    await user.click(viewSwitch());
+    expect(dots()).toBeInTheDocument();
+
+    await user.click(headerTab("Contacts"));
+    expect(viewSwitch()).toHaveAttribute("aria-pressed", "true");
+    expect(within(left()).queryByRole("textbox", { name: "Search contacts" })).toBeInTheDocument();
+    await waitFor(() => expect(m.loadBoard).toHaveBeenCalled());
+    await user.click(viewSwitch());
+    expect(viewSwitch()).toHaveAttribute("aria-pressed", "false");
+    expect(within(left()).getByRole("button", { name: "High priority" })).toBeInTheDocument();
+    await user.click(viewSwitch());
+    expect(within(left()).queryByRole("button", { name: "High priority" })).not.toBeInTheDocument();
+  });
+
+  it("desktop Contacts has one Monsoon view button, the header's", async () => {
+    const user = userEvent.setup();
+    await opened();
+    await user.click(headerTab("Contacts"));
+    expect(screen.getAllByRole("button", { name: "Monsoon view" })).toHaveLength(1);
+    expect(header().contains(viewSwitch())).toBe(true);
+    await user.click(viewSwitch());
+    expect(screen.getAllByRole("button", { name: "Monsoon view" })).toHaveLength(1);
+  });
+
+  it("a click on a dot opens the card in the left pane, with Ask still there", async () => {
+    const user = userEvent.setup();
+    withTodos();
+    await openCard(user);
+    expect(dots()).toBeInTheDocument();
+    expect(within(pane()).getByRole("textbox", { name: "Your question" })).toBeInTheDocument();
+    // The switch stays, and takes the card with the dots.
+    await user.click(viewSwitch());
+    expect(card("Send deck")).not.toBeInTheDocument();
+    await user.click(viewSwitch());
+    expect(card("Send deck")).not.toBeInTheDocument();
+  });
+
+  it("narrowing below 1024px with a card open and widening again keeps that to-do open", async () => {
+    const user = userEvent.setup();
+    withTodos();
+    await openCard(user, "Sort files");
+    act(() => screenWidth.set(false));
+    expect(await screen.findByRole("article", { name: "Sort files" })).toBeInTheDocument();
+    act(() => screenWidth.set(true));
+    await waitFor(() => expect(card("Sort files")).toBeInTheDocument());
+  });
+
+  it("one Escape with the Add menu open closes the menu and leaves the card", async () => {
+    const user = userEvent.setup();
+    withTodos();
+    await openCard(user);
+    await user.click(addButton());
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(card("Send deck")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(card("Send deck")).not.toBeInTheDocument();
+  });
+
+  it("one Escape with the name menu open closes the menu and leaves the card", async () => {
+    const user = userEvent.setup();
+    withTodos();
+    await openCard(user);
+    await user.click(within(header()).getByRole("button", { name: "Dana Lee" }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(card("Send deck")).toBeInTheDocument();
+  });
+
+  it("an Ask list on Contacts has no view switch", async () => {
+    const user = userEvent.setup();
+    const view = { kind: "contacts", note: "Showed 1 contact", label: "1 contact · Warm", title: "Warm", contacts: [{ ref: { memberId: "m1", name: "Jane Tan", company: null, kind: "person" }, stage: "lead", lastActionAt: null, reason: null }] };
+    m.askCrm.mockResolvedValue({ status: 200, body: { answer: "One.", refs: [], proposals: [], view } } as never);
+    await opened();
+    await user.type(askBox(), "Who is warm?{Enter}");
+    await within(left()).findByText("From Ask:");
+    expect(within(header()).queryByRole("button", { name: "Monsoon view" })).not.toBeInTheDocument();
   });
 });
 
@@ -530,8 +708,7 @@ describe("the left pane follows the conversation", () => {
       m.askCrm.mockResolvedValue(withView("Two.", LIST_VIEW));
       render(<MonsoonApp />);
       await ready();
-      await user.click(within(header()).getByRole("button", { name: "To do" }));
-      await user.click(await within(left()).findByRole("button", { name: "Add" }));
+      await addFromHeader(user, "New to-do");
       await user.type(within(left()).getByLabelText("What"), "Call the bank");
       await askIt(user);
       await within(pane()).findByText("Two.");
@@ -564,8 +741,8 @@ describe("the left pane follows the conversation", () => {
       await ready();
       await askIt(user, "What should I do?");
       expect((await within(left()).findByText("Sort files")).closest("li")).toHaveAttribute("data-highlight", "true");
-      await user.click(within(header()).getByRole("button", { name: "Capture" }));
-      await user.click(within(header()).getByRole("button", { name: "To do" }));
+      await addFromHeader(user, "New contact");
+      await user.click(headerTab("To do"));
       expect((await within(left()).findByText("Sort files")).closest("li")).not.toHaveAttribute("data-highlight");
     });
   });

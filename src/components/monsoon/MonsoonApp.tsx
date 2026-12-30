@@ -46,7 +46,7 @@ import AskPane from "./AskPane";
 import DesktopHeader, { type Mode } from "./DesktopHeader";
 import DesktopShell from "./DesktopShell";
 import { keepOrStartImport } from "./importStart";
-import { useWide, WIDE_QUERY } from "./useWide";
+import { useWide } from "./useWide";
 import ViewSwitch from "./ViewSwitch";
 import type { Screen } from "@/lib/monsoon/ask/loop";
 import type { ShownContact, TodoDue, View } from "@/lib/monsoon/ask/show";
@@ -209,7 +209,7 @@ export default function MonsoonApp() {
   // it survives closing the window and the passcode screen. Its request logic (useAsk) lives here too, so
   // a question can be sent while the window is not on screen; askBusy is worked out here from both.
   const [mode, setMode] = useState<"capture" | "todo" | "contacts">("capture");
-  // The phone opens on To do (its Monsoon view) once the CRM is known; the desktop on the capture screen.
+  // The app opens on To do (its Monsoon view) once the CRM is known; a CRM without to-dos on the capture screen.
   const started = useRef(false);
   // The phone's Add button, in the bottom bar: its two choices are showing.
   const [addOpen, setAddOpen] = useState(false);
@@ -553,8 +553,7 @@ export default function MonsoonApp() {
       // Set with the CRM itself, so the capture screen never shows first.
       if (!started.current) {
         started.current = true;
-        const desktop = typeof window.matchMedia === "function" && window.matchMedia(WIDE_QUERY).matches;
-        if (!desktop && pick.available && pick.todos) setMode("todo");
+        if (pick.available && pick.todos) setMode("todo");
       }
       setEstateKey(pick.key);
       // A reload keeps the role the user already chose when this estate still offers it.
@@ -1295,9 +1294,29 @@ export default function MonsoonApp() {
   // saved, an import, a to-do write): on the phone those pages have no tabs to leave by.
   const pageWriting = pageWrites.size > 0;
   const headerBusy = busy || batchRunning || askBusy || profileBusy || pageWriting;
+  // The switch between the Monsoon view and the list, in the phone's top row and the desktop header:
+  // on Contacts while no contact is open, and on To do while no to-do is open in the form (on the phone,
+  // nor as a card, which covers the top row; on the desktop the card stands under the dots). The header
+  // stays over every page and the Ask list, which have no Monsoon view, so it drops the switch there.
+  const viewSwitch =
+    !estate?.available || (wide && pagesOpen)
+      ? null
+      : mode === "contacts" && contacts.open === null && !(wide && contacts.askList)
+        ? {
+            on: contacts.view === "monsoon",
+            done: 0,
+            toggle: () => setContacts((c) => ({ ...c, view: c.view === "monsoon" ? "list" : "monsoon", query: "", importLabel: null })),
+          }
+        : mode === "todo" && estate.todos && todos.estate === estate.key && todos.ready !== false && !todos.form && (wide || !todos.card)
+          ? {
+              on: (todos.view ?? "monsoon") === "monsoon",
+              done: (todos.view ?? "monsoon") === "monsoon" ? doneThisWeek(todos.done) : 0,
+              toggle: () => setTodos((t) => ({ ...t, view: (t.view ?? "monsoon") === "monsoon" ? "list" : "monsoon", card: null })),
+            }
+          : null;
   const desktopHeader = wide ? (
     <DesktopHeader
-      mode={keyOpen || userOpen || groupsOpen || mode === "capture" ? null : mode}
+      mode={pagesOpen || mode === "capture" ? null : mode}
       onMode={(m: Mode) => {
         setKeyOpen(false);
         setUserOpen(false);
@@ -1307,8 +1326,15 @@ export default function MonsoonApp() {
         setMode(m);
       }}
       modeDisabled={() => pageWriting || reading || saving || tidying || batchRunning || profileBusy || askBusy}
-      // Add waits as the capture tab did: for a page's own write, Ask and an open profile.
-      add={{ disabled: pageWriting || askBusy || profileBusy, choices: [{ label: "New contact", disabled: false, onSelect: newContact }] }}
+      viewSwitch={viewSwitch && { on: viewSwitch.on, toggle: viewSwitch.toggle }}
+      // Add waits as the phone's does, and for any page's own write. With to-dos it asks which.
+      add={{
+        disabled: addLocked || pageWriting,
+        choices: [
+          { label: "New contact", disabled: addLocked, onSelect: newContact },
+          ...(estate?.todos ? [{ label: "New to-do", disabled: tabLocked, onSelect: newTodo }] : []),
+        ],
+      }}
       estates={estates}
       estateKey={estateKey}
       onEstate={(key) => {
@@ -1344,24 +1370,6 @@ export default function MonsoonApp() {
   // The phone: with a page of their own to open, the light / dark switch and the Claude chip are on it.
   const tucked = !!personName && !!estate?.available;
   const claudeProblem = claude === "missing" || claude === "key_rejected" || claude === "no_credit";
-  // The phone's switch between the Monsoon view and the list, in the top row: on Contacts while no
-  // contact is open, and on To do while no to-do is open as a card or in the form.
-  const viewSwitch =
-    wide || !estate?.available
-      ? null
-      : mode === "contacts" && contacts.open === null
-        ? {
-            on: contacts.view === "monsoon",
-            done: 0,
-            toggle: () => setContacts((c) => ({ ...c, view: c.view === "monsoon" ? "list" : "monsoon", query: "", importLabel: null })),
-          }
-        : mode === "todo" && estate.todos && todos.estate === estate.key && todos.ready !== false && !todos.form && !todos.card
-          ? {
-              on: (todos.view ?? "monsoon") === "monsoon",
-              done: (todos.view ?? "monsoon") === "monsoon" ? doneThisWeek(todos.done) : 0,
-              toggle: () => setTodos((t) => ({ ...t, view: (t.view ?? "monsoon") === "monsoon" ? "list" : "monsoon", card: null })),
-            }
-          : null;
   const mainClass = wide
     ? "mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 px-4 pb-6 pt-6"
     : `mx-auto flex min-h-dvh max-w-md flex-col gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] ${roomForAsk}`;
@@ -1520,8 +1528,9 @@ export default function MonsoonApp() {
             onPrepare={prepare}
             reloadSignal={profileReload}
             focus={wide && todoFocus ? todoFocus : undefined}
-            monsoon={!wide}
-            onAsk={() => openAsk({ focus: true })}
+            monsoon
+            inline={wide}
+            onAsk={wide ? undefined : () => openAsk({ focus: true })}
           />
         ) : mode === "contacts" && estate ? (
           <ContactsPanel
@@ -1535,7 +1544,7 @@ export default function MonsoonApp() {
             onPrepare={prepare}
             reloadSignal={profileReload}
             searchOnDemand={!wide}
-            viewSwitchOutside={!wide}
+            viewSwitchOutside
             fullBleed={!wide}
             onClosed={() => {
               if (!contactFrom) return;
