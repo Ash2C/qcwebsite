@@ -44,7 +44,7 @@
 .signin:hover, .signin:focus-visible { border-color: var(--marigold); }
 .main {
   box-sizing: border-box;
-  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: 72px;
   padding-left: max(20px, env(safe-area-inset-left, 0px));
   padding-right: max(20px, env(safe-area-inset-right, 0px));
 }
@@ -209,3 +209,6 @@
 .done { margin: 0; font-size: 18px; font-weight: 500; }
 .honeypot { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.foot { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 24px; padding: 0 20px calc(32px + env(safe-area-inset-bottom, 0px)); }
+.foot a { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; color: var(--dim); text-decoration: none; }
+.foot a:hover, .foot a:focus-visible { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }

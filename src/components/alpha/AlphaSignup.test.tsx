@@ -57,7 +57,8 @@ describe("Monsoon alpha sign-up page (paused)", () => {
     expect(screen.getByLabelText("Email")).toBeDisabled();
     expect(screen.queryByRole("link", { name: "Sign in with Google" })).not.toBeInTheDocument();
     expect(screen.queryByText(/Google/)).not.toBeInTheDocument();
-    expect(screen.getAllByRole("link")).toHaveLength(1);
+    // Sign in, and the two at the foot that Google asks an app's home page to carry.
+    expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/monsoon", "/privacy", "/terms"]);
   });
 });
 

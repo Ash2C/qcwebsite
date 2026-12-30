@@ -353,6 +353,10 @@ export default function AlphaSignup({
           <p className={styles.sub}>Private alpha</p>
         </section>
       </main>
+      <footer className={styles.foot}>
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+      </footer>
     </div>
   );
 }

@@ -1,0 +1,37 @@
+/* Privacy and terms: long text in the Marigold on night blue brand, the same ground as the home page. */
+.page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: #0c1a33;
+  color: #f4f1e4;
+  font-size: 17px;
+  line-height: 1.6;
+}
+.top, .main, .foot {
+  box-sizing: border-box;
+  max-width: 760px;
+  margin: 0 auto;
+  padding-left: max(20px, env(safe-area-inset-left, 0px));
+  padding-right: max(20px, env(safe-area-inset-right, 0px));
+}
+.top { padding-top: calc(20px + env(safe-area-inset-top, 0px)); }
+.home { display: inline-flex; align-items: center; min-height: 44px; }
+.logo { display: block; height: 34px; width: auto; }
+.main { padding-top: 40px; padding-bottom: 24px; }
+.main h1 { margin: 0; font-family: var(--font-gloock), Georgia, "Times New Roman", serif; font-weight: 400; font-size: clamp(38px, 7vw, 54px); line-height: 1.1; }
+.date { margin: 12px 0 32px; color: #a9b6cc; font-size: 15px; }
+.main h2 { margin: 36px 0 8px; font-size: 20px; font-weight: 600; line-height: 1.3; }
+.main p { margin: 0 0 14px; overflow-wrap: anywhere; }
+.main ul { margin: 0 0 14px; padding-left: 22px; list-style: disc; }
+.main li { margin-bottom: 8px; }
+.main a, .foot a { color: #f5b83d; text-decoration: underline; text-underline-offset: 3px; }
+.page a:focus-visible { outline: 2px solid #f4f1e4; outline-offset: 2px; }
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  padding-top: 8px;
+  padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px));
+  font-size: 15px;
+}
+.foot a { display: inline-flex; align-items: center; min-height: 44px; }
