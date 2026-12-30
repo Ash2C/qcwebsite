@@ -1032,4 +1032,45 @@ describe("closing a contact goes back to where it was opened from", () => {
     await user.click(within(left()).getByRole("button", { name: "Open Jane Tan" }));
     expect(await back("‹ Contacts")).toBeInTheDocument();
   });
+
+  const mainOf = () => left().querySelector("main")!;
+  const narrow = () => {
+    expect(mainOf()).toHaveClass("max-w-3xl");
+    expect(mainOf()).not.toHaveClass("xl:max-w-5xl");
+  };
+
+  it("an open contact widens the column from xl, and To do keeps its width", async () => {
+    const user = userEvent.setup();
+    await fromTodoCard(user);
+    // Below xl the old width still holds.
+    expect(mainOf()).toHaveClass("max-w-3xl", "xl:max-w-5xl");
+    await user.click(await back("‹ To do"));
+    narrow();
+  });
+
+  it("the contact list keeps its width, and the edit form sits in the left column", async () => {
+    const user = userEvent.setup();
+    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [HIT] } } as never);
+    profiles();
+    await opened();
+    await user.click(headerTab("Contacts"));
+    await toList(user);
+    narrow();
+    await user.click(await within(left()).findByRole("button", { name: /Jane Tan/ }));
+    expect(mainOf()).toHaveClass("xl:max-w-5xl");
+    await user.click(await within(left()).findByRole("button", { name: "Edit" }));
+    const form = within(left()).getByRole("button", { name: "Review changes" });
+    expect(left().querySelector("[data-profile-main]")).toContainElement(form);
+    expect(left().querySelector("[data-profile-side]")).not.toContainElement(form);
+  });
+
+  it("Your page open over a contact keeps the usual width", async () => {
+    const user = userEvent.setup();
+    await fromTodoCard(user);
+    // The profile has a header element of its own, so the name menu is found on the whole screen.
+    await user.click(screen.getByRole("button", { name: "Dana Lee" }));
+    await user.click(screen.getByRole("menuitem", { name: "Your page" }));
+    await waitFor(() => expect(m.loadUserPage).toHaveBeenCalled());
+    narrow();
+  });
 });

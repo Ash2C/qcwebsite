@@ -402,6 +402,7 @@ export default function ContactsPanel({
         key={targetKey(open)}
         step={at >= 0 ? { prev: stepTo(at - 1), next: stepTo(at + 1) } : undefined}
         fullBleed={fullBleed}
+        columns={!fullBleed}
         onAsk={fullBleed ? onOpenAsk : undefined}
         askDisabled={askDisabled}
         run={at >= 0 ? { index: at, count: stops.length } : undefined}

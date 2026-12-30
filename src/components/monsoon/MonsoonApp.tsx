@@ -1376,8 +1376,10 @@ export default function MonsoonApp() {
   // The phone: with a page of their own to open, the light / dark switch and the Claude chip are on it.
   const tucked = !!personName && !!estate?.available;
   const claudeProblem = claude === "missing" || claude === "key_rejected" || claude === "no_credit";
+  // An open contact lays itself out in two columns from xl, so it gets a wider column there.
+  const contactShowing = mode === "contacts" && contacts.open !== null && !pagesOpen;
   const mainClass = wide
-    ? "mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 px-4 pb-6 pt-6"
+    ? `mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 px-4 pb-6 pt-6${contactShowing ? " xl:max-w-5xl" : ""}`
     : `mx-auto flex min-h-dvh max-w-md flex-col gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] ${roomForAsk}`;
   const frame = (main: React.ReactNode) =>
     wide ? (
