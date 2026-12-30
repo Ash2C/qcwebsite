@@ -815,6 +815,9 @@ export default function ContactsExplorer({
   );
 }
 
+/** The More card's width in px (w-72). */
+const CARD_WIDTH = 288;
+
 function MoreMenu({
   order,
   onOrder,
@@ -836,6 +839,14 @@ function MoreMenu({
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
+  // The button can wrap to the start of a line: the card opens to the right when it fits there, else to the left.
+  const [toLeft, setToLeft] = useState(false);
+  const toggle = () => {
+    const at = button.current?.getBoundingClientRect();
+    const pane = button.current?.closest(".overflow-y-auto")?.getBoundingClientRect();
+    if (at) setToLeft(at.left + CARD_WIDTH > (pane?.right ?? window.innerWidth) - 16);
+    setOpen((o) => !o);
+  };
   useEffect(() => {
     if (!open) return;
     const away = (e: Event) => {
@@ -873,14 +884,14 @@ function MoreMenu({
   );
   return (
     <div ref={box} className="relative">
-      <button ref={button} type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className={chip(false)}>
+      <button ref={button} type="button" aria-expanded={open} onClick={toggle} className={chip(false)}>
         More
         <span aria-hidden="true" className="text-[11px]">
           ▾
         </span>
       </button>
       {open ? (
-        <div role="group" aria-label="More" className={`${card} absolute right-0 top-12 z-20 flex w-72 flex-col gap-3 p-4 shadow-lg`}>
+        <div role="group" aria-label="More" className={`${card} absolute ${toLeft ? "right-0" : "left-0"} top-12 z-20 flex w-72 flex-col gap-3 p-4 shadow-lg`}>
           {pick("Order", order, onOrder, ORDERS.map((o) => [o.value, o.label]))}
           {group === null ? null : pick("Group", group, (v) => onGroup(v as GroupChoice), GROUPS)}
           {imports.length === 0 && importLabel === null
