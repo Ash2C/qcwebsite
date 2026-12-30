@@ -1002,6 +1002,8 @@ describe("ProfileView: two columns on a wide window", () => {
     await flush();
     expect(screen.getByRole("region", { name: "Timeline" })).toBe(side());
     expect(side()).toHaveAttribute("tabindex", "0");
+    // The brand's accent in place of the site's cyan focus outline.
+    expect(side()).toHaveClass("focus-visible:outline-ms-blue", "dark:focus-visible:outline-ms-marigold");
   });
 
   it("Show all still expands the timeline in the right column", async () => {

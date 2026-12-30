@@ -1238,4 +1238,33 @@ describe("closing a contact goes back to where it was opened from", () => {
     await user.click(await back("‹ Contacts"));
     expect(scroller().scrollTop).not.toBe(900);
   });
+
+  it("a contact closed on the narrow layout leaves no place to restore on the wide one", async () => {
+    const user = userEvent.setup();
+    await fromFarDownList(user);
+    act(() => screenWidth.set(false));
+    await user.click(await screen.findByRole("button", { name: "Close contact" }));
+    act(() => screenWidth.set(true));
+    scrolledTo(5);
+    await user.click(headerTab("To do"));
+    expect(scroller().scrollTop).toBe(5);
+  });
+
+  it("the Groups page's scroll position is not remembered as To do's", async () => {
+    const user = userEvent.setup();
+    profiles();
+    refAnswer();
+    m.fetchGroups.mockReturnValue(new Promise(() => {}) as never);
+    await opened();
+    await user.click(within(header()).getByRole("button", { name: "Dana Lee" }));
+    await user.click(screen.getByRole("menuitem", { name: "Groups" }));
+    scrolledTo(700);
+    await user.type(askBox(), "Who is Jane?{Enter}");
+    await user.click(await within(pane()).findByRole("button", { name: /Jane Tan/ }));
+    // The chip leaves Groups on screen; closing it shows the contact.
+    await user.click(within(left()).getByRole("button", { name: /Back|‹/ }));
+    await within(left()).findByRole("heading", { name: "Jane Tan" });
+    await user.click(await back("‹ To do"));
+    expect(scroller().scrollTop).toBe(0);
+  });
 });

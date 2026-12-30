@@ -400,8 +400,8 @@ export default function MonsoonApp() {
   // Counts every focus, also across clears: the To do panel tells a new one from a handled one by it.
   const focusCount = useRef(0);
   // The latest of everything applyView reads: it runs from inside a send that began on an older render.
-  const paneRef = useRef({ wide, estateKey: estate?.key, mode, contacts, todos, keyOpen, userOpen });
-  paneRef.current = { wide, estateKey: estate?.key, mode, contacts, todos, keyOpen, userOpen };
+  const paneRef = useRef({ wide, estateKey: estate?.key, mode, contacts, todos, keyOpen, userOpen, groupsOpen });
+  paneRef.current = { wide, estateKey: estate?.key, mode, contacts, todos, keyOpen, userOpen, groupsOpen };
   // A highlight is shown once: it goes when the user leaves the To do tab (or opens a page over it),
   // so coming back later shows the plain list and scrolls nowhere.
   useEffect(() => {
@@ -438,7 +438,7 @@ export default function MonsoonApp() {
       setContacts((c) => ({ ...withOpen(c, null), askList: { title: view.title, contacts: view.contacts } }));
       setMode("contacts");
     } else if (view.kind === "contact") {
-      rememberPlace(now.mode, now.contacts.open !== null, now.keyOpen || now.userOpen);
+      rememberPlace(now.mode, now.contacts.open !== null, now.keyOpen || now.userOpen || now.groupsOpen);
       setContacts((c) => withOpen(c, refTarget(view.ref)));
       setMode("contacts");
     } else {
@@ -768,7 +768,7 @@ export default function MonsoonApp() {
   }, [shownContact, mode]);
   function openContact(target: ContactTarget) {
     if (askBusy || profileBusy) return;
-    rememberPlace(mode, contacts.open !== null, keyOpen || userOpen);
+    rememberPlace(mode, contacts.open !== null, keyOpen || userOpen || groupsOpen);
     setContacts((c) => withOpen(c, target));
     setKeyOpen(false);
     setUserOpen(false);
@@ -781,7 +781,7 @@ export default function MonsoonApp() {
   function openAndResearch(personId: string) {
     if (askBusy || profileBusy) return;
     // Desktop only: on the phone, closing a researched contact goes to the list, as it did.
-    if (wide) rememberPlace(mode, contacts.open !== null, keyOpen || userOpen);
+    if (wide) rememberPlace(mode, contacts.open !== null, keyOpen || userOpen || groupsOpen);
     setContacts((c) => withOpenResearch(c, personId));
     setKeyOpen(false);
     setUserOpen(false);
@@ -1591,8 +1591,9 @@ export default function MonsoonApp() {
               listFrom.current = paneTop();
             }}
             onClosed={() => {
-              // Back: the screen returned to gets its place again.
-              paneRestore.current = contactFrom ? paneFrom.current : listFrom.current;
+              // Back: the screen returned to gets its place again. The phone has no pane to place, and a
+              // position kept there would fire later on the wide layout.
+              paneRestore.current = !wide ? null : contactFrom ? paneFrom.current : listFrom.current;
               listFrom.current = null;
               if (!contactFrom) return;
               setContactFrom(null);
