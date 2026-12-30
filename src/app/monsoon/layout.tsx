@@ -33,6 +33,8 @@ export default function MonsoonLayout({ children }: { children: React.ReactNode 
       {/* A light or dark choice stored in this browser marks <html> before anything paints. */}
       <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       <style>{`html,body{background:#F1F2EE}@media (prefers-color-scheme:dark){html:not([data-theme=light]),html:not([data-theme=light]) body{background:#0C1A33}}html[data-theme=dark],html[data-theme=dark] body{background:#0C1A33}`}</style>
+      {/* The keyboard focus ring (globals.css): blue on the light ground, marigold on the dark one. */}
+      <style>{`html{--focus-ring:#14315F}@media (prefers-color-scheme:dark){html:not([data-theme=light]){--focus-ring:#F5B83D}}html[data-theme=dark]{--focus-ring:#F5B83D}`}</style>
       {children}
     </div>
   );
