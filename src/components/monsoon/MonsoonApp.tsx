@@ -438,7 +438,7 @@ export default function MonsoonApp() {
       setContacts((c) => ({ ...withOpen(c, null), askList: { title: view.title, contacts: view.contacts } }));
       setMode("contacts");
     } else if (view.kind === "contact") {
-      if (now.mode !== "contacts") recordOrigin(now.mode, now.keyOpen || now.userOpen);
+      rememberPlace(now.mode, now.contacts.open !== null, now.keyOpen || now.userOpen);
       setContacts((c) => withOpen(c, refTarget(view.ref)));
       setMode("contacts");
     } else {
@@ -739,24 +739,36 @@ export default function MonsoonApp() {
   // a contact shows from its top, and Back gives the screen it was opened from its place again.
   const paneScroller = useRef<HTMLDivElement>(null);
   const paneFrom = useRef(0);
-  const paneRestore = useRef(false);
-  /** Notes the screen a contact is opened from, and where it stood; under a page, that is not known. */
-  function recordOrigin(from: "capture" | Mode, covered: boolean) {
-    setContactFrom(from);
-    paneFrom.current = covered ? 0 : (paneScroller.current?.scrollTop ?? 0);
+  const listFrom = useRef<number | null>(null);
+  // What Back has just asked for, applied once that screen is rendered.
+  const paneRestore = useRef<number | null>(null);
+  const paneTop = () => paneScroller.current?.scrollTop ?? 0;
+  /**
+   * Notes where a contact is opened from: another screen (which Back returns to) or the Contacts
+   * list, and where either stood. Under a page that is not known.
+   */
+  function rememberPlace(from: "capture" | Mode, contactOpen: boolean, covered: boolean) {
+    if (from !== "contacts") {
+      setContactFrom(from);
+      paneFrom.current = covered ? 0 : paneTop();
+    } else if (!contactOpen && !covered) listFrom.current = paneTop();
   }
+  // The list's place is forgotten once Contacts is left by a tab or a page is opened over it.
+  useEffect(() => {
+    if (mode !== "contacts" || keyOpen || userOpen || groupsOpen) listFrom.current = null;
+  }, [mode, keyOpen, userOpen, groupsOpen]);
   const shownContact =
     wide && mode === "contacts" && contacts.open !== null && !keyOpen && !userOpen && !groupsOpen ? targetKey(contacts.open) : null;
   // A layout effect, so that an open to-do card's own scroll, which runs later, has the last word.
   useLayoutEffect(() => {
     const pane = paneScroller.current;
     if (pane && shownContact !== null) pane.scrollTop = 0;
-    else if (pane && paneRestore.current) pane.scrollTop = paneFrom.current;
-    paneRestore.current = false;
+    else if (pane && paneRestore.current !== null) pane.scrollTop = paneRestore.current;
+    paneRestore.current = null;
   }, [shownContact, mode]);
   function openContact(target: ContactTarget) {
     if (askBusy || profileBusy) return;
-    if (mode !== "contacts") recordOrigin(mode, keyOpen || userOpen);
+    rememberPlace(mode, contacts.open !== null, keyOpen || userOpen);
     setContacts((c) => withOpen(c, target));
     setKeyOpen(false);
     setUserOpen(false);
@@ -769,7 +781,7 @@ export default function MonsoonApp() {
   function openAndResearch(personId: string) {
     if (askBusy || profileBusy) return;
     // Desktop only: on the phone, closing a researched contact goes to the list, as it did.
-    if (wide && mode !== "contacts") recordOrigin(mode, keyOpen || userOpen);
+    if (wide) rememberPlace(mode, contacts.open !== null, keyOpen || userOpen);
     setContacts((c) => withOpenResearch(c, personId));
     setKeyOpen(false);
     setUserOpen(false);
@@ -1575,10 +1587,15 @@ export default function MonsoonApp() {
             searchOnDemand={!wide}
             viewSwitchOutside
             fullBleed={!wide}
+            onLeaveList={() => {
+              listFrom.current = paneTop();
+            }}
             onClosed={() => {
+              // Back: the screen returned to gets its place again.
+              paneRestore.current = contactFrom ? paneFrom.current : listFrom.current;
+              listFrom.current = null;
               if (!contactFrom) return;
               setContactFrom(null);
-              paneRestore.current = true;
               setMode(contactFrom);
             }}
             // The phone closes with a cross; the desktop's back link says where it goes.

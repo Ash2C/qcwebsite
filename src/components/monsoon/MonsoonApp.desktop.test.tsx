@@ -1191,4 +1191,51 @@ describe("closing a contact goes back to where it was opened from", () => {
     await within(left()).findByRole("heading", { name: "Jane Tan" });
     expect(scroller().scrollTop).toBe(0);
   });
+
+  const HITS = [HIT, { ...HIT, personId: "p2", name: "Ravi Patel" }];
+  /** The Contacts list, scrolled far down, and Jane opened from it. */
+  async function fromFarDownList(user: User) {
+    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: HITS } } as never);
+    profiles();
+    await opened();
+    await user.click(headerTab("Contacts"));
+    await toList(user);
+    scrolledTo(900);
+    await user.click(await within(left()).findByRole("button", { name: /Jane Tan/ }));
+    await within(left()).findByRole("heading", { name: "Jane Tan" });
+  }
+
+  it("the Contacts list keeps its place after a contact is closed", async () => {
+    const user = userEvent.setup();
+    await fromFarDownList(user);
+    expect(scroller().scrollTop).toBe(0);
+    scroller().scrollTop = 40;
+    await user.click(await back("‹ Contacts"));
+    expect(searchBox()).toBeInTheDocument();
+    expect(scroller().scrollTop).toBe(900);
+  });
+
+  it("stepping shows each contact from the top and Back still returns to the list's place", async () => {
+    const user = userEvent.setup();
+    await fromFarDownList(user);
+    scroller().scrollTop = 40;
+    await user.click(within(left()).getByRole("button", { name: "Next contact" }));
+    await within(left()).findByRole("heading", { name: "Ravi Patel" });
+    expect(scroller().scrollTop).toBe(0);
+    await user.click(await back("‹ Contacts"));
+    expect(scroller().scrollTop).toBe(900);
+  });
+
+  it("a page opened over the contact forgets the list's place", async () => {
+    const user = userEvent.setup();
+    await fromFarDownList(user);
+    // The profile has a header element of its own, so the name menu is found on the whole screen.
+    await user.click(screen.getByRole("button", { name: "Dana Lee" }));
+    await user.click(screen.getByRole("menuitem", { name: "Your page" }));
+    await waitFor(() => expect(m.loadUserPage).toHaveBeenCalled());
+    await user.click(within(screen.getByRole("group", { name: "Mode" })).getByRole("button", { name: "Contacts" }));
+    await within(left()).findByRole("heading", { name: "Jane Tan" });
+    await user.click(await back("‹ Contacts"));
+    expect(scroller().scrollTop).not.toBe(900);
+  });
 });
