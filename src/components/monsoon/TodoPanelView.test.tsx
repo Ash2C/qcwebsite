@@ -448,3 +448,180 @@ describe("to-dos as cards", () => {
     expect(screen.getByRole("region", { name: "To do view" })).toBeInTheDocument();
   });
 });
+
+describe("the To do view on the desktop layout", () => {
+  type Focus = { bucket: null; ids: string[]; nonce: number };
+  function Desk({ focus }: { focus?: Focus }) {
+    const [state, setState] = useState<TodosState>(EMPTY_TODOS);
+    return (
+      <>
+        <input aria-label="Elsewhere" />
+        <TodoPanel estate={ESTATE} state={state} onState={setState} onUnauthorized={() => {}} onOpenContact={onOpenContact} onPrepare={onPrepare} monsoon inline focus={focus} />
+      </>
+    );
+  }
+  async function show(open: Todo[]) {
+    m.loadTodos.mockResolvedValue(reply(open));
+    const view = render(<Desk />);
+    await screen.findByRole("region", { name: "To do view" });
+    return { ...view, user: userEvent.setup() };
+  }
+  const dots = () => screen.getByRole("region", { name: "To do view" });
+  const dot = (title: string) => within(dots()).getByRole("button", { name: title });
+  const shown = (title: string) => expect(screen.getByRole("article", { name: title })).toBeInTheDocument();
+
+  it("starts on the dots; a click puts the card under them, and the same dot closes it", async () => {
+    const t = five();
+    const { user, container } = await show(t.all);
+    expect(screen.queryByRole("article")).toBeNull();
+    await user.click(dot("Send the term sheet"));
+    shown("Send the term sheet");
+    const card = container.querySelector("[data-todo-card]") as HTMLElement;
+    expect(dots().compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(container.querySelector("[data-full-bleed]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ask Monsoon" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+    expect(dot("Send the term sheet")).toHaveAttribute("aria-pressed", "true");
+    await user.click(dot("Send the term sheet"));
+    expect(screen.queryByRole("article")).toBeNull();
+    expect(dots()).toBeInTheDocument();
+  });
+
+  it("steps with the buttons and the arrow keys, stops at the first, and Escape closes", async () => {
+    const t = five();
+    const { user } = await show(t.all);
+    await user.click(dot("Chase the NDA"));
+    // There is none before the first: the card stays.
+    fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+    shown("Chase the NDA");
+    await user.click(screen.getByRole("button", { name: "Next to-do" }));
+    shown("Send the term sheet");
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    shown("Book a room");
+    expect(screen.getByRole("article").className).not.toContain("animate");
+    fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+    shown("Send the term sheet");
+    expect(dots().className).not.toContain("animate");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("article")).toBeNull();
+    expect(dots()).toBeInTheDocument();
+    expect(dots().className).not.toContain("animate");
+  });
+
+  it("leaves the keys alone when they are typed in a box or come with a modifier", async () => {
+    const t = five();
+    const { user, container } = await show(t.all);
+    await user.click(dot("Chase the NDA"));
+    const others = ["textarea", "select"].map((tag) => container.appendChild(document.createElement(tag)));
+    const editable = container.appendChild(document.createElement("div"));
+    editable.setAttribute("contenteditable", "true");
+    for (const box of [screen.getByRole("textbox", { name: "Elsewhere" }), ...others, editable]) {
+      fireEvent.keyDown(box, { key: "ArrowRight" });
+      fireEvent.keyDown(box, { key: "Escape" });
+      shown("Chase the NDA");
+    }
+    for (const held of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
+      fireEvent.keyDown(document.body, { key: "ArrowRight", ...held });
+      shown("Chase the NDA");
+    }
+    await user.click(screen.getByRole("button", { name: "Later" }));
+    fireEvent.keyDown(screen.getByLabelText("Pick a date"), { key: "Escape" });
+    shown("Chase the NDA");
+  });
+
+  it("leaves the keys alone while the what-happened sheet is open", async () => {
+    const t = five();
+    const { user } = await show(t.all);
+    await user.click(dot("Chase the NDA"));
+    m.todoAction.mockResolvedValue(written({ ...t.late, status: "done" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await user.click(await screen.findByRole("button", { name: "Add what happened" }));
+    expect(screen.getByRole("dialog", { name: "Done: Chase the NDA" })).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    shown("Send the term sheet");
+  });
+
+  it("Done ticks the card's to-do and shows the next one, with one Undo bar", async () => {
+    const t = five();
+    const { user } = await show(t.all);
+    await user.click(dot("Chase the NDA"));
+    m.todoAction.mockResolvedValue(written({ ...t.late, status: "done" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(m.todoAction).toHaveBeenCalledWith("traxo", { action: "complete", id: t.late.id });
+    shown("Send the term sheet");
+    expect(dots()).toBeInTheDocument();
+    expect(await screen.findAllByRole("button", { name: "Undo" })).toHaveLength(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("Done on the only open to-do closes the card and shows the empty words", async () => {
+    const t = five();
+    const { user } = await show([t.plain]);
+    await user.click(dot("Book a room"));
+    m.todoAction.mockResolvedValue(written({ ...t.plain, status: "done" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("article")).toBeNull();
+    expect(screen.getByText("Nothing to do yet. Add your first to-do.")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeInTheDocument();
+  });
+
+  it("a failed write is said once, on the open card", async () => {
+    const t = five();
+    const { user, container } = await show(t.all);
+    await user.click(dot("Chase the NDA"));
+    m.todoAction.mockResolvedValue({ status: 409, body: { error: "It changed." } } as never);
+    await user.click(screen.getByRole("button", { name: "Later" }));
+    await user.click(screen.getByRole("button", { name: "Tomorrow" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("It changed.");
+    expect(container.querySelector("[data-todo-card]")).toContainElement(alert);
+  });
+
+  it("a new focus from Ask switches to the list with the rows highlighted, once", async () => {
+    const t = five();
+    m.loadTodos.mockResolvedValue(reply(t.all));
+    const view = render(<Desk />);
+    await screen.findByRole("region", { name: "To do view" });
+    const user = userEvent.setup();
+    await user.click(dot("Chase the NDA"));
+    view.rerender(<Desk focus={{ bucket: null, ids: [t.week.id], nonce: 1 }} />);
+    expect(screen.queryByRole("region", { name: "To do view" })).toBeNull();
+    expect(screen.queryByRole("article")).toBeNull();
+    const marked = view.container.querySelector('[data-highlight="true"]') as HTMLElement;
+    expect(marked).toHaveTextContent("Draft the update");
+  });
+
+  it("scrolls to the highlighted row, not to the dots' line, when Ask points at a to-do", async () => {
+    const t = five();
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    try {
+      m.loadTodos.mockResolvedValue(reply(t.all));
+      const view = render(<Desk />);
+      await screen.findByRole("region", { name: "To do view" });
+      view.rerender(<Desk focus={{ bucket: "week" as never, ids: [t.week.id], nonce: 1 }} />);
+      await waitFor(() => expect(scrolled).toHaveLength(1));
+      expect(scrolled[0]).toHaveAttribute("data-highlight", "true");
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it("Edit opens the form and saving returns to the dots", async () => {
+    const t = five();
+    const { user } = await show(t.all);
+    await user.click(dot("Book a room"));
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByRole("heading", { name: "Edit to-do" })).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    m.todoAction.mockResolvedValue(written({ ...t.plain, title: "Book the big room" }));
+    const what = screen.getByDisplayValue("Book a room");
+    await user.clear(what);
+    await user.type(what, "Book the big room");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("region", { name: "To do view" })).toBeInTheDocument();
+    shown("Book the big room");
+  });
+});
