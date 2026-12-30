@@ -138,13 +138,14 @@ export function arrange(rows: ExploreRow[], filters: ExploreFilters, stages: Exp
 
 /**
  * The layout after the rows were read again: everyone listed stays exactly where they are, whatever
- * changed about them; those gone from the CRM go, and those new to it take their place in the order.
+ * changed about them; those gone from the CRM go, and anyone who fits the filters now and was not
+ * listed (new, or changed elsewhere) takes their place in the order.
  */
-export function keepPlaces(old: Layout, before: Set<string>, rows: ExploreRow[], filters: ExploreFilters, stages: ExploreStage[], today: string): Layout {
+export function keepPlaces(old: Layout, rows: ExploreRow[], filters: ExploreFilters, stages: ExploreStage[], today: string): Layout {
   const now = new Set(rows.map((r) => r.memberId));
+  const listed = new Set(old.flatMap((g) => g.ids));
   const out = old.map((g) => ({ key: g.key, ids: g.ids.filter((id) => now.has(id)) }));
-  const fresh = arrange(rows.filter((r) => !before.has(r.memberId)), filters, stages, today);
-  if (fresh.length === 0) return out.filter((g) => g.ids.length > 0);
+  const fresh = arrange(rows.filter((r) => !listed.has(r.memberId)), filters, stages, today);
   const byId = new Map(rows.map((r) => [r.memberId, r]));
   const ahead = compare(filters.order, filters.flip);
   for (const g of fresh) {

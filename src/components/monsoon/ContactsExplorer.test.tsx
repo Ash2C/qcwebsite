@@ -51,6 +51,10 @@ const start = async (from?: Partial<ContactsState>) => {
 const names = () => screen.queryAllByRole("button", { expanded: false }).concat(screen.queryAllByRole("button", { expanded: true })).map((b) => b.querySelector(".font-semibold")?.textContent ?? "").filter((t) => /^[A-Z][a-z]+ /.test(t)).map((t) => t.replace("★", "").trim()).sort();
 const tile = (name: RegExp) => within(screen.getByRole("group", { name: "Stage" })).getByRole("button", { name });
 const press = (name: string | RegExp) => user.click(screen.getByRole("button", { name }));
+const moveTo = async (stage: string) => {
+  await press(/^Stage: /);
+  await user.click(within(screen.getByRole("group", { name: /^Move / })).getByRole("button", { name: stage }));
+};
 const signedAs = (proposal: object) => ({ status: 200, body: { ok: true, signed: { proposal, signature: "s" } } }) as never;
 const acted = (status: string, message = "Done.") => ({ status: 200, body: { status, message } }) as never;
 
@@ -143,7 +147,7 @@ describe("the explorer: acting from the list", () => {
       rows = rows.map((r) => (r.memberId === "1" ? { ...r, stage: (b.proposal as unknown as { to?: string }).to ?? "contacted" } : r));
       return acted("moved");
     });
-    await user.selectOptions(screen.getByLabelText("Stage", { selector: "select" }), "contacted");
+    await moveTo("Contacted");
     await waitFor(() => expect(tile(/Contacted/)).toHaveTextContent("2"));
     expect(m.proposeChange).toHaveBeenCalledWith({ estate: "a", kind: "move_stage", target: { memberId: "1" }, stage: "contacted" });
     expect(within(screen.getByRole("region", { name: "Engaged" })).getByText(/Now Contacted/)).toBeInTheDocument();
@@ -163,6 +167,17 @@ describe("the explorer: acting from the list", () => {
     await user.click(await screen.findByRole("button", { name: "Undo" }));
     expect(await screen.findByText(/^Not undone/)).toBeInTheDocument();
     expect(m.actOnCrm).toHaveBeenCalledTimes(1);
+  });
+  it("a change is refused, and nothing written, when they were moved elsewhere since the list was read", async () => {
+    await start();
+    await press(/^Ann Lee/);
+    m.proposeChange.mockResolvedValue(signedAs({ kind: "move_stage", fromStage: "passed" }));
+    rows = rows.map((r) => (r.memberId === "1" ? { ...r, stage: "passed" } : r));
+    await moveTo("Contacted");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Changed elsewhere");
+    expect(await screen.findByText(/Now Passed/)).toBeInTheDocument();
+    expect(m.actOnCrm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
   it("a failed note keeps what was typed, also through a filter and a re-read; then it saves", async () => {
     await start();
@@ -186,9 +201,9 @@ describe("the explorer: acting from the list", () => {
   it("a refusal is said in the row", async () => {
     await start();
     await press(/^Ann Lee/);
-    m.proposeChange.mockResolvedValue(signedAs({ kind: "move_stage" }));
+    m.proposeChange.mockResolvedValue(signedAs({ kind: "move_stage", fromStage: "engaged" }));
     m.actOnCrm.mockResolvedValue(acted("changed", "Ann Lee is now in Passed; nothing changed."));
-    await user.selectOptions(screen.getByLabelText("Stage", { selector: "select" }), "contacted");
+    await moveTo("Contacted");
     expect(await screen.findByRole("alert")).toHaveTextContent("Ann Lee is now in Passed");
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
@@ -210,7 +225,8 @@ describe("the explorer: acting from the list", () => {
     await start();
     await press(/^Ann Lee/);
     act(() => setAsk(true));
-    expect(screen.getByLabelText("Stage", { selector: "select" })).toBeDisabled();
+    await press("Stage: Engaged");
+    expect(within(screen.getByRole("group", { name: "Move Ann Lee to" })).getByRole("button", { name: "Contacted" })).toBeDisabled();
     expect(screen.getByText("Saving waits until Ask is done.")).toBeInTheDocument();
   });
 });
@@ -233,13 +249,24 @@ describe("the explorer: coming back", () => {
     expect(await screen.findByText("Flo New")).toBeInTheDocument();
     expect(names()).toEqual(["Ann Lee", "Bo Chan", "Cy Park", "Flo New"]);
   });
+  it("a re-read never pushes the open row, or a note being typed, off the screen", async () => {
+    rows = Array.from({ length: 8 }, (_, i) => row(`m${i}`, `Mo Lee${"abcdefgh"[i]}`));
+    await start();
+    await press(/^Mo Leeh/);
+    await press("Add note");
+    await user.type(screen.getByLabelText("Note"), "Half");
+    rows = [...rows, row("z", "Aa First", { priority: "high" })];
+    act(() => bump());
+    await screen.findByText("Aa First");
+    expect(screen.getByLabelText("Note")).toHaveValue("Half");
+  });
   it("changing CRM during a save shows and changes nothing of the other", async () => {
     await start();
     await press(/^Ann Lee/);
     let answer: (v: never) => void = () => {};
-    m.proposeChange.mockResolvedValue(signedAs({ kind: "move_stage" }));
+    m.proposeChange.mockResolvedValue(signedAs({ kind: "move_stage", fromStage: "engaged" }));
     m.actOnCrm.mockReturnValue(new Promise((r) => (answer = r)) as never);
-    await user.selectOptions(screen.getByLabelText("Stage", { selector: "select" }), "contacted");
+    await moveTo("Contacted");
     act(() => setCrm(estate({ key: "b", label: "Beta" })));
     await screen.findByRole("searchbox");
     await waitFor(() => expect(state.explore?.estate).toBe("b"));

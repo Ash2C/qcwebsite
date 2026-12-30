@@ -39,7 +39,8 @@ const MAX_TODO = 300;
 const SAVE_FAILURE = "Could not save. Check signal and try again.";
 
 /** What was typed under a contact and not saved yet; it stays with them until it is. */
-type Draft = { form: "todo" | "note" | null; note: string; todo: string; due: string };
+type Draft = { form: "todo" | "note" | "stage" | null; note: string; todo: string; /** null until chosen: today */ due: string | null };
+const NO_DRAFT: Draft = { form: null, note: "", todo: "", due: null };
 /**
  * What the explorer remembers while a profile, an Ask list or another tab is on screen. Held by the app in
  * memory only, for one CRM. `source` is the read the rows came from; `place.top` is the scroll position,
@@ -161,7 +162,7 @@ export default function ContactsExplorer({
 
   // --- Reading ----------------------------------------------------------------------------------
   const source = `${group}|${importLabel ?? ""}`;
-  const [phase, setPhase] = useState<"loading" | "ready" | "failed">(m.source === source ? "ready" : "loading");
+  const [phase, setPhase] = useState<"loading" | "ready" | "failed">("loading");
   const [tick, setTick] = useState(0);
   const [meta, setMeta] = useState({ grouped: false, allShown: false });
   // Counts writes as they start and settle: a read that overlapped one may carry the old value, and is made again.
@@ -193,7 +194,12 @@ export default function ContactsExplorer({
       change((was) => {
         const next = { ...was, ...explore, source };
         if (was.source !== source || was.stages.length === 0) return refilter(next, picked ? { ...NO_FILTERS, ...picked } : was.filters, today);
-        return { ...next, layout: keepPlaces(was.layout, new Set(was.rows.map((r) => r.memberId)), explore.rows, was.filters, explore.stages, today) };
+        const layout = keepPlaces(was.layout, explore.rows, was.filters, explore.stages, today);
+        // The open row stays on screen when others come in above it, and closes only if the contact is gone.
+        const at = layout.find((g) => g.ids.includes(was.open ?? ""));
+        const needs = at ? at.ids.indexOf(was.open as string) + 1 : 0;
+        const limits = at && needs > (was.limits[at.key] ?? FIRST) ? { ...was.limits, [at.key]: needs } : was.limits;
+        return { ...next, layout, limits, open: at ? was.open : null };
       });
       setPhase("ready");
     })();
@@ -297,8 +303,12 @@ export default function ContactsExplorer({
   );
   const openRow = useRef<HTMLLIElement | null>(null);
   const opened = m.open !== null && Array.isArray(history[m.open]);
+  // Only for a row just pressed: coming back to the list keeps the place it was left at.
+  const pressed = useRef(false);
   useEffect(() => {
-    if (opened) openRow.current?.scrollIntoView?.({ block: "nearest" });
+    if (!opened || !pressed.current) return;
+    pressed.current = false;
+    openRow.current?.scrollIntoView?.({ block: "nearest" });
   }, [opened, m.open]);
 
   // --- Saving -----------------------------------------------------------------------------------
@@ -348,7 +358,11 @@ export default function ContactsExplorer({
     try {
       const res = await loadExplore(key, { member: memberId });
       if (res.status !== 200 || !("explore" in res.body)) return;
-      if (began !== writes.current) return void (alive.current && !saving.current && setTick((n) => n + 1));
+      if (began !== writes.current) {
+        if (saving.current) missed.current = true;
+        else if (alive.current) setTick((n) => n + 1);
+        return;
+      }
       const fresh = res.body.explore.rows[0];
       if (fresh) change((was) => ({ ...was, rows: was.rows.map((r) => (r.memberId === memberId ? fresh : r)) }));
     } catch {
@@ -357,16 +371,16 @@ export default function ContactsExplorer({
   }
 
   /** One change through the signed route, as on a profile: prepared, then carried out at once. */
-  async function signed(body: Omit<ProposeBody, "estate">, expect?: string | null): Promise<string | null> {
+  async function signed(body: Omit<ProposeBody, "estate">, expect?: string | null, changed = "Changed elsewhere in the meantime. This is how they are now; choose again."): Promise<string | null> {
     const res = await proposeChange({ estate: key, ...body });
     if (res.status === 401) return latest.current.onUnauthorized(), "Sign in again, then save.";
     if (res.status !== 200 || !("ok" in res.body)) return SAVE_FAILURE;
     if (!res.body.ok) return res.body.reason;
     const { proposal, signature } = res.body.signed;
-    // Undo puts back only what this screen changed: not over a newer change made elsewhere.
+    // Only from what this screen shows: never over a newer change made elsewhere, by a change or its undo.
     if (expect !== undefined) {
       const now = proposal.kind === "move_stage" ? proposal.fromStage : proposal.kind === "set_priority" ? proposal.fromPriority : expect;
-      if (now !== expect) return "Changed again in the meantime, so it was left as it is.";
+      if (now !== expect) return changed;
     }
     const done = await actOnCrm({ estate: key, proposal, signature, ...(body.kind === "add_note" ? { text: body.text } : {}) });
     if (done.status === 401) return latest.current.onUnauthorized(), "Sign in again, then save.";
@@ -376,26 +390,27 @@ export default function ContactsExplorer({
 
   async function setStage(r: ExploreRow, stage: string) {
     if (stage === r.stage) return;
-    const wrong = await write(r.memberId, () => signed({ kind: "move_stage", target: { memberId: r.memberId }, stage }), (x) => ({ ...x, stage }));
+    const wrong = await write(r.memberId, () => signed({ kind: "move_stage", target: { memberId: r.memberId }, stage }, r.stage), (x) => ({ ...x, stage }));
+    if (wrong === null) setDraft(r.memberId, { form: null });
     if (wrong === null) setUndo({ memberId: r.memberId, text: `${r.name} moved to ${stageName(stage)}`, body: { kind: "move_stage", stage: r.stage }, now: stage });
   }
   async function setHigh(r: ExploreRow) {
     const priority = r.priority === "high" ? null : ("high" as const);
-    const wrong = await write(r.memberId, () => signed({ kind: "set_priority", target: { memberId: r.memberId }, priority }), (x) => ({ ...x, priority }));
+    const wrong = await write(r.memberId, () => signed({ kind: "set_priority", target: { memberId: r.memberId }, priority }, r.priority), (x) => ({ ...x, priority }));
     if (wrong === null) setUndo({ memberId: r.memberId, text: `${r.name} is ${priority ? "now" : "no longer"} high priority`, body: { kind: "set_priority", priority: r.priority }, now: priority });
   }
   async function takeBack(u: Undo) {
     const { stage, priority } = u.body;
-    const wrong = await write(u.memberId, () => signed({ ...u.body, target: { memberId: u.memberId } }, u.now), (x) =>
+    const wrong = await write(u.memberId, () => signed({ ...u.body, target: { memberId: u.memberId } }, u.now, "They were changed again in the meantime."), (x) =>
       u.body.kind === "move_stage" ? { ...x, stage: stage as string } : { ...x, priority: priority ?? null },
     );
     // A failed undo can be tried again from the bar, which says so wherever the page is scrolled to.
     setUndo(wrong === null ? null : { ...u, text: `Not undone. ${wrong}` });
   }
 
-  const draftOf = (id: string): Draft => m.drafts[id] ?? { form: null, note: "", todo: "", due: today };
+  const draftOf = (id: string): Draft => m.drafts[id] ?? NO_DRAFT;
   const setDraft = (id: string, patch: Partial<Draft>) =>
-    change((was) => ({ ...was, drafts: { ...was.drafts, [id]: { ...(was.drafts[id] ?? { form: null, note: "", todo: "", due: today }), ...patch } } }));
+    change((was) => ({ ...was, drafts: { ...was.drafts, [id]: { ...(was.drafts[id] ?? NO_DRAFT), ...patch } } }));
   async function saveNote(r: ExploreRow) {
     const text = draftOf(r.memberId).note.trim();
     if (!text) return;
@@ -407,12 +422,12 @@ export default function ContactsExplorer({
     const title = todo.trim();
     if (!title) return;
     const add = async () => {
-      const res = await todoAction(key, { action: "add", title, dueDate: due || null, target: { memberId: r.memberId } });
+      const res = await todoAction(key, { action: "add", title, dueDate: due === null ? today : due || null, target: { memberId: r.memberId } });
       if (res.status === 401) return latest.current.onUnauthorized(), "Sign in again, then save.";
       return res.status === 200 && res.body && "todo" in res.body ? null : SAVE_FAILURE;
     };
     const wrong = await write(r.memberId, add, (x) => x);
-    if (wrong === null) setDraft(r.memberId, { form: null, todo: "", due: today });
+    if (wrong === null) setDraft(r.memberId, { form: null, todo: "", due: null });
   }
 
   // --- Drawing ----------------------------------------------------------------------------------
@@ -490,6 +505,7 @@ export default function ContactsExplorer({
           aria-expanded={isOpen}
           onClick={() => {
             setProblem(null);
+            pressed.current = !isOpen;
             change((was) => ({ ...was, open: was.open === r.memberId ? null : r.memberId }));
           }}
           className="grid w-full grid-cols-[minmax(0,1.15fr)_minmax(0,1.3fr)_minmax(0,1fr)] items-center gap-4 px-4 py-2.5 text-left hover:bg-ms-blue/5 focus-visible:outline-offset-[-3px] dark:hover:bg-ms-night-line/60"
@@ -550,14 +566,12 @@ export default function ContactsExplorer({
               <button type="button" aria-expanded={d.form === "note"} className={action} onClick={() => setDraft(r.memberId, { form: d.form === "note" ? null : "note" })}>
                 Add note
               </button>
-              <select aria-label="Stage" value={r.stage} disabled={held} onChange={(e) => void setStage(r, e.target.value)} className={`${action} max-w-[12rem]`}>
-                {m.stages.some((s) => s.key === r.stage) ? null : <option value={r.stage}>{stageLabel(r.stage)}</option>}
-                {m.stages.map((s) => (
-                  <option key={s.key} value={s.key}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
+              <button type="button" aria-label={`Stage: ${stageName(r.stage)}`} aria-expanded={d.form === "stage"} className={action} onClick={() => setDraft(r.memberId, { form: d.form === "stage" ? null : "stage" })}>
+                {stageName(r.stage)}
+                <span aria-hidden="true" className="ml-1.5 text-[11px]">
+                  ▾
+                </span>
+              </button>
               <button type="button" aria-pressed={r.priority === "high"} disabled={held} className={r.priority === "high" ? "h-11 rounded-xl bg-white px-4 text-[15px] font-semibold text-ms-blue ring-2 ring-ms-blue disabled:opacity-50 dark:bg-ms-night-soft dark:text-ms-marigold dark:ring-ms-marigold" : action} onClick={() => void setHigh(r)}>
                 {r.priority === "high" ? "★ High priority" : "High priority"}
               </button>
@@ -577,6 +591,16 @@ export default function ContactsExplorer({
                 </button>
               ) : null}
             </div>
+            {d.form === "stage" ? (
+              <div role="group" aria-label={`Move ${r.name} to`} className="mt-3 flex flex-wrap items-center gap-2">
+                <span className={`text-[15px] ${dim}`}>Move to</span>
+                {m.stages.map((x) => (
+                  <button key={x.key} type="button" aria-pressed={x.key === r.stage} disabled={held || x.key === r.stage} className={chip(x.key === r.stage)} onClick={() => void setStage(r, x.key)}>
+                    {stageName(x.key)}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             {d.form === "todo" && estate.todos ? (
               <form
                 className="mt-3 flex flex-wrap gap-2"
@@ -586,7 +610,7 @@ export default function ContactsExplorer({
                 }}
               >
                 <input autoFocus aria-label="To-do" placeholder={`What to do about ${r.name}`} maxLength={MAX_TODO} value={d.todo} readOnly={busy} onChange={(e) => setDraft(r.memberId, { todo: e.target.value })} className={`${field} h-11 min-w-0 flex-[1_1_260px]`} />
-                <input type="date" aria-label="Due" value={d.due} readOnly={busy} onChange={(e) => setDraft(r.memberId, { due: e.target.value })} className={`${field} h-11`} />
+                <input type="date" aria-label="Due" value={d.due ?? today} readOnly={busy} onChange={(e) => setDraft(r.memberId, { due: e.target.value })} className={`${field} h-11`} />
                 <button type="submit" disabled={held || !d.todo.trim()} className={goAction}>
                   Save to-do
                 </button>
@@ -649,7 +673,7 @@ export default function ContactsExplorer({
           onChange={(e) => touch({ q: e.target.value, ...(f.q.trim() === "" && e.target.value.trim() !== "" ? { stage: "" } : {}) })}
           className={`${field} h-11 min-w-0 flex-[1_1_220px]`}
         />
-        {countries.length > 0 ? (
+        {countries.length > 0 || f.place ? (
           <select aria-label="Region" value={f.place} onChange={(e) => touch({ place: e.target.value })} className={`${chip(f.place !== "")} max-w-[14rem] [&_optgroup]:bg-white [&_optgroup]:text-neutral-900 dark:[&_optgroup]:bg-ms-night-soft dark:[&_optgroup]:text-white [&_option]:bg-white [&_option]:text-neutral-900 dark:[&_option]:bg-ms-night-soft dark:[&_option]:text-white`}>
             <option value="">All regions</option>
             {regions.map((g) => (
@@ -660,6 +684,8 @@ export default function ContactsExplorer({
                 ))}
               </optgroup>
             ))}
+            {f.place.startsWith("c:") && !countries.includes(f.place.slice(2)) ? <option value={f.place}>{`${f.place.slice(2)} (0)`}</option> : null}
+            {f.place.startsWith("r:") && !regions.some((g) => g.name === f.place.slice(2)) ? <option value={f.place}>{`All ${f.place.slice(2)} (0)`}</option> : null}
             <option value="-">{`No country set (${counts.countries[""] ?? 0})`}</option>
           </select>
         ) : null}
@@ -708,7 +734,7 @@ export default function ContactsExplorer({
         </div>
       ) : null}
 
-      <div aria-busy={m.source !== source} className={m.source !== source ? "pointer-events-none opacity-60" : ""}>
+      <div aria-busy={m.source !== source || phase === "loading"} className={m.source !== source ? "pointer-events-none opacity-60" : phase === "loading" ? "opacity-60" : ""}>
         {m.layout.map((g) => {
           const limit = m.limits[g.key] ?? FIRST;
           return (
@@ -828,7 +854,6 @@ function MoreMenu({
         value={value}
         onChange={(e) => {
           onPick(e.target.value);
-          setOpen(false);
         }}
         className={`${field} h-11 w-full`}
       >

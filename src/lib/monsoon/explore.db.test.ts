@@ -38,12 +38,15 @@ describe.skipIf(!testDb.available)("listExplore (real Postgres)", () => {
     const m = await person("Ann", { org: o });
     await touch(m, "2026-12-01T10:00:00Z", "call", "Spoke");
     await touch(m, "2026-12-05T10:00:00Z", "meeting", "Added by hand: from a list");
+    await touch(m, "2026-12-05T11:00:00Z", "meeting", "Added from a screenshot");
     await touch(m, "2026-12-06T10:00:00Z", "system", "priority high");
     const { rows, total, stages } = await listExplore(db, {});
     expect(total).toBe(1);
     expect(stages[0].key).toBe("uncontacted");
     expect(rows[0]).toMatchObject({ memberId: m, name: "Ann", company: "Firm", country: "Japan", stage: "engaged", next: null, last: { kind: "call", text: "Spoke", at: "2026-12-01T10:00:00.000Z" } });
     expect(JSON.stringify(rows)).not.toContain("secret@");
+    await touch(m, "2026-12-07T10:00:00Z", "meeting", "Card captured in person");
+    expect((await listExplore(db, {})).rows[0].last?.at).toBe("2026-12-07T10:00:00.000Z");
   });
 
   it("the route: the groups the list would show, one member by id, and a bad id refused", async () => {

@@ -11,6 +11,7 @@ import { actionLabel, captureOrigin } from "./rules";
 export type ExploreRow = {
   memberId: string;
   personId: string | null;
+  /** A company's own entry; null for a person. */
   orgId: string | null;
   name: string;
   company: string | null;
@@ -29,6 +30,12 @@ export type Explore = { rows: ExploreRow[]; stages: ExploreStage[]; total: numbe
 
 /** More members than this are not read; `total` still counts them and the screen says so. */
 export const EXPLORE_MAX = 10_000;
+
+/** What Vercel sends in one answer is capped at 4.5 MB; rows past this much are left out, and `total` tells. */
+const MAX_BYTES = 4_000_000;
+
+/** An entry that only records the contact coming in, typed in or read off a screenshot. A card or badge taken in person means they met. */
+const onlyAdded = (summary: string | null): boolean => captureOrigin(summary) !== null && /by hand|screenshot/i.test((summary ?? "").slice(0, 250));
 
 const iso = (v: unknown): string | null => (v instanceof Date ? v.toISOString() : v ? String(v) : null);
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
@@ -73,12 +80,12 @@ export async function listExplore(
       );
       const rows = r.rows.map((x): ExploreRow => {
         const entries = (x.entries ?? []) as { kind: string; at: string; summary: string | null }[];
-        const last = entries.find((e) => !(e.kind === "meeting" && captureOrigin(e.summary) === "added"));
+        const last = entries.find((e) => !(e.kind === "meeting" && onlyAdded(e.summary)));
         const next = text(x.next_action);
         return {
           memberId: x.mid,
           personId: x.person_id,
-          orgId: x.org_id,
+          orgId: x.person_id ? null : x.org_id,
           name: x.name ?? "Unnamed",
           company: x.person_id ? x.company : null,
           country: x.country,
@@ -91,7 +98,9 @@ export async function listExplore(
           recentAt: iso(x.recent_at),
         };
       });
-      return { rows, stages: stages.rows as ExploreStage[], total: Number(r.rows[0]?.total ?? 0) };
+      let bytes = 0;
+      const fits = rows.findIndex((row) => (bytes += Buffer.byteLength(JSON.stringify(row)) + 1) > MAX_BYTES);
+      return { rows: fits === -1 ? rows : rows.slice(0, fits), stages: stages.rows as ExploreStage[], total: Number(r.rows[0]?.total ?? 0) };
     },
     opts,
   );

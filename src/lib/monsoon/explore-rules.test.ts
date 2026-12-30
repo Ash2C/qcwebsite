@@ -45,6 +45,11 @@ describe("the explorer's rules", () => {
     expect(isQuiet(row("a", { last: last("2026-11-29") }), TODAY)).toBe(true);
     expect(isQuiet(row("a"), TODAY)).toBe(false);
   });
+  it("after a re-read someone moved into the list elsewhere is listed", () => {
+    const old = arrange(ALL, f(), STAGES, TODAY);
+    const moved = ALL.map((r) => (r.memberId === "3" ? { ...r, stage: "contacted" } : r));
+    expect(keepPlaces(old, moved, f(), STAGES, TODAY).find((g) => g.key === "contacted")?.ids).toEqual(["1", "3"]);
+  });
   it("an entry's line never says its kind twice", () => {
     expect([entryLine("call", "Spoke"), entryLine("email", "Email out: Deck"), entryLine("note", "")]).toEqual(["Call: Spoke", "Email out: Deck", "Note"]);
   });
@@ -68,8 +73,7 @@ describe("the explorer's rules", () => {
   });
   it("after a re-read everyone keeps their place, the gone go and the new come in", () => {
     const old = arrange(ALL, f(), STAGES, TODAY);
-    const before = new Set(ALL.map((r) => r.memberId));
     const changed = [...ALL.filter((r) => r.memberId !== "4").map((r) => (r.memberId === "2" ? { ...r, stage: "passed", priority: "high" as const } : r)), row("9"), row("8", { stage: "client" }), row("7", { stage: "uncontacted" })];
-    expect(keepPlaces(old, before, changed, f(), STAGES, TODAY)).toEqual([{ key: "client", ids: ["8"] }, { key: "engaged", ids: ["2", "9"] }, { key: "contacted", ids: ["1"] }]);
+    expect(keepPlaces(old, changed, f(), STAGES, TODAY)).toEqual([{ key: "client", ids: ["8"] }, { key: "engaged", ids: ["2", "9"] }, { key: "contacted", ids: ["1"] }]);
   });
 });
