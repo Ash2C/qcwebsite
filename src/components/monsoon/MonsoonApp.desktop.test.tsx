@@ -1273,7 +1273,7 @@ describe("closing a contact goes back to where it was opened from", () => {
     expect(scroller().scrollTop).toBe(0);
   });
 
-  it("the Groups page's scroll position is not remembered as To do's", async () => {
+  it("a contact opened from Ask while Groups shows takes the place of the Groups page", async () => {
     const user = userEvent.setup();
     profiles();
     refAnswer();
@@ -1284,10 +1284,33 @@ describe("closing a contact goes back to where it was opened from", () => {
     scrolledTo(700);
     await user.type(askBox(), "Who is Jane?{Enter}");
     await user.click(await within(pane()).findByRole("button", { name: /Jane Tan/ }));
-    // The chip leaves Groups on screen; closing it shows the contact.
-    await user.click(within(left()).getByRole("button", { name: /Back|‹/ }));
+    // The contact shows at once, not hidden behind Groups, and Groups' place is not taken for To do's.
     await within(left()).findByRole("heading", { name: "Jane Tan" });
     await user.click(await back("‹ To do"));
     expect(scroller().scrollTop).toBe(0);
+  });
+
+  it("asks before a name chip takes a typed to-do off screen", async () => {
+    const user = userEvent.setup();
+    profiles();
+    refAnswer();
+    await opened();
+    await addFromHeader(user, "New to-do");
+    await within(left()).findByRole("heading", { name: "New to-do" });
+    await user.type(askBox(), "Who is Jane?{Enter}");
+    const chip = await within(pane()).findByRole("button", { name: /Jane Tan/ });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      await user.click(chip);
+      // Staying keeps the form, and what is typed in it, on screen.
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(within(left()).getByRole("heading", { name: "New to-do" })).toBeInTheDocument();
+      expect(within(left()).queryByRole("heading", { name: "Jane Tan" })).toBeNull();
+      confirm.mockReturnValue(true);
+      await user.click(chip);
+      await within(left()).findByRole("heading", { name: "Jane Tan" });
+    } finally {
+      confirm.mockRestore();
+    }
   });
 });

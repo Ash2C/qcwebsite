@@ -501,7 +501,6 @@ export default function ProfileView({
 
   // The full-screen contact is never split: its pages are tabs.
   const twoColumns = columns && !fullBleed;
-  const acrossBoth = twoColumns ? " xl:col-span-2" : "";
 
   // Everything above the timeline, the timeline, and everything below it.
   const upper = (
@@ -824,7 +823,7 @@ export default function ProfileView({
     <div
       data-full-bleed={fullBleed ? "contact" : undefined}
       data-columns={twoColumns ? "" : undefined}
-      className={`flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))] ${fullBleed ? "flex-1" : ""}${twoColumns ? "xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:items-start" : ""}`}
+      className={`flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))] ${fullBleed ? "flex-1" : ""}`}
     >
       {fullBleed ? (
         <div className="flex flex-col">
@@ -847,7 +846,7 @@ export default function ProfileView({
           </div>
         </div>
       ) : (
-      <div className={`flex items-center justify-between gap-2${acrossBoth}`}>
+      <div className={`flex items-center justify-between gap-2`}>
         {back}
         {step ? (
           <div className="flex shrink-0 gap-1">
@@ -863,7 +862,7 @@ export default function ProfileView({
       )}
 
       {refreshFailed ? (
-        <div className={`flex items-center justify-between gap-3 px-1${acrossBoth}`}>
+        <div className={`flex items-center justify-between gap-3 px-1`}>
           <p role="alert" className="text-red-700 dark:text-red-300">
             Could not refresh. Check signal.
           </p>
@@ -874,12 +873,13 @@ export default function ProfileView({
       ) : null}
 
       {twoColumns ? (
-        // One set of elements at every width. Below xl both column boxes dissolve into the single
-        // column (`contents`) and the order puts the timeline back between the actions and the details.
-        <>
-          <div data-profile-main className="contents xl:col-start-1 xl:flex xl:min-w-0 xl:flex-col xl:gap-4">
+        // One set of elements at every width, in reading order: the top of the contact, the timeline,
+        // the details. Below xl the grid box dissolves (`contents`) and they stack in that order. From xl
+        // the timeline takes the right column beside both of the others; the left column is a little
+        // wider because it holds the chips and buttons.
+        <div data-profile-columns className="contents xl:grid xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] xl:grid-rows-[auto_1fr] xl:items-start xl:gap-4">
+          <div data-profile-main className="flex flex-col gap-4 xl:col-start-1 xl:row-start-1 xl:min-w-0">
             {upper}
-            <div className="order-2 flex flex-col gap-4 empty:hidden xl:order-none">{lower}</div>
           </div>
           {/* From xl it stays in view beside the left column and scrolls on its own when it is taller
               than the pane. Its height leaves room for the header bar and the back row above it, so its
@@ -891,11 +891,14 @@ export default function ProfileView({
             tabIndex={0}
             role="region"
             aria-label="Timeline"
-            className={`order-1 xl:sticky xl:top-4 xl:order-none xl:col-start-2 xl:-m-1 xl:max-h-[calc(100dvh-11rem)] xl:min-w-0 xl:overflow-y-auto xl:p-1 ${paneScrollbar}`}
+            className={`xl:sticky xl:top-4 xl:col-start-2 xl:row-span-2 xl:row-start-1 xl:-m-1 xl:max-h-[calc(100dvh-12rem)] xl:min-w-0 xl:overflow-y-auto xl:p-1 ${paneScrollbar}`}
           >
             {timeline}
           </div>
-        </>
+          <div data-profile-rest className="flex flex-col gap-4 empty:hidden xl:col-start-1 xl:row-start-2 xl:min-w-0">
+            {lower}
+          </div>
+        </div>
       ) : (
         <>
           {upper}

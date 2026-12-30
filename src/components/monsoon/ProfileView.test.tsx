@@ -988,11 +988,15 @@ describe("ProfileView: two columns on a wide window", () => {
     expect(document.querySelector("[data-columns]")).toContainElement(screen.getByRole("button", { name: "‹ Contacts" }));
     for (const name of headings) expect(screen.getAllByRole("heading", { name })).toHaveLength(1);
     expect(side()).toContainElement(screen.getByRole("heading", { name: "Timeline" }));
-    for (const name of headings.filter((h) => h !== "Timeline")) expect(main()).toContainElement(screen.getByRole("heading", { name }));
+    // The left column is two boxes: the top of the contact, and the details under it.
+    const rest = document.querySelector<HTMLElement>("[data-profile-rest]")!;
+    const onLeft = (el: HTMLElement) => main().contains(el) || rest.contains(el);
+    for (const name of headings.filter((h) => h !== "Timeline")) expect(onLeft(screen.getByRole("heading", { name }))).toBe(true);
     expect(main()).toContainElement(screen.getByRole("button", { name: "Add note" }));
     expect(main()).toContainElement(screen.getByRole("link", { name: "Call" }));
-    expect(main()).toContainElement(screen.getByRole("link", { name: "jane@acme.com" }));
-    expect(main()).not.toContainElement(side());
+    expect(rest).toContainElement(screen.getByRole("link", { name: "jane@acme.com" }));
+    expect(side()).not.toContainElement(main());
+    expect(side()).not.toContainElement(rest);
     expect(side()).toHaveClass("xl:sticky", "xl:overflow-y-auto");
   });
 
@@ -1013,16 +1017,20 @@ describe("ProfileView: two columns on a wide window", () => {
     expect(within(side()).getAllByRole("listitem")).toHaveLength(5);
   });
 
-  it("below xl the timeline is ordered between the actions and the details", async () => {
+  it("the timeline sits between the actions and the details in reading order at every width", async () => {
     m.loadProfile.mockResolvedValue(profile(FULL));
     view({ columns: true, actions: acts });
     await flush();
-    // Both columns dissolve into the one column, where the order puts the details after the timeline.
-    expect(main()).toHaveClass("contents", "xl:flex");
-    expect(side()).toHaveClass("order-1", "xl:order-none");
+    // Three boxes in one order, for the eye below xl and for the keyboard and screen readers always.
+    const box = document.querySelector<HTMLElement>("[data-profile-columns]")!;
     const rest = screen.getByRole("heading", { name: "Notes" }).closest("section")!.parentElement!;
-    expect(rest.parentElement).toBe(main());
-    expect(rest).toHaveClass("order-2", "xl:order-none", "empty:hidden");
+    expect([...box.children]).toEqual([main(), side(), rest]);
+    // Below xl the box dissolves and they stack; from xl the timeline is beside both of the others.
+    expect(box).toHaveClass("contents", "xl:grid", "xl:grid-rows-[auto_1fr]");
+    expect(main()).toHaveClass("xl:col-start-1", "xl:row-start-1");
+    expect(side()).toHaveClass("xl:col-start-2", "xl:row-start-1", "xl:row-span-2");
+    expect(rest).toHaveClass("xl:col-start-1", "xl:row-start-2", "empty:hidden");
+    expect(main()).toContainElement(screen.getByRole("button", { name: "Add note" }));
     expect(rest).not.toContainElement(screen.getByRole("button", { name: "Add note" }));
   });
 

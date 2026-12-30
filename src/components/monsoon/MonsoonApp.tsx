@@ -435,6 +435,7 @@ export default function MonsoonApp() {
     if (!force && wouldLoseTyping(view)) return "held";
     setKeyOpen(false);
     setUserOpen(false);
+    setGroupsOpen(false);
     if (view.kind === "contacts") {
       setContacts((c) => ({ ...withOpen(c, null), askList: { title: view.title, contacts: view.contacts } }));
       setMode("contacts");
@@ -767,12 +768,22 @@ export default function MonsoonApp() {
     else if (pane && paneRestore.current !== null) pane.scrollTop = paneRestore.current;
     paneRestore.current = null;
   }, [shownContact, mode]);
+  /**
+   * On the desktop a to-do form holds what is typed in it only while To do is on screen, so leaving
+   * for a contact asks first. False when the user chose to stay.
+   */
+  function mayLeaveTodoForm(): boolean {
+    const formOpen = wide && mode === "todo" && !keyOpen && !userOpen && !groupsOpen && todos.estate === estate?.key && todos.form !== null;
+    return !formOpen || window.confirm("Discard what you typed in the to-do and show this contact?");
+  }
   function openContact(target: ContactTarget) {
     if (askBusy || profileBusy) return;
+    if (!mayLeaveTodoForm()) return;
     rememberPlace(mode, contacts.open !== null, keyOpen || userOpen || groupsOpen);
     setContacts((c) => withOpen(c, target));
     setKeyOpen(false);
     setUserOpen(false);
+    setGroupsOpen(false);
     setMode("contacts");
     minimiseAsk();
   }
@@ -781,11 +792,13 @@ export default function MonsoonApp() {
   // window is minimised (not expanded over it, which would withdraw the request).
   function openAndResearch(personId: string) {
     if (askBusy || profileBusy) return;
+    if (!mayLeaveTodoForm()) return;
     // Desktop only: on the phone, closing a researched contact goes to the list, as it did.
     if (wide) rememberPlace(mode, contacts.open !== null, keyOpen || userOpen || groupsOpen);
     setContacts((c) => withOpenResearch(c, personId));
     setKeyOpen(false);
     setUserOpen(false);
+    setGroupsOpen(false);
     setMode("contacts");
     minimiseAsk();
   }
