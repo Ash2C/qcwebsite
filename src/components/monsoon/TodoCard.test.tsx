@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "./api";
 import type { Help, Todo } from "./api";
 import TodoCard from "./TodoCard";
+import { addDays, localToday } from "./todoDates";
 
 vi.mock("./api", () => ({ todoHelp: vi.fn() }));
 const m = vi.mocked(api);
@@ -142,5 +143,53 @@ describe("TodoCard: Help me do it", () => {
   it("waits, like Done and Later, while Ask is busy", () => {
     show({ disabled: true });
     expect(screen.getByRole("button", { name: "Help me do it" })).toBeDisabled();
+  });
+});
+
+describe("TodoCard: inline, the desktop form", () => {
+  it("sits in the page: no full-screen layer, no run bar", () => {
+    show({ inline: true });
+    expect(document.querySelector("[data-full-bleed]")).toBeNull();
+    expect(document.querySelector("[data-run]")).toBeNull();
+    const root = document.querySelector("[data-todo-card]");
+    expect(root?.tagName).toBe("SECTION");
+    expect(root).not.toHaveClass("fixed");
+    expect(screen.getByRole("heading", { name: TODO.title })).toHaveClass("text-[22px]");
+  });
+
+  it("Previous and Next step, and stop at the ends", async () => {
+    const user = userEvent.setup();
+    const first = show({ inline: true, index: 0, total: 3 });
+    expect(screen.getByRole("button", { name: "Previous to-do" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Next to-do" }));
+    expect(first.onNext).toHaveBeenCalledTimes(1);
+    cleanup();
+    const last = show({ inline: true, index: 2, total: 3 });
+    expect(screen.getByRole("button", { name: "Next to-do" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Previous to-do" }));
+    expect(last.onPrev).toHaveBeenCalledTimes(1);
+  });
+
+  it("has no Ask button, though Ask is offered to it", () => {
+    show({ inline: true, onAsk: vi.fn() });
+    expect(screen.queryByRole("button", { name: "Ask Monsoon" })).not.toBeInTheDocument();
+  });
+
+  it("Done, Later, Help me do it, Edit and the cross call what they call on the phone", async () => {
+    const user = userEvent.setup();
+    m.todoHelp.mockResolvedValue(ok(MESSAGE));
+    const p = show({ inline: true });
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(p.onDone).toHaveBeenCalledWith(undefined);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(p.onEdit).toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Back to To do" }));
+    expect(p.onBack).toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Later" }));
+    await user.click(screen.getByRole("button", { name: "Tomorrow" }));
+    expect(p.onLater).toHaveBeenCalledWith(addDays(localToday(), 1), "tomorrow");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Help me do it" }));
+    expect(m.todoHelp).toHaveBeenCalledWith("traxo", "t1", undefined);
   });
 });
