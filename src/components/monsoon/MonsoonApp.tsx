@@ -47,6 +47,7 @@ import DesktopHeader, { type Mode } from "./DesktopHeader";
 import DesktopShell from "./DesktopShell";
 import { keepOrStartImport } from "./importStart";
 import { useWide, WIDE_QUERY } from "./useWide";
+import ViewSwitch from "./ViewSwitch";
 import type { Screen } from "@/lib/monsoon/ask/loop";
 import type { ShownContact, TodoDue, View } from "@/lib/monsoon/ask/show";
 import { refTarget } from "./AskPanel";
@@ -726,7 +727,7 @@ export default function MonsoonApp() {
   // can be read. The conversation stays as it is.
   // On the phone a contact opened from another tab (a to-do card, the capture screen) takes the
   // whole screen; closing it goes back to that tab.
-  const [contactFrom, setContactFrom] = useState<Mode | null>(null);
+  const [contactFrom, setContactFrom] = useState<"capture" | Mode | null>(null);
   function openContact(target: ContactTarget) {
     if (askBusy || profileBusy) return;
     if (!wide && mode !== "contacts") setContactFrom(mode);
@@ -1296,7 +1297,7 @@ export default function MonsoonApp() {
   const headerBusy = busy || batchRunning || askBusy || profileBusy || pageWriting;
   const desktopHeader = wide ? (
     <DesktopHeader
-      mode={keyOpen || userOpen || groupsOpen ? null : mode}
+      mode={keyOpen || userOpen || groupsOpen || mode === "capture" ? null : mode}
       onMode={(m: Mode) => {
         setKeyOpen(false);
         setUserOpen(false);
@@ -1305,7 +1306,9 @@ export default function MonsoonApp() {
         if (m === "contacts" && mode === "contacts") setContacts((c) => withOpen(c, null));
         setMode(m);
       }}
-      modeDisabled={(m) => pageWriting || (m === "capture" ? askBusy || profileBusy : reading || saving || tidying || batchRunning || profileBusy || askBusy)}
+      modeDisabled={() => pageWriting || reading || saving || tidying || batchRunning || profileBusy || askBusy}
+      // Add waits as the capture tab did: for a page's own write, Ask and an open profile.
+      add={{ disabled: pageWriting || askBusy || profileBusy, choices: [{ label: "New contact", disabled: false, onSelect: newContact }] }}
       estates={estates}
       estateKey={estateKey}
       onEstate={(key) => {
@@ -1478,29 +1481,7 @@ export default function MonsoonApp() {
                     {`✓${viewSwitch.done}`}
                   </span>
                 ) : null}
-                <button
-                  type="button"
-                  aria-label="Monsoon view"
-                  aria-pressed={viewSwitch.on}
-                  onClick={viewSwitch.toggle}
-                  className={`flex h-11 w-11 items-center justify-center rounded-full ${viewSwitch.on ? "text-ms-blue dark:text-ms-marigold" : "text-neutral-500 dark:text-neutral-400"}`}
-                >
-                  {/* The view in use is drawn: dots for the Monsoon view, lines for the list. */}
-                  <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                    {viewSwitch.on ? (
-                      <g fill="currentColor" stroke="none">
-                        <circle cx="6" cy="6.5" r="2.2" />
-                        <circle cx="12" cy="6.5" r="2.2" />
-                        <circle cx="18" cy="6.5" r="2.2" />
-                        <circle cx="9" cy="13" r="2.2" />
-                        <circle cx="15" cy="13" r="2.2" />
-                        <circle cx="12" cy="19.5" r="2.2" />
-                      </g>
-                    ) : (
-                      <path d="M4 7h16M4 12h16M4 17h16" />
-                    )}
-                  </svg>
-                </button>
+                <ViewSwitch on={viewSwitch.on} onToggle={viewSwitch.toggle} size="h-11 w-11" />
               </>
             ) : null}
             {tucked && !claudeProblem ? null : (
