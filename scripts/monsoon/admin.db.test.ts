@@ -363,6 +363,98 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     expect(text()).toBe("No Ask activity or feedback in the last 30 days.");
   });
 
+  describe("usage", () => {
+    type Seed = { action?: string; source?: string; calls?: number; failed?: number; searches?: number; cost?: number | null; daysAgo?: number };
+    const seed = (code: string, o: Seed = {}) =>
+      client.query(
+        `INSERT INTO ai_usage (customer_id, at, action, model, key_source, calls, failed_calls, input_tokens, cache_write_tokens,
+           cache_read_tokens, output_tokens, web_searches, cost_usd)
+         SELECT id, now() - make_interval(days => $2), $3, 'claude-haiku-5-5', $4, $5, $6, 1, 0, 0, 1, $7, $8 FROM customers WHERE code = $1`,
+        [code, o.daysAgo ?? 0, o.action ?? "ask", o.source ?? "own", o.calls ?? 1, o.failed ?? 0, o.searches ?? 0, o.cost === undefined ? 0.01 : o.cost],
+      );
+    beforeEach(async () => {
+      await run(["customer", "add", "acme", "Acme"]);
+      await run(["customer", "add", "beta", "Beta"]);
+    });
+
+    it("totals each action and customer", async () => {
+      await seed("acme", { action: "ask", calls: 2, cost: 0.002 });
+      await seed("acme", { action: "ask", calls: 3, cost: 0.004 });
+      await seed("acme", { action: "research", searches: 4, cost: 0.05 });
+      await seed("beta", { action: "read", source: "trial", cost: 0.51 });
+      expect(await run(["usage"])).toBe(0);
+      expect(lines).toEqual([
+        "Last 30 days | all customers | estimated $0.57",
+        "read | 1 runs | avg $0.5100 | total $0.51 | 1.0 calls per run",
+        "research | 1 runs | avg $0.0500 | total $0.05 | 1.0 calls per run | searches avg 4.0 | runs by searches 0:0 1:0 2:0 3:0 4:1 5:0 6:0",
+        "ask | 2 runs | avg $0.0030 | total $0.01 | 2.5 calls per run",
+        "By customer",
+        "beta | trial key | $0.51",
+        "acme | own key | $0.06",
+      ]);
+    });
+
+    it("shows how many searches research runs used, leaving out runs Claude never answered", async () => {
+      for (const searches of [0, 3, 3, 6]) await seed("acme", { action: "research", searches });
+      await seed("acme", { action: "research", failed: 1, cost: 0 });
+      await run(["usage"]);
+      expect(lines[1]).toContain("5 runs");
+      expect(lines[1]).toContain("1 failed calls");
+      expect(lines[1]).toContain("searches avg 3.0 | runs by searches 0:1 1:0 2:0 3:2 4:0 5:0 6:1");
+    });
+
+    it("for one customer leaves the others out", async () => {
+      await seed("acme", { cost: 1 });
+      await seed("beta", { cost: 2 });
+      expect(await run(["usage", "acme"])).toBe(0);
+      expect(lines[0]).toBe("Last 30 days | acme | estimated $1.00");
+      expect(text()).not.toContain("beta");
+    });
+
+    it("ignores rows older than the window", async () => {
+      await seed("acme", { cost: 1 });
+      await seed("acme", { cost: 2, daysAgo: 31 });
+      await run(["usage"]);
+      expect(lines[0]).toBe("Last 30 days | all customers | estimated $1.00");
+      await run(["usage", "--days", "40"]);
+      expect(lines[0]).toBe("Last 40 days | all customers | estimated $3.00");
+    });
+
+    it("copes with failed calls and unpriced rows", async () => {
+      await seed("acme", { action: "tidy", cost: null, calls: 2, failed: 2 });
+      expect(await run(["usage"])).toBe(0);
+      expect(lines).toEqual([
+        "Last 30 days | all customers | estimated $0.00",
+        "tidy | 1 runs | avg n/a | total n/a | 2.0 calls per run | 2 failed calls",
+        "By customer",
+        "acme | own key | n/a",
+        "1 rows have no price on file.",
+      ]);
+    });
+
+    it("a research action that never got an answer shows no search average", async () => {
+      await seed("acme", { action: "research", failed: 1, cost: 0 });
+      await run(["usage"]);
+      expect(lines[1]).toContain("searches avg n/a");
+      expect(text()).not.toMatch(/NaN|null/);
+    });
+
+    it("says so when there is nothing", async () => {
+      expect(await run(["usage"])).toBe(0);
+      expect(lines).toEqual(["No AI usage in the last 30 days."]);
+    });
+
+    it("refuses a bad --days or an unknown customer", async () => {
+      for (const days of ["0", "366", "x", "1.5"]) {
+        expect(await run(["usage", "--days", days])).toBe(1);
+        expect(lines).toHaveLength(1);
+        expect(text()).toContain("--days must be a whole number from 1 to 365");
+      }
+      expect(await run(["usage", "nobody"])).toBe(1);
+      expect(text()).toContain("no customer with code nobody");
+    });
+  });
+
   it("the first person keeps the Claude key until keyholder names another", async () => {
     await run(["customer", "add", "acme", "Acme Ltd"]);
     await run(["person", "add", "acme", "Ann", "AN"]);

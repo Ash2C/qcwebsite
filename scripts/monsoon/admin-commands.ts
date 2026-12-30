@@ -59,6 +59,7 @@ const USAGE = [
   "  connector on|off <code> <OWNER>",
   "  connector list <code>",
   "  ask-review",
+  "  usage [<code>] [--days <1-365>]",
   "  people <code>",
   "  suspend|resume <code>",
   "  forget <code>",
@@ -710,6 +711,62 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
           }
         }
         if (shown === 0) out("No Ask activity or feedback in the last 30 days.");
+        return 0;
+      }
+      case "usage": {
+        // Read-only. What the AI actions cost, from the usage log: estimates at list price, not the bill.
+        const { pos, flags } = parseArgs(argv.slice(1), ["--days"]);
+        if (pos.length > 1) return usage(out);
+        const raw = flags.get("--days");
+        const days = raw === undefined ? 30 : typeof raw === "string" && /^\d{1,3}$/.test(raw) ? Number(raw) : NaN;
+        if (!(days >= 1 && days <= 365)) fail("--days must be a whole number from 1 to 365");
+        const only = pos.length === 1 ? await customer(pos[0]) : null;
+        const where = "u.at > now() - make_interval(days => $1) AND ($2::uuid IS NULL OR u.customer_id = $2)";
+        const args = [days, only?.id ?? null];
+        // A sum or average is null when none of its rows has a price.
+        const money = (v: number | null, digits: number) => (v === null ? "n/a" : `$${v.toFixed(digits)}`);
+        const actions = await db.query(
+          `SELECT u.action, count(*)::int AS runs, avg(u.cost_usd)::float8 AS avg, sum(u.cost_usd)::float8 AS total,
+                  avg(u.calls)::float8 AS calls, sum(u.failed_calls)::int AS failed,
+                  count(*) FILTER (WHERE u.cost_usd IS NULL)::int AS unpriced
+             FROM ai_usage u WHERE ${where}
+            GROUP BY u.action ORDER BY total DESC NULLS LAST, u.action`,
+          args,
+        );
+        if (actions.rowCount === 0) {
+          out(`No AI usage in the last ${days} days.`);
+          return 0;
+        }
+        // Only runs Claude answered: a failed one would read as a run that needed no search.
+        const searches = await db.query(
+          `SELECT least(u.web_searches, 6) AS n, count(*)::int AS runs, sum(u.web_searches)::int AS total
+             FROM ai_usage u WHERE ${where} AND u.action = 'research' AND u.failed_calls < u.calls GROUP BY 1`,
+          args,
+        );
+        const customers = await db.query(
+          `SELECT c.code, u.key_source, sum(u.cost_usd)::float8 AS total
+             FROM ai_usage u JOIN customers c ON c.id = u.customer_id WHERE ${where}
+            GROUP BY c.code, u.key_source ORDER BY total DESC NULLS LAST, c.code, u.key_source`,
+          args,
+        );
+        const total = actions.rows.reduce((sum: number, a) => sum + ((a.total as number | null) ?? 0), 0);
+        out(`Last ${days} days | ${only ? pos[0] : "all customers"} | estimated ${money(total, 2)}`);
+        for (const a of actions.rows) {
+          const parts = [a.action, `${a.runs} runs`, `avg ${money(a.avg, 4)}`, `total ${money(a.total, 2)}`, `${(a.calls as number).toFixed(1)} calls per run`];
+          if (a.failed > 0) parts.push(`${a.failed} failed calls`);
+          if (a.action === "research") {
+            const answered = searches.rows.reduce((sum: number, s) => sum + (s.runs as number), 0);
+            const used = searches.rows.reduce((sum: number, s) => sum + (s.total as number), 0);
+            const byCount = new Map<number, number>(searches.rows.map((s) => [s.n as number, s.runs as number]));
+            parts.push(`searches avg ${answered === 0 ? "n/a" : (used / answered).toFixed(1)}`);
+            parts.push(`runs by searches ${[0, 1, 2, 3, 4, 5, 6].map((n) => `${n}:${byCount.get(n) ?? 0}`).join(" ")}`);
+          }
+          out(parts.join(" | "));
+        }
+        out("By customer");
+        for (const c of customers.rows) out(`${c.code} | ${c.key_source} key | ${money(c.total, 2)}`);
+        const unpriced = actions.rows.reduce((sum: number, a) => sum + (a.unpriced as number), 0);
+        if (unpriced > 0) out(`${unpriced} rows have no price on file.`);
         return 0;
       }
       case "suspend":
