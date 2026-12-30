@@ -9,6 +9,7 @@ import { POOLER_HOST, PROJECT_REF } from "../../src/lib/monsoon/accounts/address
 import { generatePasscode, hashPasscode, hashToken, newToken } from "../../src/lib/monsoon/accounts/crypto";
 import { ConsentError } from "./gmail-oauth";
 import { setAccess } from "../../src/lib/monsoon/connector/store";
+import { clearDriveLink } from "../../src/lib/monsoon/drive/link";
 import { clearToken, findOwner } from "../../src/lib/monsoon/gmail/link";
 import { GMAIL_MAILBOXES, mailboxFor, oauthClientFor, type GmailMailbox } from "../../src/lib/monsoon/gmail/owner";
 import { CRM_LATEST_VERSION } from "../../src/lib/monsoon/accounts/crm-schema.generated";
@@ -252,6 +253,21 @@ function usage(out: (line: string) => void): number {
   return 1;
 }
 
+/**
+ * Removes every Drive link of these people and returns how many. Call it inside the transaction, after
+ * their rows were changed: a link being saved at that moment is then either refused or removed. An
+ * accounts database still at version 11 has no such table, and so nothing to remove.
+ */
+async function removeDriveLinks(db: ClientBase, customerId: string, personIds: string[]): Promise<number> {
+  const t = await db.query("SELECT to_regclass('public.drive_link') AS t");
+  if (!t.rows[0].t) return 0;
+  const links = await db.query("SELECT person_id, pipeline_key FROM drive_link WHERE person_id = ANY($1::uuid[])", [personIds]);
+  for (const link of links.rows as { person_id: string; pipeline_key: string }[]) {
+    await clearDriveLink(db, { customerId, personId: link.person_id, sessionNo: null }, link.pipeline_key);
+  }
+  return links.rows.length;
+}
+
 export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number> {
   const { db, out } = deps;
   const env = deps.env ?? process.env;
@@ -305,14 +321,14 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
         parseArgs(argv.slice(1));
         const t = await db.query("SELECT to_regclass('public.accounts_migrations') AS t");
         if (t.rows[0].t) {
-          const v = await db.query("SELECT 1 FROM accounts_migrations WHERE version = 11");
+          const v = await db.query("SELECT 1 FROM accounts_migrations WHERE version = 12");
           if (v.rowCount) {
-            out("Schema already applied (version 11).");
+            out("Schema already applied (version 12).");
             return 0;
           }
         }
         await db.query(readFile(join(process.cwd(), "src", "lib", "monsoon", "accounts", "schema.sql")));
-        out("Schema applied (version 11).");
+        out("Schema applied (version 12).");
         return 0;
       }
       case "customer": {
@@ -365,17 +381,21 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
           const owner = checkOwner(pos[1]);
           let r;
           if (sub === "reset") {
+            let drive = 0;
             const passcode = generatePasscode();
             const hash = await hashPasscode(passcode);
             await db.query("BEGIN");
             try {
               r = await db.query(
-                // A reset can hand the seat to someone else: their Granola connection and Google link do not go with it.
+                // A reset can hand the seat to someone else: their Granola connection, Google link and Drive links do not go with it.
                 "UPDATE people SET passcode_hash = $3, session_no = session_no + 1, google_sub = NULL, granola_key_enc = NULL, granola_status = NULL, granola_checked_at = NULL, granola_key_set_at = NULL WHERE customer_id = $1 AND owner_key = $2 RETURNING id",
                 [c.id, owner, hash],
               );
               // Nor does the connector: only `connector on` gives it.
-              if (r.rowCount) await setAccess(r.rows[0].id, false, db);
+              if (r.rowCount) {
+                await setAccess(r.rows[0].id, false, db);
+                drive = await removeDriveLinks(db, c.id, [r.rows[0].id]);
+              }
               await db.query("COMMIT");
             } catch (err) {
               await db.query("ROLLBACK").catch(() => undefined);
@@ -384,6 +404,7 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
             if (r.rowCount) {
               out(passcode);
               out("Send this passcode to the person now. It cannot be shown again.");
+              out(`Google Drive links removed: ${drive}.`);
             }
           } else if (sub === "suspend") {
             r = await db.query(
@@ -817,7 +838,8 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
           await db.query("UPDATE gmail_link SET refresh_token_enc = NULL WHERE person_id IN (SELECT id FROM people WHERE customer_id = $1)", [c.id]);
           await db.query("UPDATE customers SET claude_key_enc = NULL, status = 'suspended' WHERE id = $1", [c.id]);
           await db.query("UPDATE pipelines SET db_url_enc = NULL, shared_schema = NULL, connected_at = NULL WHERE customer_id = $1", [c.id]);
-          const people = await db.query("UPDATE people SET session_no = session_no + 1 WHERE customer_id = $1", [c.id]);
+          const people = await db.query("UPDATE people SET session_no = session_no + 1 WHERE customer_id = $1 RETURNING id", [c.id]);
+          const drive = await removeDriveLinks(db, c.id, people.rows.map((p) => p.id));
           // The user page (docs/superpowers/specs/2026-11-24-monsoon-user-page-design.md): an administrator
           // erasing people, not the app deleting a note. The names stay; they are the account, not the page.
           const notes = await db.query("DELETE FROM person_notes WHERE person_id IN (SELECT id FROM people WHERE customer_id = $1)", [c.id]);
@@ -860,6 +882,7 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
           out(`Customer ${pos[0]} suspended.`);
           out(`Claude key: ${before.rows[0]?.had_key ? "cleared" : "was not set"}.`);
           out(`Gmail: ${gmail.rows[0]?.n ? "cleared" : "was not set"}.`);
+          out(`Google Drive links removed: ${drive}.`);
           for (const row of pipes.rows as { key: string; had_address: boolean }[]) {
             out(`Pipeline ${row.key}: database address ${row.had_address ? "cleared" : "was not set"}.`);
           }

@@ -1,8 +1,9 @@
-import { GMAIL_API_BASE, GMAIL_ENDPOINTS, GMAIL_TOKEN_URL } from "./owner";
+import { randomUUID } from "node:crypto";
+import { GMAIL_API_BASE, GMAIL_DRAFT_UPLOAD_URL, GMAIL_ENDPOINTS, GMAIL_TOKEN_URL } from "./owner";
 import { plainText } from "./mail";
 
 // The only code that talks to Google. Every URL is built by gmailUrl(), which refuses any path
-// that is not in GMAIL_ENDPOINTS. Fixed hosts, redirect "error", a timeout on every call, no retries.
+// that is not in GMAIL_ENDPOINTS; the one other is the fixed address uploadDraft() posts to. Fixed hosts, redirect "error", a timeout on every call, no retries.
 
 export type GmailError = "token_rejected" | "busy" | "not_found" | "failed";
 
@@ -13,6 +14,16 @@ export class GmailFailure extends Error {
     super(code);
     this.name = "GmailFailure";
     this.code = code;
+  }
+}
+
+/** A draft that may have been saved although Gmail did not say so, or whose file is over Gmail's limit. */
+export class DraftFailure extends GmailFailure {
+  readonly reason: "unconfirmed" | "too_large";
+  constructor(reason: DraftFailure["reason"], code: GmailError) {
+    super(code);
+    this.name = "DraftFailure";
+    this.reason = reason;
   }
 }
 
@@ -69,19 +80,12 @@ async function json(res: Response): Promise<Record<string, unknown>> {
 
 type CallOpts = { params?: Record<string, string>; query?: URLSearchParams; body?: unknown };
 
-/** Exported for client.test.ts only; nothing else imports it. */
-export async function call(
-  token: string,
-  template: string,
-  opts: CallOpts,
-  timeoutMs: number,
-  fetchFn: typeof fetch,
-): Promise<Record<string, unknown>> {
+async function request(token: string, template: string, opts: CallOpts, timeoutMs: number, fetchFn: typeof fetch): Promise<Response> {
   const url = gmailUrl(template, opts.params, opts.query);
   const post = opts.body !== undefined;
   // Writes exist for exactly one thing: creating a draft. Drafts are never read or listed.
   if (post !== (template === DRAFTS)) throw new GmailFailure("failed");
-  const res = await send(
+  return send(
     url,
     {
       method: post ? "POST" : "GET",
@@ -94,6 +98,17 @@ export async function call(
     timeoutMs,
     fetchFn,
   );
+}
+
+/** Exported for client.test.ts only; nothing else imports it. */
+export async function call(
+  token: string,
+  template: string,
+  opts: CallOpts,
+  timeoutMs: number,
+  fetchFn: typeof fetch,
+): Promise<Record<string, unknown>> {
+  const res = await request(token, template, opts, timeoutMs, fetchFn);
   if (!res.ok) throw new GmailFailure(codeForStatus(res.status));
   return json(res);
 }
@@ -238,24 +253,52 @@ export async function getThread(
   return messages.map((m) => toMessage(m, true));
 }
 
+type SavedDraft = { draftId: string; messageId: string };
+
+/** The draft Gmail says it saved. No answer, a server error or an unreadable answer leaves it open whether it did. */
+async function savedDraft(answer: Promise<Response>): Promise<SavedDraft> {
+  const res = await answer.catch((err: unknown) => {
+    throw err instanceof GmailFailure && err.code === "busy" ? new DraftFailure("unconfirmed", "busy") : err;
+  });
+  if (res.status === 413) throw new DraftFailure("too_large", "failed");
+  if (res.status >= 500) throw new DraftFailure("unconfirmed", "busy");
+  if (!res.ok) throw new GmailFailure(codeForStatus(res.status));
+  const r = await json(res).catch((): Record<string, unknown> => ({}));
+  const draftId = str(r.id);
+  if (!draftId) throw new DraftFailure("unconfirmed", "failed");
+  return { draftId, messageId: str((r.message as { id?: unknown } | undefined)?.id) };
+}
+
 export async function createDraft(
   token: string,
   raw: string,
   threadId: string | undefined,
   timeoutMs: number,
   fetchFn: typeof fetch = fetch,
-): Promise<{ draftId: string; messageId: string }> {
-  const r = await call(
-    token,
-    DRAFTS,
-    { body: { message: { raw, ...(threadId ? { threadId } : {}) } } },
-    timeoutMs,
-    fetchFn,
-  );
-  const draftId = str(r.id);
-  const messageId = str((r.message as { id?: unknown } | undefined)?.id);
-  if (!draftId) throw new GmailFailure("failed");
-  return { draftId, messageId };
+): Promise<SavedDraft> {
+  return savedDraft(request(token, DRAFTS, { body: { message: { raw, ...(threadId ? { threadId } : {}) } } }, timeoutMs, fetchFn));
+}
+
+/**
+ * Creates a draft whose message, with its file, goes as its own bytes: inside JSON a file is a third
+ * larger again. Format: developers.google.com/workspace/gmail/api/guides/uploads, "Multipart upload".
+ */
+export async function uploadDraft(
+  token: string,
+  mime: Buffer,
+  threadId: string | undefined,
+  timeoutMs: number,
+  fetchFn: typeof fetch = fetch,
+): Promise<SavedDraft> {
+  const boundary = `up_${randomUUID().replace(/-/g, "")}`;
+  const draft = JSON.stringify(threadId ? { message: { threadId } } : {});
+  const body = Buffer.concat([
+    Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${draft}\r\n--${boundary}\r\nContent-Type: message/rfc822\r\n\r\n`),
+    mime,
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": `multipart/related; boundary=${boundary}` };
+  return savedDraft(send(GMAIL_DRAFT_UPLOAD_URL, { method: "POST", headers, body }, timeoutMs, fetchFn));
 }
 
 /** The mailbox's own Gmail web view, by address, so a browser signed in to several opens the right one. */

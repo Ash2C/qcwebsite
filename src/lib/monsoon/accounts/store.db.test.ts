@@ -236,6 +236,13 @@ describe.skipIf(!db.available)("accounts store", () => {
     ]);
   });
 
+  it("recordAiUsage keeps each Make it Rain call under its own label", async () => {
+    const { cid } = await seed();
+    const actions = ["rain_plan", "rain_direct", "rain_work"] as const;
+    await recordAiUsage(cid, actions.map((action) => ({ ...usageRow, action })));
+    expect((await client.query("SELECT action FROM ai_usage ORDER BY id")).rows.map((r) => r.action)).toEqual(actions);
+  });
+
   it("recordAiUsage does nothing for no rows", async () => {
     vi.stubEnv("MONSOON_ACCOUNTS_DATABASE_URL", "postgresql://u:p@127.0.0.1:1/x");
     await expect(recordAiUsage("c", [])).resolves.toBeUndefined();

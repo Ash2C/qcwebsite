@@ -44,6 +44,10 @@ describe("classify", () => {
     const r = classify(msg({ from: "pk@01.co", to: "vincent@01.co", cc: '"Doe, Jane" <JANE@Acme.com>' }), mailbox);
     expect(r).toEqual({ direction: "in", external: ["jane@acme.com"] });
   });
+  it("never takes an address out of a sender's display name", () => {
+    const r = classify(msg({ from: '"<anna@fund.com>" <s@evil.io>', to: "vincent@01.co" }, "", ["INBOX"]), mailbox);
+    expect(r).toEqual({ direction: "in", external: ["s@evil.io"] });
+  });
   it("skips all-internal mail", () => {
     expect(classify(msg({ from: "vincent@01.co", to: "pk@01.co" }, "", ["SENT"]), mailbox)).toBeNull();
   });

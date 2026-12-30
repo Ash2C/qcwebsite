@@ -234,12 +234,13 @@ function canonical(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
-function mac(proposal: unknown): Buffer {
-  return createHmac("sha256", secret()).update(PREFIX + canonical(proposal)).digest();
+/** The signature of a value under a prefix that says what it is for, so one use never passes as another. */
+export function hmacHex(prefix: string, value: unknown): string {
+  return createHmac("sha256", secret()).update(prefix + canonical(value)).digest("hex");
 }
 
 export function signProposal(proposal: Proposal): string {
-  return mac(proposal).toString("hex");
+  return hmacHex(PREFIX, proposal);
 }
 
 const isString = (v: unknown): v is string => typeof v === "string";
@@ -373,7 +374,7 @@ export function verifyProposal(proposal: unknown, signature: unknown, nowMs: num
   try {
     if (!wellFormed(proposal)) return false;
     if (typeof signature !== "string" || !/^[0-9a-f]{64}$/.test(signature)) return false;
-    const expected = mac(proposal);
+    const expected = Buffer.from(hmacHex(PREFIX, proposal), "hex");
     const actual = Buffer.from(signature, "hex");
     if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return false;
     return proposal.expires > nowMs;

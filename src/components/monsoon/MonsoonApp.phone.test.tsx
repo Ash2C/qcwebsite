@@ -150,3 +150,38 @@ describe("the phone layout is unchanged", () => {
     expect(container.innerHTML).toMatchSnapshot();
   });
 });
+
+describe("Make it Rain on the phone", () => {
+  const row = (title: string) => ({
+    id: title, title, dueDate: null, firstDueDate: null, movedCount: 0, status: "open", outcome: null, closedAt: null, owner: null, mine: true, due: "undated", contact: null,
+  });
+  const page = () => screen.queryByRole("heading", { level: 2, name: "Make it Rain" });
+  beforeEach(() => {
+    m.loadTodos.mockImplementation((async (key: string) => ({ status: 200, body: { ready: true, open: [row(`One of ${key}`)], done: [] } })) as never);
+  });
+  async function openIt(user: ReturnType<typeof userEvent.setup>) {
+    render(<MonsoonApp />);
+    await user.click(await screen.findByRole("button", { name: "Make it Rain" }));
+    await screen.findByText("One of traxo");
+  }
+
+  it("opens under the dots, hides the view switch, and To do in the bar leads back", async () => {
+    const user = userEvent.setup();
+    await openIt(user);
+    expect(page()).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Monsoon view" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "To do" }));
+    expect(page()).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "To do view" })).toBeInTheDocument();
+  });
+
+  it("another CRM closes it", async () => {
+    const user = userEvent.setup();
+    await openIt(user);
+    await user.click(screen.getByRole("button", { name: "Zero One" }));
+    expect(page()).not.toBeInTheDocument();
+    expect(screen.queryByText("One of traxo")).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Make it Rain" }));
+    expect(await screen.findByText("One of zeroone")).toBeInTheDocument();
+  });
+});

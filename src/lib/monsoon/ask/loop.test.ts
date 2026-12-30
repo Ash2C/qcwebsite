@@ -755,6 +755,7 @@ describe("email tools (the Gmail owner only)", () => {
     tools: [READ_TOOL, DRAFT_TOOL],
     promptLines: "Monsoon cannot send email: never say or suggest an email was sent.",
     run: vi.fn(async () => ({ subject: "Hello", messages: [] })),
+    saveDraft: vi.fn(),
   });
   // The email tools run through runTool like Granola's: the mock hands them to the real one.
   const EMAIL = new Set(["search_email", "read_email_thread", "create_email_draft"]);

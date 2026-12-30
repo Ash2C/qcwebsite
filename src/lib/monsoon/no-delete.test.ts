@@ -137,10 +137,29 @@ const FORGET_LITERALS = ["person_notes", "person_work"].map(
   (t) => `"DELETE FROM ${t} WHERE person_id IN (SELECT id FROM people WHERE customer_id = $1)"`,
 );
 
+// Disconnecting Google Drive removes that person's own link for that CRM (never anything in Drive or a
+// CRM), and only for the current session or the admin tool. Allowed by file AND the whole call with its
+// parameters, so nothing can be added to the statement between its closing quote and the query.
+const DRIVE_LINK_FILE = "lib/monsoon/drive/link.ts";
+const DRIVE_LINK_CALL =
+  `await db.query(
+    \`WITH seat AS (
+       SELECT p.id FROM people p JOIN customers c ON c.id = p.customer_id
+        WHERE p.id = $1 AND p.customer_id = $2 AND ($4::int IS NULL OR (
+          p.session_no = $4 AND p.status = 'active' AND c.status = 'active'
+          AND EXISTS (SELECT 1 FROM pipelines WHERE customer_id = $2 AND key = $3)))
+     ), gone AS (
+       DELETE FROM drive_link WHERE person_id IN (SELECT id FROM seat) AND pipeline_key = $3 RETURNING 1
+     )
+     SELECT EXISTS (SELECT 1 FROM seat) AS current, EXISTS (SELECT 1 FROM gone) AS removed\`,
+    [who.personId, who.customerId, pipelineKey, who.sessionNo],
+  );`;
+
 function violations(source: string, file?: string): string[] {
   if (file === PRUNE_FILE) for (const lit of PRUNE_LITERALS) source = source.split(lit).join(" ");
   if (file === FORGET_FILE) for (const lit of FORGET_LITERALS) source = source.split(lit).join(" ");
   if (file === PROBE_FILE) for (const lit of PROBE_LITERALS) source = source.split(lit).join(" ");
+  if (file === DRIVE_LINK_FILE) source = source.replace(/\r\n/g, "\n").split(DRIVE_LINK_CALL).join(" ");
   // raw and comments blanked, and each again with escaped quotes (a \" inside a TypeScript
   // string) turned into plain ones, so an escaped quoted identifier is seen as one.
   const texts = [source, withoutComments(source)];
@@ -303,6 +322,29 @@ describe("never delete", () => {
     expect(violations("await db.query(`${'TRUNCATE'} touches`);", PROBE_FILE)).toContain("TRUNCATE");
     expect(violations("has_table_privilege($1, t, 'TRUNCATE')", PROBE_FILE)).toContain("TRUNCATE");
     expect(violations(probe, PRUNE_FILE)).toContain("DELETE FROM");
+  });
+
+  it("allows only disconnecting one Drive link, and only in drive/link.ts", () => {
+    const call = DRIVE_LINK_CALL;
+    for (const [from, to] of [
+      ["AS removed`", "AS removed` + ' OR true'"],
+      ["AS removed`", 'AS removed`.replace("AND", "OR")'],
+      ["$3 RETURNING", "$3 OR true RETURNING"],
+      ["(SELECT id FROM seat)", "(SELECT id FROM people)"],
+      [" AND p.customer_id = $2", ""],
+      ["who.sessionNo]", "null]"],
+      ["DELETE FROM drive_link", "DELETE FROM gmail_link"],
+      ["await db", "await other"],
+    ]) {
+      const altered = call.replace(from, () => to);
+      expect(altered).not.toBe(call);
+      expect(violations(altered, DRIVE_LINK_FILE), altered).toContain("DELETE FROM");
+    }
+    expect(violations(call, DRIVE_LINK_FILE)).toEqual([]);
+    expect(violations(call)).toContain("DELETE FROM");
+    expect(violations(call, "lib/monsoon/gmail/link.ts")).toContain("DELETE FROM");
+    expect(violations('await db.query("DELETE FROM drive_link WHERE person_id = $1");', DRIVE_LINK_FILE)).toContain("DELETE FROM");
+    expect(violations('await db.query("DELETE FROM gmail_link WHERE person_id = $1 AND pipeline_key = $2");', DRIVE_LINK_FILE)).toContain("DELETE FROM");
   });
 
   it("allows only forget's two user-page deletes, and only in the admin commands file", () => {

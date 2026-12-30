@@ -7,6 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MonsoonApp from "./MonsoonApp";
 import * as api from "./api";
+import * as rainStore from "./rain/rainStore";
 import { fakeMatchMedia } from "./testing/matchMedia";
 import { downsizeImage } from "./image";
 
@@ -567,6 +568,82 @@ describe("opening on To do, with the view switch and Add in the header", () => {
     await user.type(askBox(), "Who is warm?{Enter}");
     await within(left()).findByText("From Ask:");
     expect(within(header()).queryByRole("button", { name: "Monsoon view" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Make it Rain on the desktop", () => {
+  const row = (id: string, title: string) => ({ id, title, dueDate: null, firstDueDate: null, movedCount: 0, status: "open", outcome: null, closedAt: null, owner: null, mine: true, due: "undated", contact: null });
+  const page = () => within(left()).queryByRole("heading", { level: 2, name: "Make it Rain" });
+  const scroller = () => left().firstElementChild as HTMLDivElement;
+  const scrolledTo = (top: number) => Object.defineProperty(scroller(), "scrollTop", { value: top, writable: true, configurable: true });
+  async function openIt(user: User) {
+    m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [row("t1", "Send deck"), row("t2", "Sort files")], done: [] } } as never);
+    await opened();
+    const button = await within(left()).findByRole("button", { name: "Make it Rain" });
+    scrolledTo(640);
+    await user.click(button);
+    expect(page()).toBeInTheDocument();
+  }
+
+  it("hides the view switch while open; To do in the header closes it and brings the switch back", async () => {
+    const user = userEvent.setup();
+    await openIt(user);
+    expect(within(header()).queryByRole("button", { name: "Monsoon view" })).not.toBeInTheDocument();
+    await user.click(headerTab("To do"));
+    expect(page()).not.toBeInTheDocument();
+    expect(dots()).toBeInTheDocument();
+    expect(viewSwitch()).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("starts at its top, wherever the pane stood", async () => {
+    await openIt(userEvent.setup());
+    expect(scroller().scrollTop).toBe(0);
+  });
+
+  it("the heading has the focus on opening", async () => {
+    await openIt(userEvent.setup());
+    expect(page()).toHaveFocus();
+  });
+
+  it("what others kept of it goes at sign-in, once the server has said who it is and not before", async () => {
+    const sweep = vi.spyOn(rainStore, "sweepRain").mockResolvedValue(undefined);
+    localStorage.setItem("monsoon.boot.v1", JSON.stringify({ estates: [TRAXO], person: { id: "old", name: "Old" } }));
+    let answer!: (v: unknown) => void;
+    m.loadEstates.mockReturnValue(new Promise((r) => (answer = r)) as never);
+    render(<MonsoonApp />);
+    await waitFor(() => expect(m.loadTodos).toHaveBeenCalled());
+    expect(sweep).not.toHaveBeenCalled();
+    answer({ status: 200, body: { estates: [TRAXO], person: { id: "p1", name: "Dana Lee" } } });
+    await waitFor(() => expect(sweep.mock.calls).toEqual([["p1"]]));
+    sweep.mockRestore();
+  });
+
+  it("another CRM closes it", async () => {
+    const user = userEvent.setup();
+    await openIt(user);
+    await user.selectOptions(within(header()).getByRole("combobox", { name: "CRM" }), "zeroone");
+    expect(page()).not.toBeInTheDocument();
+  });
+
+  it("is still open, where it stood, after a contact an answer showed over it", async () => {
+    const user = userEvent.setup();
+    await openIt(user);
+    m.loadProfile.mockReturnValue(new Promise(() => {}) as never);
+    m.askCrm.mockResolvedValue({ status: 200, body: { answer: "Jane.", refs: [], proposals: [], view: { kind: "contact", note: "Opened Jane Tan on the left", label: "Jane Tan", ref: { memberId: "m1", personId: "p1", name: "Jane Tan", company: "Acme Capital", kind: "person" } } } } as never);
+    scrolledTo(300);
+    await user.type(askBox(), "Show Jane{Enter}");
+    await user.click(await within(left()).findByRole("button", { name: "‹ To do" }));
+    expect(page()).toBeInTheDocument();
+    expect(scroller().scrollTop).toBe(300);
+  });
+
+  it("gives way to the to-dos an answer points at", async () => {
+    const user = userEvent.setup();
+    await openIt(user);
+    m.askCrm.mockResolvedValue({ status: 200, body: { answer: "One.", refs: [], proposals: [], view: { kind: "todos", note: "Opened To do on the left", label: "To do", bucket: null, todoIds: ["t2"] } } } as never);
+    await user.type(askBox(), "What should I do?{Enter}");
+    expect((await within(left()).findByText("Sort files")).closest("li")).toHaveAttribute("data-highlight", "true");
+    expect(page()).not.toBeInTheDocument();
   });
 });
 

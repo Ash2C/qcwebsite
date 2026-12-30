@@ -30,7 +30,8 @@ const bad = (error: string) => NextResponse.json({ error }, { status: 400 });
 
 function none(outcome: string, message: string) {
   console.log(`monsoon: research ${outcome}`);
-  return NextResponse.json({ status: "none", message });
+  // A search that ran out of time found nothing out, which is not the same as finding nothing.
+  return NextResponse.json({ status: "none", message, ...(outcome === "timeout" ? { timedOut: true } : {}) });
 }
 
 export async function POST(request: Request) {

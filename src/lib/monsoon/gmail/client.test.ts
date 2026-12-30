@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   GmailFailure,
@@ -12,8 +14,9 @@ import {
   refreshAccessToken,
   threadUrl,
   draftsUrl,
+  uploadDraft,
 } from "./client";
-import { GMAIL_API_BASE, GMAIL_ENDPOINTS, GMAIL_TOKEN_URL } from "./owner";
+import { GMAIL_API_BASE, GMAIL_DRAFT_UPLOAD_URL, GMAIL_ENDPOINTS, GMAIL_TOKEN_URL } from "./owner";
 
 type Call = { url: string; init: RequestInit };
 const b64 = (s: string): string => Buffer.from(s, "utf8").toString("base64url");
@@ -201,6 +204,63 @@ describe("write guard", () => {
     const { fn, calls } = fake(200, { id: "d1" });
     await call("tok", "users/me/drafts", { body: { message: {} } }, 1000, fn);
     expect(calls[0].init.method).toBe("POST");
+  });
+});
+
+describe("uploadDraft", () => {
+  const MIME = Buffer.concat([Buffer.from("Subject: Hi\r\n\r\n"), Buffer.from([0, 255, 13, 10, 128])]);
+
+  it.each([
+    ["in a thread", "t1", { message: { threadId: "t1" } }],
+    ["on its own", undefined, {}],
+  ])("POSTs the draft's data and then the message's own bytes, %s", async (_n, threadId, meta) => {
+    const { fn, calls } = fake(200, { id: "d1", message: { id: "m9" } });
+    expect(await uploadDraft("tok", MIME, threadId, 1000, fn)).toEqual({ draftId: "d1", messageId: "m9" });
+    expect(calls).toHaveLength(1);
+    const { url, init } = calls[0];
+    expect(url).toBe("https://gmail.googleapis.com/upload/gmail/v1/users/me/drafts?uploadType=multipart");
+    expect(init.method).toBe("POST");
+    expect(init.redirect).toBe("error");
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(headersOf(calls[0]).Authorization).toBe("Bearer tok");
+    const boundary = /^multipart\/related; boundary=([A-Za-z0-9_]+)$/.exec(headersOf(calls[0])["Content-Type"])![1];
+    const expected = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: message/rfc822\r\n\r\n`),
+      MIME,
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+    expect(Buffer.from(init.body as Uint8Array).equals(expected)).toBe(true);
+  });
+
+  it("is the only way to an upload address, and there is only the one for drafts", () => {
+    expect(GMAIL_DRAFT_UPLOAD_URL).toBe("https://gmail.googleapis.com/upload/gmail/v1/users/me/drafts?uploadType=multipart");
+    for (const t of ["upload/gmail/v1/users/me/drafts", "../../upload/gmail/v1/users/me/messages", GMAIL_DRAFT_UPLOAD_URL])
+      expect(() => gmailUrl(t), t).toThrow(GmailFailure);
+    const sources = readdirSync(__dirname).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"));
+    const using = (what: RegExp) => sources.flatMap((f) => (readFileSync(join(__dirname, f), "utf8").match(what) ?? []).map(() => f));
+    expect(using(/\/upload\b/g)).toEqual(["owner.ts"]);
+    // In client.ts: the import, and the one use inside uploadDraft.
+    expect(using(/GMAIL_DRAFT_UPLOAD_URL/g)).toEqual(["client.ts", "client.ts", "owner.ts"]);
+    expect(uploadDraft.toString()).toContain("GMAIL_DRAFT_UPLOAD_URL");
+  });
+});
+
+describe("saving a draft that fails", () => {
+  const SAVES: [string, (fn: typeof fetch) => Promise<unknown>][] = [
+    ["createDraft", (fn) => createDraft("tok", "RAW", undefined, 1000, fn)],
+    ["uploadDraft", (fn) => uploadDraft("tok", Buffer.from("x"), undefined, 1000, fn)],
+  ];
+  it.each(SAVES)("%s tells a refusal from an answer that leaves it open", async (_n, save) => {
+    const failure = (fn: typeof fetch) => save(fn).then(() => null, (e: GmailFailure & { reason?: string }) => [e.code, e.reason]);
+    for (const [status, code, reason] of [
+      [400, "failed"], [401, "token_rejected"], [403, "failed"], [404, "not_found"], [429, "busy"],
+      [413, "failed", "too_large"], [500, "busy", "unconfirmed"], [503, "busy", "unconfirmed"],
+    ] as const)
+      expect(await failure(fake(status, {}).fn), String(status)).toEqual([code, reason]);
+    expect(await failure(throwing)).toEqual(["busy", "unconfirmed"]);
+    expect(await failure(fake(200, {}).fn)).toEqual(["failed", "unconfirmed"]);
+    const unreadable = (async () => new Response("not json", { status: 200 })) as unknown as typeof fetch;
+    expect(await failure(unreadable)).toEqual(["failed", "unconfirmed"]);
   });
 });
 

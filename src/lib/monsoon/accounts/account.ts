@@ -3,7 +3,7 @@
 // keep the open connection for the next request, keyed by a hash and with its password dropped).
 import Anthropic from "@anthropic-ai/sdk";
 import type { Client } from "pg";
-import { SESSION_COOKIE, accountsConfigured, cookieValue, verifySession } from "../auth";
+import { SESSION_COOKIE, accountsConfigured, cookieValue, verifySession, type SessionClaims } from "../auth";
 import { withReusedPipelineDb } from "../db";
 import { claudeFailure } from "../claude-failure";
 import { decryptSecret } from "./crypto";
@@ -220,6 +220,29 @@ function refuse(error: string, status: number): { ok: false; response: Response 
   return { ok: false, response: Response.json({ error }, { status }) };
 }
 
+type LoadedRows = Awaited<ReturnType<typeof loadAccountRows>>;
+
+/** True when customer and person are active and the session number is the person's current one. */
+function isCurrent(rows: LoadedRows, claims: SessionClaims): rows is NonNullable<LoadedRows> {
+  return (
+    rows !== null &&
+    rows.customer.status === "active" &&
+    rows.person.status === "active" &&
+    rows.person.sessionNo === claims.sessionNo
+  );
+}
+
+/**
+ * For a return from Google, where the browser holds back the SameSite strict session cookie: the
+ * account named in a state Monsoon signed for a signed-in person, or null when that session is no
+ * longer current. Always read from the database. Pass only claims from a verified state.
+ */
+export async function accountForState(claims: SessionClaims): Promise<Account | null> {
+  evictAccount(claims.customerId, claims.personId);
+  const rows = await loadAccountRows(claims.customerId, claims.personId);
+  return isCurrent(rows, claims) ? buildAccount(rows) : null;
+}
+
 export async function requireAccount(
   request: Request,
 ): Promise<{ ok: true; account: Account } | { ok: false; response: Response }> {
@@ -227,16 +250,10 @@ export async function requireAccount(
   const claims = verifySession(cookieValue(request, SESSION_COOKIE));
   if (!claims) return refuse("unauthorized", 401);
 
-  const matches = (r: Awaited<ReturnType<typeof loadAccountRows>>): r is NonNullable<typeof r> =>
-    r !== null &&
-    r.customer.status === "active" &&
-    r.person.status === "active" &&
-    r.person.sessionNo === claims.sessionNo;
-
-  let rows: Awaited<ReturnType<typeof loadAccountRows>>;
+  let rows: LoadedRows;
   try {
     rows = await loadAccountRows(claims.customerId, claims.personId);
-    if (!matches(rows)) {
+    if (!isCurrent(rows, claims)) {
       // The cached row may predate a reset or reinstatement made on another server instance.
       // Evict and read the database once; refuse only if the fresh row still does not match.
       evictAccount(claims.customerId, claims.personId);
@@ -251,7 +268,7 @@ export async function requireAccount(
     );
     return refuse("Could not reach the accounts database", 502);
   }
-  if (!matches(rows)) return refuse("unauthorized", 401);
+  if (!isCurrent(rows, claims)) return refuse("unauthorized", 401);
   return { ok: true, account: buildAccount(rows) };
 }
 

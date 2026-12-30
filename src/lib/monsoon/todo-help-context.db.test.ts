@@ -83,7 +83,7 @@ describe.skipIf(!testDb.available)("Looking a to-do up in the CRM (real Postgres
     expect(all).toContain("Praveen asks for a call about Forge Energy");
     expect(all).toContain("Forge Energy");
     expect(found.candidates).toEqual([
-      { personId: id.praveen, name: "Praveen Rao", title: null, company: "Starshot Ventures", email: "praveen@starshot.vc", phone: "+65 9123 4567" },
+      { personId: id.praveen, name: "Praveen Rao", title: null, company: "Starshot Ventures", email: "praveen@starshot.vc", phone: "+65 9123 4567", linkedin: null },
     ]);
 
     // The draft can then be addressed to him: the model names the id, the CRM gives the address.

@@ -10,6 +10,7 @@ const TABLES = [
   "person_work", "person_notes", "signups", "trial_uses", "trial_key_health", "ask_feedback", "gmail_link",
   "connector_access", "connector_clients", "connector_grants", "connector_old_refresh", "connector_codes",
   "ai_usage",
+  "drive_link",
 ];
 
 describe.skipIf(!db.available)("accounts schema", () => {
@@ -30,11 +31,11 @@ describe.skipIf(!db.available)("accounts schema", () => {
     return r.rows[0].id;
   }
 
-  it("creates all twenty tables and records migrations 1 to 11", async () => {
+  it("creates all twenty-one tables and records migrations 1 to 12", async () => {
     const r = await client.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
     expect(r.rows.map((x) => x.tablename).sort()).toEqual([...TABLES].sort());
     const m = await client.query("SELECT version FROM accounts_migrations");
-    expect(m.rows.map((x) => x.version).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(m.rows.map((x) => x.version).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
   });
 
   it("applies defaults to customers", async () => {
@@ -122,7 +123,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
     const { join } = await import("node:path");
     await client.query(readFileSync(join(__dirname, "schema.sql"), "utf8"));
     const m = await client.query("SELECT count(*)::int AS n FROM accounts_migrations");
-    expect(m.rows[0].n).toBe(11);
+    expect(m.rows[0].n).toBe(12);
   });
 
   it("version 4: people gain phone and email, and the two page tables have their columns", async () => {
@@ -511,6 +512,52 @@ describe.skipIf(!db.available)("accounts schema", () => {
     expect((await client.query("SELECT count(*)::int AS n FROM ai_usage")).rows[0].n).toBe(8);
   });
 
+  it("version 12: one drive_link per person and pipeline, kept when the file applies again, gone with the person", async () => {
+    const id = await customer();
+    const p = await client.query(
+      "INSERT INTO people (customer_id, display_name, owner_key, passcode_hash) VALUES ($1, 'Ann', 'AN', 'h') RETURNING id",
+      [id],
+    );
+    const ins = (key: string) =>
+      client.query("INSERT INTO drive_link (person_id, pipeline_key, refresh_token_enc, account_email) VALUES ($1, $2, 'k1.a.b.c', 'a@b.co')", [p.rows[0].id, key]);
+    await ins("zeroone");
+    await ins("traxo");
+    await expect(ins("zeroone")).rejects.toMatchObject({ code: "23505" });
+    await client.query(readFileSync(join(__dirname, "schema.sql"), "utf8"));
+    const r = await client.query("SELECT pipeline_key, monsoon_folder_id, send_folder_id FROM drive_link ORDER BY pipeline_key");
+    expect(r.rows).toEqual([
+      { pipeline_key: "traxo", monsoon_folder_id: null, send_folder_id: null },
+      { pipeline_key: "zeroone", monsoon_folder_id: null, send_folder_id: null },
+    ]);
+    // Applying the file made this person the holder of the customer's Claude key.
+    await client.query("UPDATE customers SET key_person_id = NULL");
+    await client.query("DELETE FROM people WHERE id = $1", [p.rows[0].id]);
+    expect((await client.query("SELECT 1 FROM drive_link")).rowCount).toBe(0);
+  });
+
+  it("version 12: ai_usage also accepts the Make it Rain labels, still refuses others, and the file applies again with them present", async () => {
+    const id = await customer();
+    const ins = (action: string) =>
+      client.query(
+        `INSERT INTO ai_usage (customer_id, action, model, key_source, calls, failed_calls, input_tokens, cache_write_tokens,
+           cache_read_tokens, output_tokens, web_searches) VALUES ($1, $2, 'm', 'own', 1, 0, 1, 0, 0, 1, 0)`,
+        [id, action],
+      );
+    const all = ["read", "tidy", "ask", "research", "todo_help", "import_map", "email_summary", "rain_plan", "rain_direct", "rain_work"];
+    for (const a of all) await ins(a);
+    await expect(ins("rain")).rejects.toMatchObject({ code: "23514" });
+    await client.query(readFileSync(join(__dirname, "schema.sql"), "utf8"));
+    expect((await client.query("SELECT count(*)::int AS n FROM ai_usage")).rows[0].n).toBe(all.length);
+    await expect(ins("rain")).rejects.toMatchObject({ code: "23514" });
+  });
+
+  it("version 12: activity accepts drive_add and drive_disconnect, and the whole file applies again with them present", async () => {
+    const id = await customer();
+    for (const action of ["drive_add", "drive_disconnect"]) await client.query("INSERT INTO activity (customer_id, action) VALUES ($1, $2)", [id, action]);
+    await client.query(readFileSync(join(__dirname, "schema.sql"), "utf8"));
+    expect((await client.query("SELECT 1 FROM activity WHERE action LIKE 'drive%'")).rowCount).toBe(2);
+  });
+
   it("version 2 applies over a version 1 database", async () => {
     await db.reset();
     const c2 = await db.connect();
@@ -525,7 +572,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
       const l = await c2.query("SELECT purpose FROM setup_links WHERE token_hash = 'v1tok'");
       expect(l.rows[0].purpose).toBe("connect");
       const m = await c2.query("SELECT max(version)::int AS v FROM accounts_migrations");
-      expect(m.rows[0].v).toBe(11);
+      expect(m.rows[0].v).toBe(12);
     } finally {
       await c2.end();
       await db.reset();

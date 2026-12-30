@@ -5,7 +5,8 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { after } from "next/server";
 import { callCost, type CallUsage } from "./ai-prices";
 
-export type AiAction = "read" | "tidy" | "ask" | "research" | "todo_help" | "import_map" | "email_summary";
+/** A new one also needs a place in the ai_usage check in accounts/schema.sql. */
+export type AiAction = "read" | "tidy" | "ask" | "research" | "todo_help" | "import_map" | "email_summary" | "rain_plan" | "rain_direct" | "rain_work";
 export type KeySource = "own" | "trial";
 
 /** One action on one model in one request. `calls` includes the failed ones. */

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Help } from "@/lib/monsoon/todo-help";
-import { emailLink, isIOS, sentOutcome, shareText, whatsappLink } from "./sendLinks";
+import { copyText, emailLink, isIOS, linkedinLink, openLink, sentOutcome, shareText, whatsappLink } from "./sendLinks";
 
 type Message = Extract<Help, { kind: "message" }>;
 const HARD = "Hi Anna & team,\n\n50% off? See #3 — 你好 👋\r\nRegards";
@@ -72,6 +72,53 @@ describe("whatsappLink", () => {
   });
 });
 
+describe("linkedinLink", () => {
+  const search = "https://www.linkedin.com/search/results/people/?keywords=Zo%C3%AB%20%26%20Co";
+  it.each([
+    ["https://www.linkedin.com/in/zoe", "https://www.linkedin.com/in/zoe"],
+    ["https://linkedin.com/in/zoe", "https://linkedin.com/in/zoe"],
+    ["https://sg.linkedin.com/in/zoe", "https://sg.linkedin.com/in/zoe"],
+    [null, search],
+    ["", search],
+    ["linkedin.com/in/zoe", search],
+    ["http://www.linkedin.com/in/zoe", search],
+    ["https://notlinkedin.com/in/zoe", search],
+    ["https://linkedin.com.evil.com/in/zoe", search],
+    ["https://linkedin.com@evil.com/", search],
+    ["https://evil.com/?u=linkedin.com", search],
+    ["javascript:alert(1)//linkedin.com", search],
+  ])("%s opens %s", (url, out) => expect(linkedinLink(url, "Zoë & Co")).toBe(out));
+});
+
+describe("copyText and openLink", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("copies at once, and says when it could not", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const copying = copyText("Hi");
+    expect(writeText).toHaveBeenCalledWith("Hi");
+    expect(await copying).toBe(true);
+    writeText.mockRejectedValue(new Error("no"));
+    expect(await copyText("Hi")).toBe(false);
+    vi.stubGlobal("navigator", {});
+    expect(await copyText("Hi")).toBe(false);
+  });
+
+  it("opens a web page beside the app, and a mail link in place", () => {
+    const opened: string[][] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      opened.push([this.href, this.target, this.rel]);
+    });
+    openLink("https://wa.me/6591234567?text=Hi");
+    openLink("mailto:a@b.co?body=Hi");
+    expect(opened).toEqual([["https://wa.me/6591234567?text=Hi", "_blank", "noopener noreferrer"], ["mailto:a@b.co?body=Hi", "", ""]]);
+  });
+});
+
 describe("shareText", () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -118,6 +165,12 @@ describe("sentOutcome", () => {
   it("a WhatsApp message is named by its first 80 characters on one line", () => {
     expect(sentOutcome({ ...base, body: long }, "whatsapp")).toBe(`WhatsApp to Anna Lee: ${long.slice(0, 80).trimEnd()}…`);
     expect(sentOutcome(base, "whatsapp")).toBe("WhatsApp to Anna Lee: Hi Anna, as promised here is the Q1 deck.");
+  });
+  it("a LinkedIn message is named by how it starts", () => {
+    expect(sentOutcome({ ...base, subject: null }, "linkedin")).toBe("LinkedIn to Anna Lee: Hi Anna, as promised here is the Q1 deck.");
+  });
+  it("a blank subject is no name for an email", () => {
+    expect(sentOutcome({ ...base, subject: " " }, "email")).toBe("Emailed Anna Lee: Hi Anna, as promised here is the Q1 deck.");
   });
   it("a shared message, or one with no recipient, is just Sent", () => {
     expect(sentOutcome(base, "share")).toBe("Sent: Hi Anna, as promised here is the Q1 deck.");

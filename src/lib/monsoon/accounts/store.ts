@@ -29,7 +29,9 @@ export type ActivityAction =
   | "gmail"
   | "connector"
   | "connector_connect"
-  | "connector_disconnect";
+  | "connector_disconnect"
+  | "drive_add"
+  | "drive_disconnect";
 
 export type FeedbackKind =
   | "up"

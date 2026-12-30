@@ -1,7 +1,7 @@
 import type { Mock } from "vitest";
 import { describe, expect, it, vi } from "vitest";
 import { makeGmailAsk, type GmailAskFns } from "./ask-tools";
-import { GmailFailure, type GmailMessage } from "./client";
+import { DraftFailure, GmailFailure, type GmailMessage } from "./client";
 
 const MAILBOX = { address: "vincent@01.co", internalDomains: ["01.co"] };
 const ALLOWED = ["jane@acme.com", "bob@north.io", "pk@01.co"]; // pk is a colleague with a CRM row: still never a contact
@@ -32,6 +32,7 @@ function setup(over: Partial<FakeGmail> = {}, opts: { tokenThrows?: GmailFailure
     getMessage: vi.fn(async (_t: string, id: string) => janeThread.find((m) => m.id === id)!),
     getThread: vi.fn(async (_t: string, threadId: string) => (threadId === "aa01" ? janeThread : internalThread)),
     createDraft: vi.fn(async () => ({ draftId: "d1", messageId: "dm1" })),
+    uploadDraft: vi.fn(async () => ({ draftId: "d1", messageId: "dm1" })),
     ...over,
   };
   const token = vi.fn(async () => {
@@ -50,7 +51,7 @@ function setup(over: Partial<FakeGmail> = {}, opts: { tokenThrows?: GmailFailure
 }
 
 const gmailCalls = (g: ReturnType<typeof setup>["gmail"]) =>
-  g.listMessages.mock.calls.length + g.getMessage.mock.calls.length + g.getThread.mock.calls.length + g.createDraft.mock.calls.length;
+  g.listMessages.mock.calls.length + g.getMessage.mock.calls.length + g.getThread.mock.calls.length + g.createDraft.mock.calls.length + g.uploadDraft.mock.calls.length;
 
 describe("makeGmailAsk", () => {
   it("offers exactly the three email tools and the fixed prompt lines with the mailbox address", () => {
@@ -308,6 +309,162 @@ describe("makeGmailAsk", () => {
         error: "That thread does not involve a CRM contact.",
       });
       expect(s.gmail.createDraft).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a contact's address in a stranger's display name", () => {
+    const forged = [msg("f1", "cc03", { from: '"<jane@acme.com>" <stranger@evil.io>', to: "vincent@01.co" }, "forged text")];
+    const forgedSetup = () =>
+      setup({
+        listMessages: vi.fn(async () => ({ ids: ["f1"], threadIdsById: { f1: "cc03" } })),
+        getMessage: vi.fn(async () => forged[0]),
+        getThread: vi.fn(async () => forged),
+      });
+
+    it("does not make the message the contact's", async () => {
+      const s = forgedSetup();
+      expect(await s.run("search_email", { contact_email: "jane@acme.com" })).toEqual({ threads: [] });
+      const read = await s.run("read_email_thread", { thread_id: "cc03" });
+      expect(read).toEqual({ error: "That thread does not involve a CRM contact." });
+      const saved = await s.ask.saveDraft({ to: "jane@acme.com", subject: "Hi", body: "Hi", replyTo: "cc03" }, [], 8_000);
+      expect(saved).toEqual({ error: "That email thread does not involve this contact. Use Change to redo this email." });
+      expect(s.gmail.createDraft).not.toHaveBeenCalled();
+    });
+
+    it("does not make the stranger a contact", async () => {
+      const s = forgedSetup();
+      expect(await s.run("search_email", { contact_email: "stranger@evil.io" })).toHaveProperty("error");
+      const out = await s.run("create_email_draft", { to: '"<jane@acme.com>" <stranger@evil.io>', subject: "Hi", body: "Hi" });
+      expect(out).toEqual({ error: "That address is not a contact in this CRM." });
+      expect(s.gmail.createDraft).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("saveDraft", () => {
+    const DRAFT = { to: "jane@acme.com", subject: "Catch  up", body: "Hi Jane,\n\nShall we meet?", replyTo: null };
+    const DECK = { name: "deck.pdf", type: "application/pdf", data: Buffer.from("%PDF-1.7") };
+    const save = (s: ReturnType<typeof setup>, over: Partial<{ to: string; subject: string; body: string; replyTo: string | null }> = {}, files: (typeof DECK)[] = [], ms = 8_000) =>
+      s.ask.saveDraft({ ...DRAFT, ...over }, files, ms);
+    const saved = (s: ReturnType<typeof setup>) => {
+      const [, raw, threadId] = s.gmail.createDraft.mock.calls[0] as unknown as [string, string, string | undefined];
+      return { mime: Buffer.from(raw, "base64url").toString("utf8"), threadId };
+    };
+
+    it("saves one draft and gives its link and subject; the model has no such tool", async () => {
+      const s = setup();
+      expect(await save(s)).toEqual({ link: "https://mail.google.com/mail/u/vincent%4001.co/#drafts", subject: "Catch  up" });
+      expect(s.gmail.createDraft).toHaveBeenCalledTimes(1);
+      expect(s.gmail.uploadDraft).not.toHaveBeenCalled();
+      expect(s.gmail.getThread).not.toHaveBeenCalled();
+      const { mime, threadId } = saved(s);
+      expect(threadId).toBeUndefined();
+      expect(mime).toContain("From: vincent@01.co\r\nTo: jane@acme.com\r\nSubject: Catch  up\r\n");
+      expect(await s.run("saveDraft", DRAFT)).toHaveProperty("error");
+    });
+
+    it("uploads a draft that has a file, as its own bytes", async () => {
+      const s = setup();
+      expect(await save(s, { replyTo: "aa01" }, [DECK])).toHaveProperty("link");
+      expect(s.gmail.createDraft).not.toHaveBeenCalled();
+      expect(s.gmail.uploadDraft).toHaveBeenCalledTimes(1);
+      const [, mime, threadId] = s.gmail.uploadDraft.mock.calls[0] as unknown as [string, Buffer, string];
+      expect(threadId).toBe("aa01");
+      expect(mime.toString("utf8")).toContain('filename="deck.pdf"');
+      expect(mime.toString("utf8")).toContain("In-Reply-To: <m2@mail>\r\n");
+    });
+
+    it("finds the contact whatever the case of the address on file", async () => {
+      const s = setup();
+      expect(await save(s, { to: "Jane@Acme.com" })).toHaveProperty("link");
+      expect(saved(s).mime).toContain("To: Jane@Acme.com\r\n");
+    });
+
+    it.each([
+      ["someone outside the CRM", "stranger@else.com"],
+      ["a colleague", "pk@01.co"],
+      ["two addresses", "jane@acme.com, bob@north.io"],
+      ["an address inside a display name", '"<jane@acme.com>" <evil@x.com>'],
+      ["a line break", "jane@acme.com\r\nBcc: evil@x.com"],
+    ])("refuses %s, with no Gmail call", async (_n, to) => {
+      const s = setup();
+      expect(await save(s, { to })).toHaveProperty("error");
+      expect(s.token).not.toHaveBeenCalled();
+      expect(gmailCalls(s.gmail)).toBe(0);
+    });
+
+    it("a line break in the subject cannot add a header", async () => {
+      const s = setup();
+      expect(await save(s, { subject: "Hi\r\nBcc: evil@x.com" })).toMatchObject({ subject: "Hi Bcc: evil@x.com" });
+      expect(saved(s).mime).toContain("Subject: Hi Bcc: evil@x.com\r\n");
+      expect(saved(s).mime).not.toMatch(/^Bcc:/m);
+    });
+
+    it.each(["Catch up", "Re: something else", ""])("replies in the contact's thread under its subject, not %j", async (subject) => {
+      const s = setup();
+      expect(await save(s, { replyTo: "aa01", subject })).toEqual({ link: "https://mail.google.com/mail/u/vincent%4001.co/#all/aa01", subject: "Re: Subject aa01" });
+      const { mime, threadId } = saved(s);
+      expect(threadId).toBe("aa01");
+      expect(mime).toContain("Subject: Re: Subject aa01\r\n");
+      expect(mime).toContain("In-Reply-To: <m2@mail>\r\nReferences: <m2@mail>\r\n");
+    });
+
+    it("refuses a thread with another contact but not this one", async () => {
+      const s = setup();
+      expect(await save(s, { to: "bob@north.io", replyTo: "aa01" })).toEqual({ error: "That email thread does not involve this contact. Use Change to redo this email." });
+      expect(s.gmail.createDraft).not.toHaveBeenCalled();
+    });
+
+    const GONE = "That email thread is no longer in Gmail. Use Change to redo this email.";
+    const UNREADABLE = "Could not read the email thread. Try again.";
+    const refusing = (err: Error): Partial<FakeGmail> => ({ getThread: vi.fn(async () => Promise.reject(err)) });
+    it.each<[string, Partial<FakeGmail>, string, string]>([
+      ["Gmail has no such thread", refusing(new GmailFailure("not_found")), "aa01", GONE],
+      ["the thread is all in the trash", { getThread: vi.fn(async () => janeThread.map((m) => ({ ...m, labelIds: ["TRASH"] }))) }, "aa01", GONE],
+      ["the id is not Gmail's", {}, "../drafts", GONE],
+      ["Gmail does not answer", refusing(new GmailFailure("busy")), "aa01", UNREADABLE],
+      ["Gmail refuses to read it", refusing(new GmailFailure("failed")), "aa01", UNREADABLE],
+      ["access has expired", refusing(new GmailFailure("token_rejected")), "aa01", "Gmail access has expired. Vincent needs to connect Gmail again."],
+    ])("saves nothing when %s", async (_n, over, replyTo, error) => {
+      const s = setup(over);
+      expect(await save(s, { replyTo })).toEqual({ error });
+      expect(s.gmail.createDraft).not.toHaveBeenCalled();
+    });
+
+    it("lets a failure that is not Gmail's through, saving nothing", async () => {
+      const s = setup(refusing(new TypeError("bug")));
+      await expect(save(s, { replyTo: "aa01" })).rejects.toThrow(TypeError);
+      s.allowed.mockRejectedValue(new Error("db"));
+      await expect(save(s)).rejects.toThrow("db");
+      expect(s.gmail.createDraft).not.toHaveBeenCalled();
+    });
+
+    it("tries once: without an answer the draft may be there, and it says so", async () => {
+      const s = setup({ createDraft: vi.fn(async () => Promise.reject(new DraftFailure("unconfirmed", "busy"))) });
+      expect(await save(s)).toEqual({ error: "Gmail did not confirm the draft. Look in your Gmail drafts before you try again.", unavailable: true });
+      expect(s.gmail.createDraft).toHaveBeenCalledTimes(1);
+      // Ask's own tool answers as it did.
+      expect(await s.run("create_email_draft", { to: "jane@acme.com", subject: "s", body: "b" })).toEqual({ error: "Gmail could not be reached." });
+    });
+
+    it("says when the file is too large for Gmail, and when Gmail refused for now", async () => {
+      const large = setup({ uploadDraft: vi.fn(async () => Promise.reject(new DraftFailure("too_large", "failed"))) });
+      expect(await save(large, {}, [DECK])).toEqual({ error: "The file is too large for Gmail. Use a smaller file or a link." });
+      const busy = setup({ createDraft: vi.fn(async () => Promise.reject(new GmailFailure("busy"))) });
+      expect(await save(busy)).toEqual({ error: "Gmail could not be reached.", unavailable: true });
+    });
+
+    it("never throws on a Gmail failure, and never says sent", async () => {
+      const out: unknown[] = [];
+      for (const code of ["busy", "token_rejected", "not_found", "failed"] as const) {
+        out.push(await save(setup({}, { tokenThrows: new GmailFailure(code) })));
+        out.push(await save(setup({ createDraft: vi.fn(async () => Promise.reject(new GmailFailure(code))) })));
+      }
+      out.push(await save(setup(), {}, [DECK], 100));
+      for (const o of out) {
+        const expired = (o as { error: string }).error.startsWith("Gmail access has expired");
+        expect(o).toEqual({ error: expect.any(String), ...(expired ? {} : { unavailable: true }) });
+        expect(JSON.stringify(o)).not.toMatch(/sent/i);
+      }
     });
   });
 

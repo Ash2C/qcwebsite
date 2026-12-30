@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { hashToken, verifyPasscode } from "@/lib/monsoon/accounts/crypto";
 import { clientNames } from "@/lib/monsoon/accounts/shared-names";
 import { makeAccountsTestDb, makeTestDb, makeV1TestDb, testRoleName } from "@/lib/monsoon/testing/db";
+import { loadDriveLink, saveDriveLink } from "@/lib/monsoon/drive/link";
 import { runAdmin } from "./admin-commands";
 import { buildConsentUrl, checkCallback, ConsentError } from "./gmail-oauth";
 
@@ -40,28 +41,28 @@ describe.skipIf(!db.available)("monsoon admin", () => {
 
   it("migrate is idempotent", async () => {
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toContain("Schema already applied (version 11).");
-    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(11);
+    expect(text()).toContain("Schema already applied (version 12).");
+    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(12);
   });
 
-  it("migrate applies version 11 to an empty database and says so", async () => {
+  it("migrate applies version 12 to an empty database and says so", async () => {
     await client.query("DROP SCHEMA public CASCADE");
     await client.query("CREATE SCHEMA public");
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 11).");
+    expect(text()).toBe("Schema applied (version 12).");
     expect((await client.query("SELECT to_regclass('public.person_notes') AS t")).rows[0].t).not.toBeNull();
     expect((await client.query("SELECT to_regclass('public.gmail_link') AS t")).rows[0].t).not.toBeNull();
   });
 
-  it("migrate brings a version 3 database up to version 11", async () => {
+  it("migrate brings a version 3 database up to version 12", async () => {
     await client.query("DELETE FROM accounts_migrations WHERE version >= 4");
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 11).");
+    expect(text()).toBe("Schema applied (version 12).");
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema already applied (version 11).");
+    expect(text()).toBe("Schema already applied (version 12).");
   });
 
-  it("migrate brings a version 4 database up to version 11", async () => {
+  it("migrate brings a version 4 database up to version 12", async () => {
     // A database as the live one is today: version 4 applied, with no Granola columns, the version 4
     // action list, a profile activity row, and no version 5 marker.
     await run(["customer", "add", "acme", "Acme"]);
@@ -81,18 +82,18 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     await expect(granola()).rejects.toMatchObject({ code: "23514" });
 
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 11).");
-    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(11);
+    expect(text()).toBe("Schema applied (version 12).");
+    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(12);
     const p = await client.query("SELECT display_name, granola_key_enc, granola_status, granola_checked_at, granola_key_set_at FROM people");
     expect(p.rows).toEqual([
       { display_name: "Ann", granola_key_enc: null, granola_status: null, granola_checked_at: null, granola_key_set_at: null },
     ]);
     await granola();
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema already applied (version 11).");
+    expect(text()).toBe("Schema already applied (version 12).");
   });
 
-  it("migrate brings a version 5 database up to version 11, keeping people and their passcodes", async () => {
+  it("migrate brings a version 5 database up to version 12, keeping people and their passcodes", async () => {
     // A database as the live one is today: version 5, no signups table, passcodes required, no Google
     // id, no shared schema, and the version 5 action list.
     await run(["customer", "add", "acme", "Acme"]);
@@ -113,16 +114,16 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     await expect(approve()).rejects.toMatchObject({ code: "23514" });
 
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 11).");
+    expect(text()).toBe("Schema applied (version 12).");
     const p = await client.query("SELECT display_name, passcode_hash, google_sub FROM people");
     expect(p.rows).toEqual([{ display_name: "Ann", passcode_hash: before, google_sub: null }]);
     expect((await client.query("SELECT to_regclass('public.signups') AS t")).rows[0].t).not.toBeNull();
     await approve();
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema already applied (version 11).");
+    expect(text()).toBe("Schema already applied (version 12).");
   });
 
-  it("migrate brings a version 8 database up to version 11 (the Gmail link), keeping its rows", async () => {
+  it("migrate brings a version 8 database up to version 12 (the Gmail link), keeping its rows", async () => {
     // A database as the live one is before Gmail: version 8, no gmail_link table, the version 8 action
     // list and setup link purposes, a speak activity row and an unused key link, and no version 9 marker.
     await run(["customer", "add", "acme", "Acme"]);
@@ -145,8 +146,8 @@ describe.skipIf(!db.available)("monsoon admin", () => {
          ADD CONSTRAINT setup_links_purpose_check CHECK (purpose IN ('connect', 'replace', 'host', 'key'))`,
     );
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 11).");
-    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(11);
+    expect(text()).toBe("Schema applied (version 12).");
+    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(12);
     expect((await client.query("SELECT to_regclass('public.gmail_link') AS t")).rows[0].t).not.toBeNull();
     expect((await client.query("SELECT count(*)::int AS n FROM activity WHERE action = 'speak'")).rows[0].n).toBe(1);
     expect((await client.query("SELECT count(*)::int AS n FROM setup_links WHERE token_hash = 'v8key'")).rows[0].n).toBe(1);
@@ -155,21 +156,54 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       "INSERT INTO setup_links (customer_id, token_hash, purpose, expires_at) SELECT id, 'v9gm', 'gmail', now() + interval '10 minutes' FROM customers",
     );
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema already applied (version 11).");
+    expect(text()).toBe("Schema already applied (version 12).");
   });
 
-  it("migrate brings a version 10 database up to version 11, keeping its rows", async () => {
-    // A database as the live one is before the usage log: version 10, no ai_usage table.
+  it("migrate brings a version 10 database up to version 12, keeping its rows", async () => {
+    // A database as the live one is before the usage log: version 10, no ai_usage and no drive_link table.
     await run(["customer", "add", "acme", "Acme"]);
     await client.query("INSERT INTO activity (customer_id, action) SELECT id, 'ask' FROM customers");
     await client.query("DELETE FROM accounts_migrations WHERE version >= 11");
-    await client.query("DROP TABLE IF EXISTS ai_usage");
+    await client.query("DROP TABLE IF EXISTS ai_usage, drive_link");
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 11).");
+    expect(text()).toBe("Schema applied (version 12).");
     expect((await client.query("SELECT to_regclass('public.ai_usage') AS t")).rows[0].t).not.toBeNull();
+    expect((await client.query("SELECT to_regclass('public.drive_link') AS t")).rows[0].t).not.toBeNull();
     expect((await client.query("SELECT count(*)::int AS n FROM activity WHERE action = 'ask'")).rows[0].n).toBe(1);
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema already applied (version 11).");
+    expect(text()).toBe("Schema already applied (version 12).");
+  });
+
+  it("migrate brings a version 11 database up to version 12 only, keeping its usage rows", async () => {
+    // A database as main leaves it: the usage log is there, Google Drive is not.
+    await run(["customer", "add", "acme", "Acme"]);
+    const used = (action: string) =>
+      client.query(
+        `INSERT INTO ai_usage (customer_id, action, model, key_source, calls, failed_calls, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, web_searches)
+         SELECT id, $1, 'm', 'own', 1, 0, 1, 0, 0, 1, 0 FROM customers`,
+        [action],
+      );
+    await used("ask");
+    await client.query("DELETE FROM accounts_migrations WHERE version = 12");
+    await client.query("DROP TABLE drive_link");
+    await client.query(
+      `ALTER TABLE ai_usage DROP CONSTRAINT ai_usage_action_check,
+         ADD CONSTRAINT ai_usage_action_check CHECK (action IN ('read', 'tidy', 'ask', 'research', 'todo_help', 'import_map', 'email_summary'))`,
+    );
+    await expect(used("rain_work")).rejects.toMatchObject({ code: "23514" });
+    const applied = async () => (await client.query("SELECT * FROM accounts_migrations ORDER BY version")).rows;
+    const before = await applied();
+    expect(await run(["migrate"])).toBe(0);
+    expect(text()).toBe("Schema applied (version 12).");
+    const after = await applied();
+    expect(after.slice(0, 11)).toEqual(before);
+    expect(after.map((v) => v.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect((await client.query("SELECT to_regclass('public.drive_link') AS t")).rows[0].t).not.toBeNull();
+    expect((await client.query("SELECT count(*)::int AS n FROM ai_usage")).rows[0].n).toBe(1);
+    await used("rain_work");
+    expect(await run(["migrate"])).toBe(0);
+    expect(text()).toBe("Schema already applied (version 12).");
+    expect(await applied()).toEqual(after);
   });
 
   it("reset gives a passcode to a person who signed up with Google and had none", async () => {
@@ -391,6 +425,16 @@ describe.skipIf(!db.available)("monsoon admin", () => {
         "By customer",
         "beta | trial key | $0.51",
         "acme | own key | $0.06",
+      ]);
+    });
+
+    it("lists the Make it Rain steps like any other action", async () => {
+      await seed("acme", { action: "rain_plan", cost: 0.01 });
+      await seed("acme", { action: "rain_work", calls: 3, cost: 0.03 });
+      expect(await run(["usage"])).toBe(0);
+      expect(lines.slice(1, 3)).toEqual([
+        "rain_work | 1 runs | avg $0.0300 | total $0.03 | 3.0 calls per run",
+        "rain_plan | 1 runs | avg $0.0100 | total $0.01 | 1.0 calls per run",
       ]);
     });
 
@@ -751,6 +795,93 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       { owner_key: "AN", session_no: 2 },
       { owner_key: "OZ", session_no: 1 },
     ]);
+  });
+
+  it("forget removes the Drive links of that customer's people and leaves another customer's alone", async () => {
+    await run(["customer", "add", "acme", "Acme"]);
+    await run(["customer", "add", "other", "Other"]);
+    await run(["person", "add", "acme", "Ann", "AN"]);
+    await run(["person", "add", "other", "Oz", "OZ"]);
+    for (const key of ["main", "side"]) {
+      await client.query("INSERT INTO drive_link (person_id, pipeline_key, refresh_token_enc, account_email) SELECT id, $1, 'k1.ggg.hhh.iii', 'a@b.co' FROM people", [key]);
+    }
+    expect(await run(["forget", "acme"])).toBe(0);
+    expect(text()).toContain("Google Drive links removed: 2.");
+    expect(text()).not.toMatch(/k1\.|a@b\.co/);
+    const left = await client.query("SELECT p.owner_key, d.pipeline_key FROM drive_link d JOIN people p ON p.id = d.person_id ORDER BY 2");
+    expect(left.rows).toEqual([
+      { owner_key: "OZ", pipeline_key: "main" },
+      { owner_key: "OZ", pipeline_key: "side" },
+    ]);
+    expect(await run(["forget", "acme"])).toBe(0);
+    expect(text()).toContain("Google Drive links removed: 0.");
+  });
+
+  it("reset removes the person's Drive links for every CRM, and nobody else's: a seat handed on does not carry the last holder's Drive", async () => {
+    await run(["customer", "add", "acme", "Acme"]);
+    await run(["customer", "add", "other", "Other"]);
+    await run(["person", "add", "acme", "Ann", "AN"]);
+    await run(["person", "add", "acme", "Bob", "BO"]);
+    await run(["person", "add", "other", "Anya", "AN"]);
+    for (const key of ["main", "side"]) {
+      await client.query("INSERT INTO drive_link (person_id, pipeline_key, refresh_token_enc, account_email) SELECT id, $1, 'k1.ggg.hhh.iii', 'a@b.co' FROM people", [key]);
+    }
+    expect(await run(["person", "reset", "acme", "AN"])).toBe(0);
+    expect(lines).toContain("Google Drive links removed: 2.");
+    expect(text()).not.toMatch(/k1\.|a@b\.co/);
+    const left = await client.query("SELECT p.display_name AS who, count(*)::int AS n FROM drive_link d JOIN people p ON p.id = d.person_id GROUP BY 1 ORDER BY 1");
+    expect(left.rows).toEqual([
+      { who: "Anya", n: 2 },
+      { who: "Bob", n: 2 },
+    ]);
+  });
+
+  it("on an accounts database still at version 11, reset and forget work without the Drive table, and only they skip it", async () => {
+    await run(["customer", "add", "acme", "Acme"]);
+    await run(["person", "add", "acme", "Ann", "AN"]);
+    const who = (await client.query('SELECT id AS "personId", customer_id AS "customerId" FROM people')).rows[0];
+    await client.query("DROP TABLE drive_link");
+    await client.query("DELETE FROM accounts_migrations WHERE version = 12");
+    expect(await run(["person", "reset", "acme", "AN"])).toBe(0);
+    expect((await client.query("SELECT session_no FROM people")).rows[0].session_no).toBe(2);
+    expect(await run(["forget", "acme"])).toBe(0);
+    expect((await client.query("SELECT status FROM customers")).rows[0].status).toBe("suspended");
+    expect((await client.query("SELECT session_no FROM people")).rows[0].session_no).toBe(3);
+    await expect(loadDriveLink(client, who, "main")).rejects.toMatchObject({ code: "42P01" });
+  });
+
+  it.each([
+    ["reset", ["person", "reset", "acme", "AN"]],
+    ["forget", ["forget", "acme"]],
+  ])("a %s that arrives while a Drive link is being saved waits for it, then removes it", async (_name, argv) => {
+    vi.stubEnv("MONSOON_MASTER_KEY", Buffer.alloc(32, 7).toString("base64"));
+    await run(["customer", "add", "acme", "Acme"]);
+    await run(["person", "add", "acme", "Ann", "AN"]);
+    await run(["pipeline", "add", "acme", "main", "Main", "--default-role", "investor", "--stages", STAGES, "--roles", ROLES]);
+    const who = (await client.query('SELECT id AS "personId", customer_id AS "customerId", session_no AS "sessionNo" FROM people')).rows[0];
+    const saver = await db.connect();
+    try {
+      let command: Promise<number> | undefined;
+      let finished = false;
+      // Checked and locked, about to write: the command starts here, on the other connection.
+      const slow = {
+        async query(sql: string, params?: unknown[]) {
+          if (sql.includes("INSERT INTO drive_link")) {
+            command = run(argv).finally(() => (finished = true));
+            await new Promise((r) => setTimeout(r, 1000));
+            expect(finished).toBe(false);
+          }
+          return saver.query(sql, params);
+        },
+      } as unknown as Client;
+      expect(await saveDriveLink(slow, who, "main", { refreshToken: "1//0gFAKE", accountEmail: "a@b.co" })).toBe(true);
+      expect(await command).toBe(0);
+      expect(text()).toContain("Google Drive links removed: 1.");
+      expect((await client.query("SELECT 1 FROM drive_link")).rowCount).toBe(0);
+    } finally {
+      await saver.end();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("forget says Gmail was not set when no token is on file", async () => {

@@ -27,7 +27,7 @@ const err = (status: number, error = "Nope.") => ({ status, body: { error } }) a
 
 function Harness() {
   const [state, setState] = useState<TodosState>(EMPTY_TODOS);
-  return <TodoPanel estate={ESTATE} state={state} onState={setState} onUnauthorized={() => {}} onOpenContact={() => {}} onPrepare={() => {}} />;
+  return <TodoPanel estate={ESTATE} state={{ ...state, view: "list" }} onState={setState} onUnauthorized={() => {}} onOpenContact={() => {}} onPrepare={() => {}} />;
 }
 
 beforeEach(() => vi.resetAllMocks());

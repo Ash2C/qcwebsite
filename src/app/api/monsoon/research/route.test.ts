@@ -245,12 +245,19 @@ describe("POST /api/monsoon/research", () => {
       [{ vetted: { outcome: "nothing" } }, "Nothing I'd trust. No changes suggested."],
       [{ failed: "refused" }, "Nothing I'd trust. No changes suggested."],
       [{ failed: "malformed" }, "Nothing I'd trust. No changes suggested."],
-      [{ failed: "timeout" }, "Research took too long. Try again."],
     ];
     for (const [result, message] of cases) {
       runResearch.mockResolvedValue(result);
       await none(await POST(post({ estate: "traxo", memberId: MEMBER })), message);
     }
+  });
+
+  it("marks a time-out as one, so nobody takes it for a finding", async () => {
+    runResearch.mockResolvedValue({ failed: "timeout" });
+    const res = await POST(post({ estate: "traxo", memberId: MEMBER }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ status: "none", message: "Research took too long. Try again.", timedOut: true });
+    expect(account.record).toHaveBeenCalledWith("research", "traxo");
   });
 
   it("answers 503 claude_busy when Claude is rate-limited, logging only the class and status", async () => {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
-import { actOnCrm, addUserNote, askCrm, disconnectGranolaKey, loadGranolaKey, saveGranolaKey, testGranolaKey, loadUserPage, saveUserPage, researchContact, loadEstates, loadProfile, proposeChange, searchContacts, readCards, refineCard, saveCard, signIn, actOnRequest, loadRequests, loadSignInOptions, mapImportColumns, checkImportRows, saveImportRows, loadImports, loadImportContacts, loadTodos, todoAction, sendAskFeedback } from "./api";
+import { actOnCrm, addUserNote, askCrm, disconnectGranolaKey, loadGranolaKey, saveGranolaKey, testGranolaKey, loadUserPage, saveUserPage, researchContact, loadEstates, loadProfile, proposeChange, searchContacts, readCards, refineCard, saveCard, signIn, actOnRequest, loadRequests, loadSignInOptions, mapImportColumns, checkImportRows, saveImportRows, loadImports, loadImportContacts, loadTodos, todoAction, sendAskFeedback, rainPlan, rainDirect, rainWork, rainPrepare, rainReach, rainDraft, loadSendFolder, drivePicker, driveWhose, addDriveFiles, disconnectDrive } from "./api";
+import { onClaudeStatus } from "./claudeStatus";
 
 // `fetch` is stubbed: nothing here touches the network.
 const fetchMock = vi.fn();
@@ -29,6 +30,7 @@ const IMPORT_SAVE = {
   rows: [{ rowNumber: 0, contact: { name: "Jane Tan" } }],
 };
 
+const SEALED = { todoId: "t1", seal: "s" } as never;
 const PAGE_INPUT = { name: "Dana", phone: null, email: null, company: "Acme", website: null, roleObjectives: null };
 
 // The phone's local date, as the client sends it with the Contacts list.
@@ -100,7 +102,60 @@ const CALLS: [string, string, number, () => Promise<unknown>][] = [
   ],
   ["loadTodos", `/api/monsoon/todos?estate=traxo&today=${LOCAL_DAY}`, 15_000, () => loadTodos("traxo")],
   ["todoAction", "/api/monsoon/todos", 35_000, () => todoAction("traxo", { action: "complete", id: "t1" })],
+  ["loadSendFolder", "/api/monsoon/drive/files?estate=traxo", 35_000, () => loadSendFolder("traxo")],
+  ["drivePicker", "/api/monsoon/drive/files", 70_000, () => drivePicker("traxo")],
+  ["addDriveFiles", "/api/monsoon/drive/files", 70_000, () => addDriveFiles("traxo", ["f1"])],
+  ["disconnectDrive", "/api/monsoon/drive/files", 70_000, () => disconnectDrive("traxo")],
+  ["driveWhose", "/api/monsoon/drive/files", 15_000, () => driveWhose("traxo", "p1", "Deck.pdf")],
+  ["rainPlan", "/api/monsoon/rain/plan", 70_000, () => rainPlan("traxo", ["t1"])],
+  ["rainDirect", "/api/monsoon/rain/direct", 70_000, () => rainDirect("traxo", "Chase them", ["t1"])],
+  ["rainWork", "/api/monsoon/rain/work", 70_000, () => rainWork("traxo", { id: "t1", kind: "message", direction: "Go" })],
+  ["rainPrepare", "/api/monsoon/rain/prepare", 70_000, () => rainPrepare("traxo", SEALED)],
+  ["rainReach", "/api/monsoon/rain/reach", 15_000, () => rainReach("traxo", SEALED)],
+  ["rainDraft", "/api/monsoon/rain/draft", 70_000, () => rainDraft("traxo", { sealed: SEALED, subject: "Hi", body: "Hello" })],
 ];
+
+describe("Make it Rain", () => {
+  const sent = () => JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string);
+  const base = { estate: "traxo", today: LOCAL_DAY };
+  const file = { name: "deck.pdf", base64: "YWJj" };
+
+  it.each([
+    ["rainPlan", () => rainPlan("traxo", ["t1", "t2"]), { ids: ["t1", "t2"] }],
+    ["rainDirect", () => rainDirect("traxo", "Chase them", ["t1"]), { text: "Chase them", ids: ["t1"] }],
+    [
+      "rainWork",
+      () => rainWork("traxo", { id: "t1", kind: "message", direction: "Go", link: "https://a.co/", previous: SEALED, change: "Shorter" }),
+      { id: "t1", kind: "message", direction: "Go", link: "https://a.co/", previous: SEALED, change: "Shorter" },
+    ],
+    ["rainPrepare", () => rainPrepare("traxo", SEALED), { sealed: SEALED }],
+    ["rainReach", () => rainReach("traxo", SEALED), { sealed: SEALED }],
+    ["rainDraft", () => rainDraft("traxo", { sealed: SEALED, subject: "Hi", body: "Hello", file }), { sealed: SEALED, subject: "Hi", body: "Hello", file }],
+  ])("%s posts its body with the estate and the local day", async (_name, call, body) => {
+    await call();
+    expect((fetchMock.mock.calls[0] as [string, RequestInit])[1].method).toBe("POST");
+    expect(sent()).toEqual({ ...base, ...body });
+  });
+
+  it("tells the header chip only what a call to Claude proved", async () => {
+    const seen = vi.fn();
+    const stop = onClaudeStatus(seen);
+    const answer = (body: unknown, status = 200) => fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify(body), { status }));
+    answer({ plans: [] });
+    await rainPlan("traxo", ["t1"]);
+    answer({ matches: [], say: "None" });
+    await rainDirect("traxo", "x", ["t1"]);
+    answer({ needs: "objectives" });
+    await rainWork("traxo", { id: "t1", kind: "triage", direction: "" });
+    expect(seen).not.toHaveBeenCalled();
+    answer({ sealed: SEALED, reach: {} });
+    await rainWork("traxo", { id: "t1", kind: "message", direction: "Go" });
+    answer({ error: "claude_key_missing" }, 409);
+    await rainPlan("traxo", ["t1"]);
+    expect(seen.mock.calls).toEqual([["ok"], ["missing"]]);
+    stop();
+  });
+});
 
 describe("to-do helpers", () => {
   it("loadTodos sends member and nudges=all when asked", async () => {

@@ -28,7 +28,7 @@ const written = (t: Todo) => ({ status: 200, body: { status: "ok", todo: t } }) 
 
 const onOpenContact = vi.fn();
 const onPrepare = vi.fn();
-function Harness({ phone = true }: { phone?: boolean }) {
+function Harness() {
   const [state, setState] = useState<TodosState>(EMPTY_TODOS);
   // The app's top row holds the switch between the view and the list; here a plain button stands in for it.
   return (
@@ -36,7 +36,7 @@ function Harness({ phone = true }: { phone?: boolean }) {
       <button type="button" onClick={() => setState((s) => ({ ...s, view: (s.view ?? "monsoon") === "monsoon" ? "list" : "monsoon", card: null }))}>
         Switch view
       </button>
-      <TodoPanel estate={ESTATE} state={state} onState={setState} onUnauthorized={() => {}} onOpenContact={onOpenContact} onPrepare={onPrepare} monsoon={phone} />
+      <TodoPanel estate={ESTATE} state={state} onState={setState} onUnauthorized={() => {}} onOpenContact={onOpenContact} onPrepare={onPrepare} />
     </>
   );
 }
@@ -110,22 +110,17 @@ describe("the To do view", () => {
     expect(screen.queryByRole("button", { name: "Done (last 30 days)" })).toBeNull();
   });
 
-  it("the switch steps to the list and back; a computer keeps the list and its Add button", async () => {
+  it("the switch steps to the list and back", async () => {
     const user = userEvent.setup();
     const t = five();
     m.loadTodos.mockResolvedValue(reply(t.all));
-    const first = render(<Harness />);
+    render(<Harness />);
     await screen.findByRole("region", { name: "To do view" });
     await user.click(screen.getByRole("button", { name: "Switch view" }));
     expect(screen.queryByRole("region", { name: "To do view" })).toBeNull();
     expect(screen.getByRole("button", { name: "Mark done: Book a room" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Switch view" }));
     expect(screen.getByRole("region", { name: "To do view" })).toBeInTheDocument();
-    first.unmount();
-    render(<Harness phone={false} />);
-    expect(await screen.findByRole("button", { name: "Mark done: Book a room" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "To do view" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Add" })).toBeInTheDocument();
   });
 
   it("a tap on a dot names its to-do under it, and a tap on that opens the card", async () => {
@@ -400,7 +395,7 @@ describe("to-dos as cards", () => {
     m.loadTodos.mockResolvedValue(reply(t.all));
     function WithAsk() {
       const [state, setState] = useState<TodosState>(EMPTY_TODOS);
-      return <TodoPanel estate={ESTATE} state={state} onState={setState} onUnauthorized={() => {}} onOpenContact={onOpenContact} onPrepare={onPrepare} monsoon onAsk={onAsk} />;
+      return <TodoPanel estate={ESTATE} state={state} onState={setState} onUnauthorized={() => {}} onOpenContact={onOpenContact} onPrepare={onPrepare} onAsk={onAsk} />;
     }
     const { container } = render(<WithAsk />);
     await screen.findByRole("region", { name: "To do view" });
@@ -458,7 +453,7 @@ describe("the To do view on the desktop layout", () => {
     return (
       <>
         <input aria-label="Elsewhere" />
-        <TodoPanel estate={ESTATE} state={state} onState={setState} onUnauthorized={() => {}} onOpenContact={onOpenContact} onPrepare={onPrepare} monsoon inline focus={focus} />
+        <TodoPanel estate={ESTATE} state={state} onState={setState} onUnauthorized={() => {}} onOpenContact={onOpenContact} onPrepare={onPrepare} inline personId="me" focus={focus} />
       </>
     );
   }
@@ -488,6 +483,70 @@ describe("the To do view on the desktop layout", () => {
     await user.click(dot("Send the term sheet"));
     expect(screen.queryByRole("article")).toBeNull();
     expect(dots()).toBeInTheDocument();
+  });
+
+  it("Make it Rain stands under the dots, and under the card and its Undo bar while one is open", async () => {
+    const t = five();
+    const { user } = await show(t.all);
+    const rain = () => screen.getByRole("button", { name: "Make it Rain" });
+    const follows = (el: Element) => expect(el.compareDocumentPosition(rain()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const column = dots().closest("[data-swipe-area]")!.parentElement;
+    follows(dots());
+    expect(rain().parentElement).toBe(column);
+    expect(rain()).toHaveClass("min-h-[44px]");
+    await user.click(dot("Send the term sheet"));
+    expect(theCard()).not.toContainElement(rain());
+    follows(theCard());
+    expect(rain().parentElement).toBe(column);
+    m.todoAction.mockResolvedValue(written({ ...t.high, status: "done" }));
+    await user.click(within(theCard()).getByRole("button", { name: "Done" }));
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    expect(theCard()).toContainElement(undo);
+    follows(undo);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(theCard()).toBeNull();
+    follows(dots());
+    expect(screen.getAllByRole("button", { name: "Make it Rain" })).toHaveLength(1);
+  });
+
+  it("the Undo bar stands under the Make it Rain button, never over it, and is brought into view", async () => {
+    const t = five();
+    const { user } = await show(t.all);
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    m.todoAction.mockResolvedValue(written({ ...t.high, status: "done" }));
+    await user.click(dot("Send the term sheet"));
+    await user.click(within(theCard()).getByRole("button", { name: "Done" }));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    const bar = (await screen.findByRole("button", { name: "Undo" })).closest('[role="status"]')!;
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+    expect(bar).not.toHaveClass("fixed");
+    expect(screen.getByRole("button", { name: "Make it Rain" }).compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
+  it("Back from Make it Rain gives its button the focus, without scrolling", async () => {
+    const { user } = await show(five().all);
+    await user.click(screen.getByRole("button", { name: "Make it Rain" }));
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    await user.click(await screen.findByRole("button", { name: "Back" }));
+    expect(screen.getByRole("button", { name: "Make it Rain" })).toHaveFocus();
+    expect(focus.mock.calls.at(-1)).toEqual([{ preventScroll: true }]);
+    focus.mockRestore();
+  });
+
+  it("Make it Rain opened from an open card takes the place of both, and Back shows the dots", async () => {
+    const t = five();
+    const { user } = await show(t.all);
+    await user.click(dot("Send the term sheet"));
+    await user.click(screen.getByRole("button", { name: "Make it Rain" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Make it Rain" })).toBeInTheDocument();
+    expect(theCard()).toBeNull();
+    // The card's keys are gone with it.
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(dots()).toBeInTheDocument();
+    expect(theCard()).toBeNull();
   });
 
   it("steps with the buttons and the arrow keys, stops at the first, and Escape closes", async () => {

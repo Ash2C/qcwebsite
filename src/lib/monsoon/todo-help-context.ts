@@ -181,7 +181,7 @@ export async function gatherContext(
   const candidates: HelpCandidate[] = [];
   for (const id of [...(suggested ? [suggested] : []), ...ids.filter((i) => i !== suggested)].slice(0, MAX_CANDIDATES)) {
     const p = await getPerson(db, id);
-    if (p) candidates.push({ personId: p.personId, name: p.name, title: p.title, company: p.company, email: p.email, phone: p.phone });
+    if (p) candidates.push({ personId: p.personId, name: p.name, title: p.title, company: p.company, email: p.email, phone: p.phone, linkedin: p.linkedin });
   }
   return { summary: summary.slice(0, MAX_SUMMARY_CHARS), lookups, candidates, suggested: candidates.some((c) => c.personId === suggested) ? suggested : null };
 }

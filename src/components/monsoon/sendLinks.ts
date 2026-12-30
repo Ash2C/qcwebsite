@@ -1,10 +1,9 @@
 // The links that hand a drafted message to the app that sends it. Monsoon sends nothing itself: each
 // link opens Mail, the Gmail app or WhatsApp with the text filled in, and the user presses send there.
 import { plainEmail, whatsappDigits } from "@/lib/monsoon/reach";
-import type { Help } from "@/lib/monsoon/todo-help";
 
-type Message = Extract<Help, { kind: "message" }>;
-export type SentVia = "email" | "whatsapp" | "share";
+type Message = { to: { name: string } | null; subject: string | null; body: string };
+export type SentVia = "email" | "whatsapp" | "linkedin" | "share";
 
 const OUTCOME_WORDS = 80;
 
@@ -40,6 +39,43 @@ export function whatsappLink(phone: string, body: string): string | null {
   return `https://wa.me/${digits}?text=${encodeURIComponent(body.replace(/\r\n|\r/g, "\n"))}`;
 }
 
+/** The profile when it is an https page on LinkedIn itself; anything else becomes a LinkedIn search for the name. */
+export function linkedinLink(url: string | null, name: string): string {
+  try {
+    const { protocol, host, username, password, href } = new URL(url ?? "");
+    const onLinkedIn = host === "linkedin.com" || host.endsWith(".linkedin.com");
+    if (protocol === "https:" && onLinkedIn && !username && !password) return href;
+  } catch {
+    // Not an address.
+  }
+  return `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(name)}`;
+}
+
+/**
+ * Opens a link from inside a tap: a web page beside the app, a mail link in place. Not an <a> on the
+ * page, as approving takes its card away before the browser would follow it.
+ */
+export function openLink(href: string): void {
+  const a = document.createElement("a");
+  a.href = href;
+  if (href.startsWith("https:")) {
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+  }
+  a.click();
+}
+
+/** Copies at once, so inside the tap that asked for it. False when the browser did not. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (!navigator.clipboard?.writeText) return false;
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The phone's share sheet, else the clipboard. A share sheet the user closed is `failed`: nothing went anywhere. */
 export async function shareText(text: string): Promise<"shared" | "copied" | "failed"> {
   const nav = typeof navigator === "undefined" ? undefined : navigator;
@@ -51,13 +87,7 @@ export async function shareText(text: string): Promise<"shared" | "copied" | "fa
       return "failed";
     }
   }
-  try {
-    if (!nav?.clipboard?.writeText) return "failed";
-    await nav.clipboard.writeText(text);
-    return "copied";
-  } catch {
-    return "failed";
-  }
+  return (await copyText(text)) ? "copied" : "failed";
 }
 
 /** How a message starts, on one line, cut at 80 characters with an ellipsis. */
@@ -71,5 +101,6 @@ export function sentOutcome(help: Message, via: SentVia): string {
   const name = help.to?.name;
   if (!name || via === "share") return `Sent: ${opening(help.body)}`;
   if (via === "whatsapp") return `WhatsApp to ${name}: ${opening(help.body)}`;
-  return `Emailed ${name}: ${help.subject ?? opening(help.body)}`;
+  if (via === "linkedin") return `LinkedIn to ${name}: ${opening(help.body)}`;
+  return `Emailed ${name}: ${help.subject?.trim() || opening(help.body)}`;
 }

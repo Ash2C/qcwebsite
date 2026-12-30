@@ -60,7 +60,7 @@ export function useUndo(): {
 export type AskFootprint = "pill" | "bar" | "window" | "pane";
 
 // Whole class names, so Tailwind sees each one.
-const ABOVE: Record<AskFootprint, string> = {
+export const ABOVE: Record<AskFootprint, string> = {
   pill: "bottom-[calc(6rem+env(safe-area-inset-bottom))]",
   bar: "bottom-[calc(10rem+env(safe-area-inset-bottom))]",
   window: "bottom-[calc(min(62dvh,580px)+1.5rem+env(safe-area-inset-bottom))]",

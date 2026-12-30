@@ -47,6 +47,8 @@ const MAX_VALUE = 300;
 // The most a signed proposal carries as a stored `from` value (see proposal.ts).
 const MAX_FROM = 2000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Ends the refusal of a company name that resembles one on file. */
+export const SIMILAR_ADVICE = "Use that name, or say it is a different company.";
 const NO_CONTACT = "No such contact.";
 // A unique violation is told apart by its table, not its constraint name: the unique keys are unnamed in
 // the schema, and a database whose columns were renamed (Traxo: firm_id) carries other names. Only the
@@ -216,7 +218,7 @@ export async function proposeDetails(
           if (similar.length > 0) {
             return {
               ok: false,
-              reason: `${typed} looks like ${similar.join(", ")}, already on file. Use that name, or say it is a different company.`,
+              reason: `${typed} looks like ${similar.join(", ")}, already on file. ${SIMILAR_ADVICE}`,
             };
           }
         }

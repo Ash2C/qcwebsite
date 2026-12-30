@@ -4,9 +4,10 @@
 import type { ClientBase } from "pg";
 import type { ToolDef } from "../ask/tools";
 import { readOnly } from "../ask/queries";
-import { GmailFailure, draftsUrl, threadUrl, type GmailError, type GmailMessage } from "./client";
-import type { createDraft, getMessage, getThread, listMessages } from "./client";
-import { buildDraftRaw, isInternal, parseAddresses } from "./mail";
+import { plainEmail } from "../reach";
+import { DraftFailure, GmailFailure, draftsUrl, threadUrl, type GmailError, type GmailMessage } from "./client";
+import type { createDraft, getMessage, getThread, listMessages, uploadDraft } from "./client";
+import { buildDraftMime, buildDraftRaw, headerLine, isInternal, parseAddresses, type Attachment, type DraftInput } from "./mail";
 import type { GmailMailbox } from "./owner";
 
 export type GmailAsk = {
@@ -14,13 +15,25 @@ export type GmailAsk = {
   promptLines: string;
   /** Never throws: every failure comes back as `{ error }`. */
   run(name: string, input: unknown, remainingMs: number): Promise<unknown>;
+  /**
+   * Saves a draft the user approved to one contact. Not a tool: no model can call it. Tried once.
+   * A reply takes its thread's subject; `subject` is the one used. Throws only what is not Gmail's
+   * failure; `unavailable` when Gmail failed, rather than refused.
+   */
+  saveDraft(input: ApprovedDraft, attachments: Attachment[], remainingMs: number): Promise<SavedDraft | { error: string; unavailable?: true }>;
 };
+
+export type SavedDraft = { link: string; subject: string };
+
+/** `to` is the CRM's address and `replyTo` a thread id the server vouches for: never from a browser or a model. */
+export type ApprovedDraft = { to: string; subject: string; body: string; replyTo: string | null };
 
 export type GmailAskFns = {
   listMessages: typeof listMessages;
   getMessage: typeof getMessage;
   getThread: typeof getThread;
   createDraft: typeof createDraft;
+  uploadDraft: typeof uploadDraft;
 };
 
 export type GmailAskDeps = {
@@ -38,14 +51,20 @@ const MAX_THREADS = 10;
 const MAX_THREAD_CHARS = 12_000;
 const MAX_SNIPPET = 200;
 const MAX_QUERY = 200;
-const MAX_SUBJECT = 300;
-const MAX_BODY = 20_000;
+export const MAX_SUBJECT = 300;
+export const MAX_BODY = 20_000;
 const MAX_RECIPIENTS = 10;
 const MIN_CALL_MS = 500;
 
 const DRAFT_SAVED = "Draft saved in Gmail";
 const NOT_CONTACT = "That address is not a contact in this CRM.";
 const NOT_INVOLVED = "That thread does not involve a CRM contact.";
+const NOT_THEIRS = "That email thread does not involve this contact. Use Change to redo this email.";
+const THREAD_GONE = "That email thread is no longer in Gmail. Use Change to redo this email.";
+const TOO_LARGE = "The file is too large for Gmail. Use a smaller file or a link.";
+const THREAD_UNREADABLE = "Could not read the email thread. Try again.";
+// A draft can be saved although the answer never came.
+const UNCONFIRMED = "Gmail did not confirm the draft. Look in your Gmail drafts before you try again.";
 const BAD_ADDRESS = "Give plain email addresses, separated by commas.";
 const BAD_DATE = "Dates must be written as YYYY-MM-DD.";
 const BAD_THREAD = "That is not a thread id from an earlier search.";
@@ -167,6 +186,11 @@ function replySubject(given: string, thread: string): string {
   return (REPLY_PREFIX.test(thread) ? thread : `Re: ${thread}`).slice(0, MAX_SUBJECT);
 }
 
+/** The subject an approved reply is saved with: its thread's, or Gmail could take it out of the thread. `own` only when the thread has none. */
+export function subjectInThread(thread: string, own: string): string {
+  return replySubject("", oneLine(thread)) || own;
+}
+
 export function makeGmailAsk(deps: GmailAskDeps): GmailAsk {
   const { gmail, mailbox } = deps;
   const now = deps.now ?? Date.now;
@@ -181,14 +205,18 @@ export function makeGmailAsk(deps: GmailAskDeps): GmailAsk {
     return false;
   }
 
-  async function run(name: string, input: unknown, remainingMs: number): Promise<unknown> {
+  // Each Gmail call gets what is left of this tool's time; too little left means Gmail is not tried.
+  function timeLeft(remainingMs: number): () => number {
     const deadline = now() + remainingMs;
-    // Each Gmail call gets what is left of this tool's time; too little left means Gmail is not tried.
-    const left = (): number => {
+    return () => {
       const ms = deadline - now();
       if (ms < MIN_CALL_MS) throw new GmailFailure("busy");
       return ms;
     };
+  }
+
+  async function run(name: string, input: unknown, remainingMs: number): Promise<unknown> {
+    const left = timeLeft(remainingMs);
     try {
       if (!(GMAIL_TOOL_NAMES as readonly string[]).includes(name)) return { error: UNKNOWN };
       if (!isObj(input)) return { error: BAD_INPUT };
@@ -267,13 +295,15 @@ export function makeGmailAsk(deps: GmailAskDeps): GmailAsk {
     return { threads };
   }
 
+  /** Drafts are left out (an unsent draft must never read as mail that went out), and so are spam and trash. */
+  async function visibleThread(threadId: string, left: () => number, token: string): Promise<GmailMessage[]> {
+    if (!THREAD_ID.test(threadId)) throw new ToolRefusal(BAD_THREAD);
+    return (await gmail.getThread(token, threadId, left())).filter((m) => !m.labelIds.some((l) => HIDDEN_LABELS.includes(l)));
+  }
+
   /** The thread, only when it involves a contact; otherwise a refusal with no content. */
   async function checkedThread(threadId: string, left: () => number, token: string): Promise<GmailMessage[]> {
-    if (!THREAD_ID.test(threadId)) throw new ToolRefusal(BAD_THREAD);
-    // Drafts are left out (an unsent draft must never read as mail that went out), and so are spam and trash.
-    const messages = (await gmail.getThread(token, threadId, left())).filter(
-      (m) => !m.labelIds.some((l) => HIDDEN_LABELS.includes(l)),
-    );
+    const messages = await visibleThread(threadId, left, token);
     if (!(await involvesContact(messages))) throw new ToolRefusal(NOT_INVOLVED);
     return messages;
   }
@@ -311,25 +341,62 @@ export function makeGmailAsk(deps: GmailAskDeps): GmailAsk {
     if (replyTo !== undefined && !THREAD_ID.test(replyTo)) return { error: BAD_THREAD };
 
     const token = await deps.token(left());
-    let inReplyTo: string | undefined;
+    let thread: Thread | null = null;
     if (replyTo !== undefined) {
       const messages = await checkedThread(replyTo, left, token);
-      inReplyTo = messages.at(-1)?.headers["message-id"] || undefined;
+      thread = { id: replyTo, messages };
       subject = replySubject(subject, oneLine(messages[0]?.headers.subject ?? ""));
     }
-    const raw = buildDraftRaw({
-      from: mailbox.address,
-      to,
-      cc,
-      subject,
-      body,
-      ...(inReplyTo ? { inReplyTo, references: inReplyTo } : {}),
-    });
-    await gmail.createDraft(token, raw, replyTo, left());
-    return { result: DRAFT_SAVED, link: replyTo ? threadUrl(mailbox.address, replyTo) : draftsUrl(mailbox.address) };
+    const link = await store(token, { to, cc, subject, body }, thread, left());
+    return { result: DRAFT_SAVED, link };
   }
 
-  return { tools: TOOLS, promptLines, run };
+  type Thread = { id: string; messages: GmailMessage[] };
+
+  /** Saves one draft from the mailbox, as a reply when there is a thread; uploaded when it has a file. Its link in Gmail. */
+  async function store(token: string, d: Omit<DraftInput, "from" | "inReplyTo" | "references">, thread: Thread | null, timeoutMs: number): Promise<string> {
+    const inReplyTo = thread?.messages.at(-1)?.headers["message-id"] || undefined;
+    const message: DraftInput = { from: mailbox.address, ...d, ...(inReplyTo ? { inReplyTo, references: inReplyTo } : {}) };
+    if (d.attachments?.length) await gmail.uploadDraft(token, buildDraftMime(message), thread?.id, timeoutMs);
+    else await gmail.createDraft(token, buildDraftRaw(message), thread?.id, timeoutMs);
+    return thread ? threadUrl(mailbox.address, thread.id) : draftsUrl(mailbox.address);
+  }
+
+  /** The thread a reply goes in: one that can be read now and that this one contact is part of. */
+  async function threadWith(address: string, threadId: string, left: () => number, token: string): Promise<Thread> {
+    if (!THREAD_ID.test(threadId)) throw new ToolRefusal(THREAD_GONE);
+    const messages = await visibleThread(threadId, left, token).catch((err: unknown): GmailMessage[] => {
+      if (!(err instanceof GmailFailure) || err.code === "token_rejected") throw err;
+      if (err.code === "not_found") return [];
+      throw new ToolRefusal(THREAD_UNREADABLE);
+    });
+    if (messages.length === 0) throw new ToolRefusal(THREAD_GONE);
+    if (!messages.some((m) => participantsOf(m).includes(address))) throw new ToolRefusal(NOT_THEIRS);
+    return { id: threadId, messages };
+  }
+
+  const saveDraft: GmailAsk["saveDraft"] = async (input, attachments, remainingMs) => {
+    const left = timeLeft(remainingMs);
+    try {
+      const { body, replyTo } = input;
+      const to = plainEmail(input.to);
+      if (to === null) return { error: BAD_ADDRESS };
+      const address = to.toLowerCase();
+      if (!(await isContact(address))) return { error: NOT_CONTACT };
+      const token = await deps.token(left());
+      const thread = replyTo === null ? null : await threadWith(address, replyTo, left, token);
+      const own = headerLine(input.subject);
+      const subject = thread ? subjectInThread(thread.messages[0].headers.subject, own) : own;
+      return { link: await store(token, { to: [to], cc: [], subject, body, attachments }, thread, left()), subject };
+    } catch (err) {
+      if (err instanceof ToolRefusal) return { error: err.message };
+      if (err instanceof DraftFailure) return err.reason === "too_large" ? { error: TOO_LARGE } : { error: UNCONFIRMED, unavailable: true };
+      if (!(err instanceof GmailFailure)) throw err;
+      return err.code === "token_rejected" ? { error: FAILURES[err.code] } : { error: FAILURES[err.code], unavailable: true };
+    }
+  };
+
+  return { tools: TOOLS, promptLines, run, saveDraft };
 }
 
 /** Lowercased emails of everyone in this pipeline's CRM, read-only and time-capped. */

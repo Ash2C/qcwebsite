@@ -21,6 +21,8 @@ import type { PageInput, UserPage } from "@/lib/monsoon/accounts/profile";
 import type { SignupRow } from "@/lib/monsoon/accounts/signups";
 import type { Nudge, Nudges } from "@/lib/monsoon/nudges";
 import type { Help, HelpChannel } from "@/lib/monsoon/todo-help";
+import type { PreparedChanges, RainDirection, RainKind, RainPlan, Reach, ReachNow, Sealed } from "@/lib/monsoon/rain/types";
+import type { Picked, SendFolderReply } from "@/lib/monsoon/drive/folder";
 import type { Todo, TodoContact } from "@/lib/monsoon/todos";
 import type { ContactGroup, GroupProcess, GroupSwitches, MoveUp } from "@/lib/monsoon/group-names";
 import { claudeStatusOf, reportClaudeStatus, type ClaudeChipStatus } from "./claudeStatus";
@@ -66,10 +68,10 @@ export type ApiResult<T> = { status: number; body: T };
 // How long each call may take before it is aborted, in milliseconds. A little over each route's
 // own limit, so the server answers first when it can.
 const TIMEOUT_MS = {
-  quick: 15_000, // signIn, loadEstates, loadUserPage, loadGranolaKey
+  quick: 15_000, // signIn, loadEstates, loadUserPage, loadGranolaKey, rainReach
   standard: 35_000, // saveCard, refineCard, actOnCrm, proposeChange, saveUserPage, addUserNote, the Granola key posts, the import map and check
   upload: 90_000, // readCards: the photo upload on a weak connection counts against the limit
-  ask: 70_000, // askCrm
+  ask: 70_000, // askCrm, todoHelp, the Make it Rain steps
   research: 70_000, // researchContact: one bounded web search
   approve: 70_000, // actOnRequest("approve"): builds a CRM in the shared database
   actBatch: 70_000, // actOnCrmBatch: up to 25 changes one after another; the route stops starting them after 45 seconds
@@ -353,7 +355,7 @@ export async function loadContactPages(estate: string, after: string | null, lim
 
 export type ResearchResponse =
   | { status: "findings"; signed: SignedProposal; summary: string }
-  | { status: "none"; message: string };
+  | { status: "none"; message: string; timedOut?: true };
 
 export async function researchContact(body: {
   estate: string;
@@ -656,6 +658,122 @@ export async function todoHelp(
       TIMEOUT_MS.ask,
     ),
   );
+}
+
+/** One step of "Make it Rain". Each takes the CRM and the browser's local day beside its own fields. */
+async function rainPost<T>(step: string, estate: string, body: object, timeoutMs: number = TIMEOUT_MS.ask): Promise<ApiResult<T | { error: string } | null>> {
+  return parse(
+    await request(
+      `/api/monsoon/rain/${step}`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ estate, today: localDay(), ...body }) },
+      timeoutMs,
+    ),
+  );
+}
+
+/** A suggested plan for each of up to PLAN_BATCH of the user's own open to-dos. */
+export async function rainPlan(estate: string, ids: string[]) {
+  const res = await rainPost<{ plans: RainPlan[] }>("plan", estate, { ids });
+  // Without a to-do or a match, the answer can come back before Claude is asked: it proves nothing.
+  return noted(res, res.body !== null && "plans" in res.body && res.body.plans.length > 0);
+}
+
+/** Which of these to-dos one instruction covers, and the direction for each. Changes nothing. */
+export async function rainDirect(estate: string, text: string, ids: string[]) {
+  const res = await rainPost<RainDirection>("direct", estate, { text, ids });
+  return noted(res, res.body !== null && "matches" in res.body && res.body.matches.length > 0);
+}
+
+export type RainWorkBody = {
+  id: string;
+  kind: RainKind;
+  direction: string;
+  link?: string;
+  /** The name only: a file's content never goes with this request. */
+  fileName?: string;
+  /** That file is one from Google Drive. */
+  driveFile?: true;
+  research?: { summary: string; signed: SignedProposal | null };
+  /** For a Change: the earlier result, and what to do differently. */
+  previous?: Sealed;
+  change?: string;
+};
+
+export type RainWorked =
+  | { sealed: Sealed; reach: Reach }
+  | { needs: "objectives" }
+  /** With a 400: what was sent along that can no longer be used. */
+  | { error: string; reason: "research" | "previous" };
+
+/** Works on one to-do as directed. Writes nothing: the result waits for the user's approval. */
+export async function rainWork(estate: string, body: RainWorkBody) {
+  const res = await rainPost<RainWorked>("work", estate, body);
+  return noted(res, res.body !== null && "sealed" in res.body);
+}
+
+/** Signs the changes of one result afresh for actOnCrm, or says why they no longer apply. */
+export function rainPrepare(estate: string, sealed: Sealed) {
+  return rainPost<PreparedChanges>("prepare", estate, { sealed });
+}
+
+/** The links to a message's person as the CRM has them now, or why the message no longer holds. */
+export function rainReach(estate: string, sealed: Sealed) {
+  return rainPost<ReachNow>("reach", estate, { sealed }, TIMEOUT_MS.quick);
+}
+
+/** Saves one approved email as a Gmail draft; the answer gives its link and the subject it has. */
+export function rainDraft(
+  estate: string,
+  body: {
+    sealed: Sealed;
+    subject: string;
+    body: string;
+    file?: { name: string; base64: string };
+    /** A file in Ready to send, as the user saw it. */
+    driveFile?: { id: string; name: string; modifiedTime: string };
+  },
+) {
+  // A refusal with `file` is about the Drive file: as it is now when it changed, else null.
+  return rainPost<{ link: string; subject: string } | { error: string; file: DriveFile | null }>("draft", estate, body);
+}
+
+export type { SendFolderReply };
+export type DriveFile = Extract<SendFolderReply, { state: "ready" }>["files"][number];
+
+/** What is in the user's "Ready to send" folder in Google Drive, or that there is no connection. */
+export async function loadSendFolder(estate: string): Promise<ApiResult<SendFolderReply | { error: string } | null>> {
+  return parse(await request(`/api/monsoon/drive/files?${new URLSearchParams({ estate })}`, { cache: "no-store" }, TIMEOUT_MS.standard));
+}
+
+/** With a 409: the connection has ended. */
+async function drivePost<T>(estate: string, body: object, timeoutMs: number = TIMEOUT_MS.ask): Promise<ApiResult<T | { state: "connect" } | { error: string } | null>> {
+  return parse(
+    await request(
+      "/api/monsoon/drive/files",
+      { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", body: JSON.stringify({ estate, ...body }) },
+      timeoutMs,
+    ),
+  );
+}
+
+/** Whether the name of a file belongs to another contact than this person. Asked before the user approves it. */
+export function driveWhose(estate: string, personId: string, name: string) {
+  return drivePost<{ foreign: boolean }>(estate, { action: "whose", personId, name }, TIMEOUT_MS.quick);
+}
+
+/** What Google's file window needs. The token is for that window only: it is never stored. */
+export function drivePicker(estate: string) {
+  return drivePost<{ token: string; folderId: string; apiKey: string; appId: string }>(estate, { action: "picker" });
+}
+
+/** Copies files picked elsewhere in the Drive into Ready to send. */
+export function addDriveFiles(estate: string, picked: string[]) {
+  return drivePost<Picked>(estate, { action: "add", picked });
+}
+
+/** Forgets the connection. Nothing in the Drive changes. */
+export function disconnectDrive(estate: string) {
+  return drivePost<{ state: "connect" }>(estate, { action: "disconnect" });
 }
 
 export type GroupsReply = {

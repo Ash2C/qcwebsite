@@ -1,5 +1,6 @@
 "use client";
 
+import { describeChange as describeProposal, stageLabel } from "@/lib/monsoon/ask/describe";
 import type { DetailField } from "@/lib/monsoon/ask/proposal";
 import { card as cardClass, secondaryButton } from "./styles";
 import type { AskCard } from "./useCardConfirm";
@@ -18,26 +19,9 @@ export const DETAIL_LABELS: Record<DetailField, string> = {
   website: "Website",
 };
 
-function stageLabel(key: string): string {
-  return key.replace(/_/g, " ");
-}
-
 // One line for the model's history, e.g. after Cancel.
 export function describeChange(c: AskCard): string {
-  const p = c.signed.proposal;
-  if (p.kind === "update_details") return `change the details of ${p.targetName}`;
-  if (p.kind === "apply_research") return `save research about ${p.person.name}`;
-  if (p.kind === "add_todo") return `add the to-do "${p.title}"`;
-  if (p.kind === "complete_todo") return `tick off the to-do "${p.title}"`;
-  if (p.kind === "move_todo") return `move the to-do "${p.title}"`;
-  if (p.kind === "drop_todo") return `drop the to-do "${p.title}"`;
-  if (p.kind === "set_next_action") return p.toAction ? `set the next action for ${p.memberName}` : `clear the next action for ${p.memberName}`;
-  if (p.kind === "set_role") return `change the type of ${p.memberName} from ${stageLabel(p.fromRole)} to ${stageLabel(p.toRole)}`;
-  if (p.kind === "set_group") return `move ${p.memberName} from ${p.fromGroup} to ${p.toGroup}`;
-  if (p.kind === "set_priority") return `change the priority of ${p.memberName} from ${p.fromPriority ?? "none"} to ${p.toPriority ?? "none"}`;
-  return p.kind === "add_note"
-    ? `add a note to ${p.memberName}`
-    : `move ${p.memberName} from ${stageLabel(p.fromStage)} to ${stageLabel(p.toStage)}`;
+  return describeProposal(c.signed.proposal);
 }
 
 // A change the server proposed, shown for an explicit Confirm or Cancel. Everything here is plain text.

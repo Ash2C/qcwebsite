@@ -18,7 +18,7 @@ function httpsHost(url: string): string | null {
   }
 }
 
-function SourceLink({ url, text }: { url: string; text: string }) {
+export function SourceLink({ url, text }: { url: string; text: string }) {
   const host = httpsHost(url);
   if (!host) return <span className="break-all">{text}</span>;
   return (

@@ -4,41 +4,65 @@ import { randomUUID } from "node:crypto";
 
 const BARE_ADDRESS = /^[^\s@<>,"()]+@[^\s@<>,"()]+$/;
 
-/** Lowercased bare addresses from an address header. Handles display names, quoted commas, groups. */
+/**
+ * Lowercased bare addresses from an address header. Handles display names, quoted commas, groups.
+ * The sender writes this header, so nothing quoted or commented is ever read as an address, and a
+ * malformed part gives none. An unclosed quote or comment takes the rest of the header with it.
+ */
 export function parseAddresses(header: string): string[] {
-  const parts: string[] = [];
-  let cur = "";
+  const out = new Set<string>();
+  let text = ""; // the part outside brackets: a comment is a space, a quoted string a lone quote
+  let inside = ""; // what the brackets hold
+  let angled = false;
+  let open = false;
+  let named = false; // a group name was dropped
+  let renamed = false; // a second colon: only brackets can still say which address is meant
+  let bad = false;
   let quoted = false;
-  let angle = false;
+  let depth = 0; // comments nest: counted, so no nesting can overflow the stack
+
+  const add = (c: string): void => {
+    if (open) inside += c;
+    else {
+      text += c;
+      if (angled && c.trim()) bad = true; // only space or comments may follow the brackets
+    }
+  };
+  const endPart = (): void => {
+    const address = (angled ? inside : text).trim().toLowerCase();
+    if (!bad && !open && !quoted && !depth && (angled || !renamed) && BARE_ADDRESS.test(address)) out.add(address);
+    text = inside = "";
+    angled = open = named = renamed = bad = false;
+  };
+
   for (let i = 0; i < header.length; i++) {
     const c = header[i];
-    if (quoted) {
-      if (c === "\\") {
-        cur += c + (header[++i] ?? "");
-        continue;
-      }
-      if (c === '"') quoted = false;
-      cur += c;
-      continue;
-    }
-    if (c === '"') quoted = true;
-    else if (c === "<") angle = true;
-    else if (c === ">") angle = false;
-    if ((c === "," || c === ";") && !angle) {
-      parts.push(cur);
-      cur = "";
-    } else cur += c;
+    if (quoted || depth) {
+      if (c === "\\") i++;
+      else if (quoted) quoted = c !== '"';
+      else if (c === "(") depth++;
+      else if (c === ")") depth--;
+    } else if (c === '"') {
+      quoted = true;
+      add(c);
+    } else if (c === "(") {
+      depth = 1;
+      add(" ");
+    } else if (c === "<") {
+      if (angled) bad = true;
+      angled = open = true;
+    } else if (c === ">" && open) {
+      open = false;
+    } else if (!open && (c === "," || c === ";")) endPart();
+    else if (!open && c === ":") {
+      if (angled) bad = true;
+      if (named) renamed = true;
+      named = true;
+      text = "";
+    } else add(c);
   }
-  parts.push(cur);
-
-  const out: string[] = [];
-  for (const part of parts) {
-    const inAngle = part.match(/<([^<>]*)>/);
-    let candidate = inAngle ? inAngle[1] : part.replace(/^[^:]*:/, "");
-    candidate = candidate.trim().toLowerCase();
-    if (BARE_ADDRESS.test(candidate) && !out.includes(candidate)) out.push(candidate);
-  }
-  return out;
+  endPart();
+  return [...out];
 }
 
 /** True only when the address is on exactly one of the domains (not subdomains, not look-alikes). */
@@ -103,9 +127,42 @@ function bodyToHtml(body: string): string {
 }
 
 // One header value on one line: CR/LF can never start a new header.
-const oneLine = (s: string): string => s.replace(/[\r\n]+/g, " ").trim();
-const encodeSubject = (s: string): string =>
-  /^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s, "utf8").toString("base64")}?=`;
+export const headerLine = (s: string): string => s.replace(/[\r\n]+/g, " ").trim();
+// 39 bytes are 52 characters of base64: with "Subject: " in front the first line stays within the 76 RFC 2047 allows.
+const WORD_BYTES = 39;
+
+/** As it is in ASCII; else in encoded words, one to a line, each of whole characters. */
+function encodeSubject(s: string): string {
+  if (/^[\x20-\x7e]*$/.test(s)) return s;
+  const words = [""];
+  for (const c of s) {
+    if (Buffer.byteLength(words[words.length - 1] + c, "utf8") > WORD_BYTES) words.push("");
+    words[words.length - 1] += c;
+  }
+  return words.map((w) => `=?UTF-8?B?${Buffer.from(w, "utf8").toString("base64")}?=`).join("\r\n ");
+}
+
+export type Attachment = { name: string; type: string; data: Buffer };
+
+// What a file name may hold to be written as it is; any other name is percent-encoded.
+const PLAIN_NAME = /^[\w .,()&+'-]{1,200}$/;
+const PLAIN_TYPE = /^[\w.+-]+\/[\w.+-]+$/;
+const NAME_CHUNK = 60; // encoded characters on one line
+
+/** The filename parameter: quoted, or per RFC 2231 in ASCII only and in short pieces. No name can end it or start a header. */
+function filenameParam(name: string): string {
+  const text = headerLine(name);
+  if (PLAIN_NAME.test(text)) return ` filename="${text}"`;
+  const chunks = [""];
+  for (const byte of Buffer.from(text, "utf8")) {
+    const c = String.fromCharCode(byte);
+    const next = /[A-Za-z0-9._-]/.test(c) ? c : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+    if (chunks[chunks.length - 1].length + next.length > NAME_CHUNK) chunks.push("");
+    chunks[chunks.length - 1] += next;
+  }
+  if (chunks.length === 1) return ` filename*=UTF-8''${chunks[0]}`;
+  return chunks.map((c, i) => `\r\n filename*${i}*=${i === 0 ? "UTF-8''" : ""}${c}`).join(";");
+}
 
 export type DraftInput = {
   from: string;
@@ -115,23 +172,31 @@ export type DraftInput = {
   body: string;
   inReplyTo?: string;
   references?: string;
+  attachments?: Attachment[];
 };
 
-/** base64url RFC 2822 message: multipart/alternative with text/plain and text/html. */
-export function buildDraftRaw(d: DraftInput): string {
-  const boundary = `mon_${randomUUID().replace(/-/g, "")}`;
+const newBoundary = (): string => `mon_${randomUUID().replace(/-/g, "")}`;
+
+/** The RFC 2822 message: multipart/alternative with text/plain and text/html; with files, inside a multipart/mixed. */
+export function buildDraftMime(d: DraftInput): Buffer {
+  const files = d.attachments ?? [];
+  const boundary = newBoundary();
+  const outer = newBoundary();
+  const alternative = `Content-Type: multipart/alternative; boundary="${boundary}"`;
   const headers = [
-    `From: ${oneLine(d.from)}`,
-    `To: ${d.to.map(oneLine).join(", ")}`,
-    ...(d.cc.length ? [`Cc: ${d.cc.map(oneLine).join(", ")}`] : []),
-    `Subject: ${encodeSubject(oneLine(d.subject))}`,
-    ...(d.inReplyTo ? [`In-Reply-To: ${oneLine(d.inReplyTo)}`] : []),
-    ...(d.references ? [`References: ${oneLine(d.references)}`] : []),
+    `From: ${headerLine(d.from)}`,
+    `To: ${d.to.map(headerLine).join(", ")}`,
+    ...(d.cc.length ? [`Cc: ${d.cc.map(headerLine).join(", ")}`] : []),
+    `Subject: ${encodeSubject(headerLine(d.subject))}`,
+    ...(d.inReplyTo ? [`In-Reply-To: ${headerLine(d.inReplyTo)}`] : []),
+    ...(d.references ? [`References: ${headerLine(d.references)}`] : []),
     "MIME-Version: 1.0",
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    ...(files.length ? [`Content-Type: multipart/mixed; boundary="${outer}"`, "", `--${outer}`] : []),
+    alternative,
   ];
   const text = d.body.replace(/\r\n?/g, "\n").replace(/\n/g, "\r\n");
-  const b64 = (s: string): string => (Buffer.from(s, "utf8").toString("base64").match(/.{1,76}/g) ?? []).join("\r\n");
+  const b64 = (data: string | Buffer): string =>
+    ((typeof data === "string" ? Buffer.from(data, "utf8") : data).toString("base64").match(/.{1,76}/g) ?? []).join("\r\n");
   const lines = [
     ...headers,
     "",
@@ -146,7 +211,19 @@ export function buildDraftRaw(d: DraftInput): string {
     "",
     b64(bodyToHtml(d.body)),
     `--${boundary}--`,
+    ...files.flatMap((f) => [
+      `--${outer}`,
+      `Content-Type: ${PLAIN_TYPE.test(f.type) ? f.type : "application/octet-stream"}`,
+      `Content-Disposition: attachment;${filenameParam(f.name)}`,
+      "Content-Transfer-Encoding: base64",
+      "",
+      b64(f.data),
+    ]),
+    ...(files.length ? [`--${outer}--`] : []),
     "",
   ];
-  return Buffer.from(lines.join("\r\n"), "utf8").toString("base64url");
+  return Buffer.from(lines.join("\r\n"), "utf8");
 }
+
+/** The same in base64url, as Gmail takes it inside JSON. */
+export const buildDraftRaw = (d: DraftInput): string => buildDraftMime(d).toString("base64url");

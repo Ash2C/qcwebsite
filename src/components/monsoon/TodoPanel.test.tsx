@@ -8,8 +8,13 @@ import TodoPanel, { EMPTY_TODOS, type TodosState } from "./TodoPanel";
 import * as api from "./api";
 import type { Todo } from "./api";
 import { addDays, localToday } from "./todoDates";
+import { resetRain } from "./rain/useRain";
 
-vi.mock("./api", () => ({ loadTodos: vi.fn(), todoAction: vi.fn(), searchContacts: vi.fn() }));
+vi.mock("./api", () => ({
+  loadTodos: vi.fn(), todoAction: vi.fn(), searchContacts: vi.fn(),
+  rainPlan: vi.fn(), rainDirect: vi.fn(), rainWork: vi.fn(), researchContact: vi.fn(), loadClaudeKey: vi.fn(),
+}));
+vi.mock("./rain/rainStore", () => ({ loadRain: async () => null, keepRain: async () => {} }));
 const m = vi.mocked(api);
 
 const ESTATE = { key: "traxo", label: "Traxo", defaultRole: "lp_prospect", available: true, todos: true, roles: [{ key: "lp_prospect", label: "LP prospect" }] };
@@ -37,7 +42,15 @@ function Harness({ estate = ESTATE, onUnauthorized = () => {}, onOpenContact = (
   estate?: typeof ESTATE; onUnauthorized?: () => void; onOpenContact?: (t: unknown) => void; onPrepare?: (t: Todo) => void;
 }) {
   const [state, setState] = useState<TodosState>(EMPTY_TODOS);
-  return <TodoPanel estate={estate} state={state} onState={setState} onUnauthorized={onUnauthorized} onOpenContact={onOpenContact} onPrepare={onPrepare} />;
+  // The list, not the dots. The app's own bars hold Add; here a plain button stands in for it.
+  return (
+    <>
+      <button type="button" onClick={() => setState((s) => ({ ...s, estate: estate.key, form: { kind: "add" } }))}>
+        Add
+      </button>
+      <TodoPanel estate={estate} state={{ ...state, view: "list" }} onState={setState} onUnauthorized={onUnauthorized} onOpenContact={onOpenContact} onPrepare={onPrepare} />
+    </>
+  );
 }
 
 beforeEach(() => {
@@ -67,21 +80,18 @@ describe("TodoPanel list", () => {
     m.loadTodos.mockResolvedValue(list([]));
     render(<Harness />);
     expect(await screen.findByText("Nothing to do yet. Add your first to-do.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add" })).toBeInTheDocument();
   });
 
   it("shows only the not-ready line when the reply says ready: false", async () => {
     m.loadTodos.mockResolvedValue({ status: 200, body: { ready: false } } as never);
     render(<Harness />);
     expect(await screen.findByText("To do is being set up for this CRM.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Add" })).not.toBeInTheDocument();
   });
 
   it("shows the not-ready line without asking when the estate has no to-dos", async () => {
     render(<Harness estate={{ ...ESTATE, todos: false }} />);
     expect(await screen.findByText("To do is being set up for this CRM.")).toBeInTheDocument();
     expect(m.loadTodos).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Add" })).not.toBeInTheDocument();
   });
 
   it("goes back to sign-in on a 401", async () => {
@@ -301,7 +311,7 @@ describe("TodoPanel add", () => {
     await user.click(await screen.findByRole("button", { name: "Add" }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(m.todoAction).not.toHaveBeenCalled();
-    expect(await screen.findByRole("button", { name: "Add" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("What")).not.toBeInTheDocument();
   });
 });
 
@@ -588,7 +598,7 @@ describe("TodoPanel estate", () => {
 describe("focus from Ask", () => {
   function Focused({ focus }: { focus?: { bucket: "overdue" | "today" | "week" | "later" | "undated" | null; ids: string[]; nonce: number } }) {
     const [state, setState] = useState<TodosState>(EMPTY_TODOS);
-    return <TodoPanel estate={ESTATE} state={state} onState={setState} onUnauthorized={() => {}} onOpenContact={() => {}} onPrepare={() => {}} focus={focus} />;
+    return <TodoPanel estate={ESTATE} state={{ ...state, view: "list" }} onState={setState} onUnauthorized={() => {}} onOpenContact={() => {}} onPrepare={() => {}} focus={focus} />;
   }
   const li = (title: string) => screen.getByText(title).closest("li") as HTMLElement;
 
@@ -628,5 +638,67 @@ describe("focus from Ask", () => {
     render(<Focused />);
     await screen.findByText("Send deck");
     expect(document.querySelector("[data-highlight]")).toBeNull();
+  });
+});
+
+describe("Make it Rain", () => {
+  const OTHER = { ...ESTATE, key: "zeroone", label: "Zero One" };
+  let shown: TodosState;
+  function Rain({ estate = ESTATE, personId = "me", start = EMPTY_TODOS }: { estate?: typeof ESTATE; personId?: string | null; start?: TodosState }) {
+    const [state, setState] = useState<TodosState>(start);
+    shown = state;
+    return (
+      <TodoPanel estate={estate} personId={personId} state={state} onState={setState}
+        onUnauthorized={() => {}} onOpenContact={() => {}} onPrepare={() => {}} />
+    );
+  }
+  const entry = { name: "Make it Rain" };
+  beforeEach(resetRain);
+
+  it.each([undefined, "list" as const])("is offered with an open To Do of one's own (view %s), and goes back to where the user was", async (view) => {
+    const user = userEvent.setup();
+    m.loadTodos.mockResolvedValue(list([todo({ title: "Chase Joe" })]));
+    render(<Rain start={{ ...EMPTY_TODOS, estate: "traxo", view }} />);
+    await user.click(await screen.findByRole("button", entry));
+    expect(await screen.findByRole("heading", { level: 2, name: "Make it Rain" })).toBeInTheDocument();
+    expect(await screen.findByText("Chase Joe")).toBeInTheDocument();
+    expect(m.loadTodos).toHaveBeenCalledTimes(2); // read again on opening
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.queryByRole("heading", { level: 2, name: "Make it Rain" })).not.toBeInTheDocument();
+    expect(shown.view).toBe(view);
+    expect(screen.getByRole("button", entry)).toBeInTheDocument();
+  });
+
+  it("is not offered without one, nor before the person is known", async () => {
+    m.loadTodos.mockResolvedValue(list([todo({ title: "Theirs", mine: false })]));
+    const start: TodosState = { ...EMPTY_TODOS, estate: "traxo", view: "list" };
+    render(<Rain start={start} />);
+    await screen.findByText("Theirs");
+    expect(screen.queryByRole("button", entry)).not.toBeInTheDocument();
+    cleanup();
+    m.loadTodos.mockResolvedValue(list([todo({ title: "Mine" })]));
+    render(<Rain personId={null} start={start} />);
+    await screen.findByText("Mine");
+    expect(screen.queryByRole("button", entry)).not.toBeInTheDocument();
+  });
+
+  it("the CRM changing under it shows nothing of the first, also in the render before the list is reset", async () => {
+    const user = userEvent.setup();
+    m.loadTodos.mockResolvedValueOnce(list([todo({ title: "Traxo one" })])).mockResolvedValueOnce(list([todo({ title: "Traxo one" })]));
+    const view = render(<Rain />);
+    await user.click(await screen.findByRole("button", entry));
+    await screen.findByText("Traxo one");
+    m.loadTodos.mockReturnValue(new Promise(() => {}) as never);
+    view.rerender(<Rain estate={OTHER} />);
+    expect(shown.estate).toBe("traxo"); // the old list, under the new key
+    expect(screen.queryByText("Traxo one")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2, name: "Make it Rain" })).not.toBeInTheDocument();
+  });
+
+  it("opened again in a tab come back to, it reads the list once", async () => {
+    m.loadTodos.mockResolvedValue(list([todo({ title: "Mine" })]));
+    render(<Rain start={{ ...EMPTY_TODOS, estate: "traxo", ready: true, rain: true }} />);
+    expect(await screen.findByText("Mine")).toBeInTheDocument();
+    expect(m.loadTodos).toHaveBeenCalledTimes(1);
   });
 });

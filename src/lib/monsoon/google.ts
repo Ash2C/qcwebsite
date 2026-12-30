@@ -11,8 +11,8 @@ export const GOOGLE_COOKIE_PATH = "/api/monsoon/google";
 export const GOOGLE_STATE_SECONDS = 600;
 export const GOOGLE_TIMEOUT_MS = 8000;
 
-const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
-const TOKEN_URL = "https://oauth2.googleapis.com/token";
+export const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+export const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const ISSUERS = new Set(["accounts.google.com", "https://accounts.google.com"]);
 const SCOPE = "openid email profile";
 
@@ -45,9 +45,8 @@ function secret(): string {
   return process.env.MONSOON_SESSION_SECRET ?? "";
 }
 
-/** The fixed callback address, or null unless it is an https address (http only on localhost). */
-function redirectUri(): string | null {
-  const raw = process.env.MONSOON_GOOGLE_REDIRECT_URI ?? "";
+/** A callback address from configuration, or null unless it is an https address (http only on localhost). */
+export function fixedRedirect(raw: string = ""): string | null {
   if (!raw || raw.length > 500) return null;
   try {
     const url = new URL(raw);
@@ -59,6 +58,8 @@ function redirectUri(): string | null {
     return null;
   }
 }
+
+const redirectUri = () => fixedRedirect(process.env.MONSOON_GOOGLE_REDIRECT_URI);
 
 /**
  * True with the three Google settings and the accounts settings present: enough to sign in with
@@ -180,53 +181,68 @@ function displayName(raw: unknown, email: string): string {
 }
 
 /**
- * Exchanges the code Google sent the browser back with for who the person is. One request, no
- * retry. Requires the id token to be for this app, from Google, unexpired, with a verified email
- * and a numeric account id. Resolves `{ ok: false }` for anything else; never rejects, never logs.
+ * Exchanges the code Google sent the browser back with for Google's reply, which carries tokens.
+ * One request, no retry. Null when Google refuses; rejects on a timeout or an unreadable reply.
  */
-export async function exchangeCode(code: string): Promise<GoogleIdentity> {
+export async function redeemGoogleCode(
+  code: string,
+  redirect: string | null,
+  fetchFn: typeof fetch = fetch,
+): Promise<Record<string, unknown> | null> {
+  if (typeof code !== "string" || code.length > MAX_CODE || !/^[\x21-\x7e]+$/.test(code)) return null;
+  const clientId = process.env.MONSOON_GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.MONSOON_GOOGLE_CLIENT_SECRET;
+  if (!clientId || !clientSecret || !redirect) return null;
+  const res = await fetchFn(TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+    body: new URLSearchParams({
+      code,
+      client_id: clientId,
+      client_secret: clientSecret,
+      redirect_uri: redirect,
+      grant_type: "authorization_code",
+    }).toString(),
+    // A redirect could carry the client secret to another host: refuse to follow one.
+    redirect: "error",
+    cache: "no-store",
+    signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS),
+  });
+  if (res.status !== 200) {
+    // The refusal's body is never read: it is not needed and must not be logged.
+    void res.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  const text = await res.text();
+  if (text.length > MAX_REPLY_CHARS) return null;
+  const reply: unknown = JSON.parse(text);
+  return isObj(reply) ? reply : null;
+}
+
+/**
+ * Who the id token in Google's reply names. Requires it to be for this app, from Google, unexpired,
+ * with a verified email and a numeric account id. `{ ok: false }` or a throw for anything else.
+ */
+export function googleIdentity(reply: Record<string, unknown>): GoogleIdentity {
   const failed: GoogleIdentity = { ok: false };
+  const claims = idClaims(reply.id_token);
+  if (!claims) return failed;
+  if (!process.env.MONSOON_GOOGLE_CLIENT_ID || claims.aud !== process.env.MONSOON_GOOGLE_CLIENT_ID) return failed;
+  if (typeof claims.iss !== "string" || !ISSUERS.has(claims.iss)) return failed;
+  if (typeof claims.exp !== "number" || !Number.isFinite(claims.exp) || claims.exp * 1000 <= Date.now()) return failed;
+  if (claims.email_verified !== true) return failed;
+  if (typeof claims.sub !== "string" || !GOOGLE_SUB.test(claims.sub)) return failed;
+  if (typeof claims.email !== "string" || claims.email.length > MAX_EMAIL || !EMAIL.test(claims.email)) return failed;
+  return { ok: true, sub: claims.sub, email: claims.email, name: displayName(claims.name, claims.email) };
+}
+
+/** Exchanges the code for who the person is. Resolves `{ ok: false }` for anything else; never rejects, never logs. */
+export async function exchangeCode(code: string): Promise<GoogleIdentity> {
   try {
-    if (typeof code !== "string" || code.length > MAX_CODE || !/^[\x21-\x7e]+$/.test(code)) return failed;
-    const clientId = process.env.MONSOON_GOOGLE_CLIENT_ID;
-    const clientSecret = process.env.MONSOON_GOOGLE_CLIENT_SECRET;
-    const redirect = redirectUri();
-    if (!clientId || !clientSecret || !redirect) return failed;
-    const res = await fetch(TOKEN_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-      body: new URLSearchParams({
-        code,
-        client_id: clientId,
-        client_secret: clientSecret,
-        redirect_uri: redirect,
-        grant_type: "authorization_code",
-      }).toString(),
-      // A redirect could carry the client secret to another host: refuse to follow one.
-      redirect: "error",
-      cache: "no-store",
-      signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS),
-    });
-    if (res.status !== 200) {
-      // The refusal's body is never read: it is not needed and must not be logged.
-      void res.body?.cancel().catch(() => undefined);
-      return failed;
-    }
-    const text = await res.text();
-    if (text.length > MAX_REPLY_CHARS) return failed;
-    const reply: unknown = JSON.parse(text);
-    if (!isObj(reply)) return failed;
-    const claims = idClaims(reply.id_token);
-    if (!claims) return failed;
-    if (claims.aud !== clientId) return failed;
-    if (typeof claims.iss !== "string" || !ISSUERS.has(claims.iss)) return failed;
-    if (typeof claims.exp !== "number" || !Number.isFinite(claims.exp) || claims.exp * 1000 <= Date.now()) return failed;
-    if (claims.email_verified !== true) return failed;
-    if (typeof claims.sub !== "string" || !GOOGLE_SUB.test(claims.sub)) return failed;
-    if (typeof claims.email !== "string" || claims.email.length > MAX_EMAIL || !EMAIL.test(claims.email)) return failed;
-    return { ok: true, sub: claims.sub, email: claims.email, name: displayName(claims.name, claims.email) };
+    const reply = await redeemGoogleCode(code, redirectUri());
+    return reply ? googleIdentity(reply) : { ok: false };
   } catch {
     // Timeout, network, a refused redirect or a reply that is not what Google sends. Dropped unread.
-    return failed;
+    return { ok: false };
   }
 }

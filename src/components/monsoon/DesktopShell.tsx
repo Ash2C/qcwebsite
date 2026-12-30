@@ -32,7 +32,7 @@ export default function DesktopShell({
             screen. The scroller inside is deliberately not positioned or transformed, so those
             fixed descendants do not scroll with the panel. */}
         <div data-testid="desktop-left" className="relative min-h-0 overflow-hidden transform-gpu">
-          <div ref={scrollerRef} className={`h-full overflow-y-auto ${paneScrollbar}`}>
+          <div ref={scrollerRef} data-pane-scroller className={`h-full overflow-y-auto ${paneScrollbar}`}>
             {children}
           </div>
         </div>

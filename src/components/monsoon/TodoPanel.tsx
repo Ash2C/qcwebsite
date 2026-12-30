@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ContactTarget } from "./ContactsPanel";
 import MonsoonLoader from "./MonsoonLoader";
 import NudgeList from "./NudgeList";
+import RainView from "./rain/RainView";
 import TickSheet from "./TickSheet";
 import TodoCard from "./TodoCard";
 import TodoForm from "./TodoForm";
@@ -33,10 +34,12 @@ export type TodosState = {
   form: FormState | null;
   /** When the list was last read (ms), by the tab or by MonsoonApp's background read. */
   loadedAt?: number;
-  /** The phone: the To do view (dots by due date) or the list; absent for the view. */
+  /** The To do view (dots by due date) or the list; absent for the view. */
   view?: "list" | "monsoon";
   /** The to-do open as a card on the To do view. */
   card?: string | null;
+  /** "Make it Rain" is open in place of the list. */
+  rain?: boolean;
 };
 export const EMPTY_TODOS: TodosState = { estate: null, ready: null, open: [], done: [], form: null };
 
@@ -110,8 +113,20 @@ function withoutNoNextStep(nudges: Nudges | undefined, memberId: string | undefi
   return gone === 0 ? nudges : { ...nudges, noNextStep: rows, noNextStepTotal: Math.max(0, nudges.noNextStepTotal - gone) };
 }
 
+/** Shows itself when it appears below what is on screen. */
+function InView({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => ref.current?.scrollIntoView?.({ block: "nearest" }), []);
+  return (
+    <div ref={ref} className="scroll-mb-4">
+      {children}
+    </div>
+  );
+}
+
 export default function TodoPanel({
   estate,
+  personId = null,
   state,
   onState,
   onUnauthorized,
@@ -119,11 +134,12 @@ export default function TodoPanel({
   onPrepare,
   reloadSignal,
   focus,
-  monsoon = false,
   inline = false,
   onAsk,
 }: {
   estate: EstateInfo;
+  /** Who is signed in; "Make it Rain" is offered only once it is known. */
+  personId?: string | null;
   state: TodosState;
   onState(next: TodosState): void;
   /** A 401 from the server: back to sign-in. */
@@ -137,9 +153,7 @@ export default function TodoPanel({
    * `nonce` scrolls the first of them (else the bucket) into view. The phone never passes it.
    */
   focus?: { bucket: TodoBucket | null; ids: string[]; nonce: number };
-  /** The phone: the tab offers the To do view (dots by due date, each to-do a card) and starts on it. */
-  monsoon?: boolean;
-  /** Desktop layout, with `monsoon`: a click on a dot opens the card in the page, under the dots. */
+  /** Desktop layout: a click on a dot opens the card in the page, under the dots. */
   inline?: boolean;
   /** Opens Ask; a to-do open as a full-screen card covers the bottom bar, so the card offers it. */
   onAsk?(): void;
@@ -176,7 +190,7 @@ export default function TodoPanel({
   const view = state.estate === estate.key ? state : EMPTY_TODOS;
   const supported = estate.todos && view.ready !== false;
   // The To do view is on: to-dos are acted on one card after another, so a tick does not stop for the sheet.
-  const flow = monsoon && (view.view ?? "monsoon") === "monsoon";
+  const flow = (view.view ?? "monsoon") === "monsoon";
   const flowRef = useRef(flow);
   flowRef.current = flow;
   // The desktop's form of the view: the card stands under the dots, not over the page.
@@ -216,6 +230,19 @@ export default function TodoPanel({
     } catch {
       if (gen === genRef.current) setPhase("failed");
     }
+  }
+
+  // An approval in "Make it Rain" can end after the tab closed or the CRM changed: neither list is its to replace.
+  // Not set yet when the page itself mounts with the tab, whose own first read then serves for both.
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  function reread(key: string) {
+    if (mountedRef.current && estateKeyRef.current === key) void load(key);
   }
 
   // Read when the tab opens and when the estate changes.
@@ -365,6 +392,16 @@ export default function TodoPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.nonce]);
 
+  // On the desktop Back from "Make it Rain" leaves the focus on the button that opened it.
+  const rainButtonRef = useRef<HTMLButtonElement>(null);
+  const cameBackRef = useRef(false);
+  const raining = !!view.rain;
+  useLayoutEffect(() => {
+    if (raining || !cameBackRef.current) return;
+    cameBackRef.current = false;
+    if (inline) rainButtonRef.current?.focus({ preventScroll: true });
+  }, [raining, inline]);
+
   // Each new focus from Ask scrolls to what it points at, once the list is on screen.
   const listRef = useRef<HTMLDivElement>(null);
   const scrolledRef = useRef<number | null>(null);
@@ -443,6 +480,24 @@ export default function TodoPanel({
     );
   }
 
+  if (view.rain && personId) {
+    return (
+      <RainView
+        key={estate.key}
+        estate={estate}
+        personId={personId}
+        todos={view}
+        readFailed={phase === "failed"}
+        onClose={() => {
+          cameBackRef.current = true;
+          change(estate.key, () => ({ rain: false }));
+        }}
+        onUnauthorized={() => unauthorizedRef.current()}
+        onChanged={() => reread(estate.key)}
+      />
+    );
+  }
+
   const today = localToday();
   const rows = view.open;
   const focusIds = new Set(focus?.ids ?? []);
@@ -517,10 +572,29 @@ export default function TodoPanel({
       }}
     />
   ) : null;
+  const rainButton =
+    personId && rows.some((t) => t.mine) ? (
+      <button
+        ref={rainButtonRef}
+        type="button"
+        onClick={() => {
+          // Undo belongs to the list it stands on.
+          clearUndo();
+          setNotice(null);
+          setProblem(null);
+          change(estate.key, () => ({ rain: true, card: null }));
+        }}
+        className={secondaryButton}
+      >
+        Make it Rain
+      </button>
+    ) : null;
+  // Floating, it could cover that button.
+  const undoUnderRain = under && !cardTodo && rainButton !== null;
   const bars = (
     <>
-      {/* The desktop's open card holds the bar itself; it floats only when no card is open. */}
-      {under && cardTodo ? null : undoBar(false)}
+      {/* The desktop's open card holds the bar itself, and without one it stands under "Make it Rain". */}
+      {(under && cardTodo) || undoUnderRain ? null : undoBar(false)}
       {tickSheet}
     </>
   );
@@ -603,21 +677,8 @@ export default function TodoPanel({
   const fresh = view.loadedAt !== undefined && Date.now() - view.loadedAt < FRESH_MS;
   return (
     <div ref={listRef} className={`flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))] ${flow && !inline ? "flex-1" : ""}`}>
-      {/* The phone adds from its bottom bar and switches view from its top row. */}
-      {monsoon ? null : (
-      <div className="flex justify-end">
-        <button
-          type="button"
-          onClick={() => {
-            setNotice(null);
-            setForm({ kind: "add" });
-          }}
-          className="min-h-[44px] rounded-xl bg-ms-blue px-5 text-[16px] font-semibold text-white active:bg-ms-blue-deep dark:bg-ms-marigold dark:text-ms-on-marigold dark:active:bg-ms-marigold-deep"
-        >
-          Add
-        </button>
-      </div>
-      )}
+      {/* Adding and switching view are in the app's own bars. */}
+      {flow ? null : rainButton}
 
       {/* An open card says it itself, where the user is looking. */}
       {cardTodo ? null : messages}
@@ -687,6 +748,10 @@ export default function TodoPanel({
           );
         })
       )}
+
+      {/* Under the dots, and on the desktop under the open card, so nothing there moves. */}
+      {flow ? rainButton : null}
+      {undoUnderRain && undo ? <InView key={undo.todo.id}>{undoBar(true)}</InView> : null}
 
       {view.nudges && !flow ? (
         <NudgeList

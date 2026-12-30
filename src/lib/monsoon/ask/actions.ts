@@ -155,6 +155,11 @@ function startsWithName(text: string, name: string): boolean {
   return new RegExp(`^${escaped}(?![\\p{L}])`, "iu").test(text);
 }
 
+/** The text with the person's name in front, unless it starts with it. */
+export function withName(text: string, name: string): string {
+  return startsWithName(text, name) ? text : `${name}: ${text}`;
+}
+
 export async function proposeNote(
   db: ClientBase,
   bind: Binding,
@@ -170,7 +175,7 @@ export async function proposeNote(
   const signed = sign(found.member, bind, nowMs);
   const { about } = found.member;
   // The card shows this as the suggested text: about a person filed under a company, lead with their name.
-  signed.text = about && !startsWithName(note, about) ? `${about}: ${note}` : note;
+  signed.text = about ? withName(note, about) : note;
   return { ok: true, signed };
 }
 

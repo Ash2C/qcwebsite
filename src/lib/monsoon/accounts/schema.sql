@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS activity (
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
     'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
     'google_link', 'approve', 'gmail',
-    'connector', 'connector_connect', 'connector_disconnect'
+    'connector', 'connector_connect', 'connector_disconnect', 'drive_add', 'drive_disconnect'
   )),
   at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -99,7 +99,7 @@ ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
     'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
     'google_link', 'approve', 'speak', 'gmail',
-    'connector', 'connector_connect', 'connector_disconnect'
+    'connector', 'connector_connect', 'connector_disconnect', 'drive_add', 'drive_disconnect'
   ));
 ALTER TABLE pipelines ADD COLUMN IF NOT EXISTS project_ref TEXT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS pipelines_project_ref_key ON pipelines (project_ref);
@@ -153,7 +153,7 @@ ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
     'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
     'google_link', 'approve', 'speak', 'gmail',
-    'connector', 'connector_connect', 'connector_disconnect'
+    'connector', 'connector_connect', 'connector_disconnect', 'drive_add', 'drive_disconnect'
   ));
 
 ALTER TABLE person_work ENABLE ROW LEVEL SECURITY;
@@ -177,7 +177,7 @@ ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
     'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
     'google_link', 'approve', 'speak', 'gmail',
-    'connector', 'connector_connect', 'connector_disconnect'
+    'connector', 'connector_connect', 'connector_disconnect', 'drive_add', 'drive_disconnect'
   ));
 
 INSERT INTO accounts_migrations (version) VALUES (5) ON CONFLICT DO NOTHING;
@@ -219,7 +219,7 @@ ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
     'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
     'google_link', 'approve', 'speak', 'gmail',
-    'connector', 'connector_connect', 'connector_disconnect'
+    'connector', 'connector_connect', 'connector_disconnect', 'drive_add', 'drive_disconnect'
   ));
 
 INSERT INTO accounts_migrations (version) VALUES (6) ON CONFLICT DO NOTHING;
@@ -300,7 +300,7 @@ ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_action_check,
     'sign_in', 'capture', 'batch_save', 'tidy', 'ask', 'act_note', 'act_stage',
     'act_details', 'act_research', 'research', 'setup', 'replace', 'host', 'key', 'profile', 'granola',
     'google_link', 'approve', 'speak', 'gmail',
-    'connector', 'connector_connect', 'connector_disconnect'
+    'connector', 'connector_connect', 'connector_disconnect', 'drive_add', 'drive_disconnect'
   ));
 
 ALTER TABLE setup_links DROP CONSTRAINT IF EXISTS setup_links_purpose_check,
@@ -386,3 +386,28 @@ CREATE INDEX IF NOT EXISTS ai_usage_customer_at ON ai_usage (customer_id, at);
 ALTER TABLE ai_usage ENABLE ROW LEVEL SECURITY;
 
 INSERT INTO accounts_migrations (version) VALUES (11) ON CONFLICT DO NOTHING;
+
+-- Version 12: the Google Drive link and the "Make it Rain" usage labels. One link row per person and pipeline holds the encrypted refresh token
+-- (file-only access), the Google account that agreed, and the two folders Monsoon made there. Separate
+-- from gmail_link. Disconnecting removes the row; so does removing the person.
+-- Every action list above also names 'drive_add' and 'drive_disconnect', for the same reason as 'profile'.
+CREATE TABLE IF NOT EXISTS drive_link (
+  person_id UUID NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  pipeline_key TEXT NOT NULL,
+  refresh_token_enc TEXT NOT NULL,
+  account_email TEXT NOT NULL,
+  monsoon_folder_id TEXT NULL,
+  send_folder_id TEXT NULL,
+  set_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (person_id, pipeline_key)
+);
+ALTER TABLE drive_link ENABLE ROW LEVEL SECURITY;
+
+-- The usage log also names the "Make it Rain" calls. Here and not in version 11, which may already be applied.
+ALTER TABLE ai_usage DROP CONSTRAINT IF EXISTS ai_usage_action_check,
+  ADD CONSTRAINT ai_usage_action_check CHECK (action IN (
+    'read', 'tidy', 'ask', 'research', 'todo_help', 'import_map', 'email_summary',
+    'rain_plan', 'rain_direct', 'rain_work'
+  ));
+
+INSERT INTO accounts_migrations (version) VALUES (12) ON CONFLICT DO NOTHING;

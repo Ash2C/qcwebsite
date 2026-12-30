@@ -60,7 +60,8 @@ describe("to-do change cards", () => {
   it("describes each change in one line for the model's history", () => {
     const todo = { ...base, todoId: ID, title: "Send deck", memberName: null };
     expect(describeChange(card({ kind: "drop_todo", ...todo }))).toBe('drop the to-do "Send deck"');
-    expect(describeChange(card({ kind: "move_todo", ...todo, fromDate: null, toDate: "2026-12-01" }))).toBe('move the to-do "Send deck"');
+    expect(describeChange(card({ kind: "move_todo", ...todo, fromDate: null, toDate: "2026-12-01" }))).toBe('move the to-do "Send deck" to 1 Dec 2026');
+    expect(describeChange(card({ kind: "move_todo", ...todo, fromDate: "2026-12-01", toDate: null }))).toBe('remove the date of the to-do "Send deck"');
     expect(describeChange(card({ kind: "complete_todo", ...todo, outcome: null }))).toBe('tick off the to-do "Send deck"');
   });
 });

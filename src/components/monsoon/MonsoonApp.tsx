@@ -18,6 +18,7 @@ import type { CaptureResult } from "@/lib/monsoon/capture";
 import type { OfferedTodo, RefineOutput } from "@/lib/monsoon/refine";
 import { loadContactPages, loadEstates, loadSignInOptions, loadTodos, readCards, saveCard, signIn, type EstateInfo, type SaveBody, type Todo } from "./api";
 import { clearBoot, readBoot, storeBoot, type Boot } from "./bootCache";
+import { confirmRainPerson } from "./rain/useRain";
 import { clearKept, readKeptTodos, storeKeptTodos } from "./listCache";
 import { pagesSupported } from "./pageStore";
 import { syncPages } from "./pageSync";
@@ -174,6 +175,7 @@ export default function MonsoonApp() {
     [],
   );
   const personIdRef = useRef<string | null>(null);
+  const [personId, setPersonId] = useState<string | null>(null);
   const [passcode, setPasscode] = useState("");
   const [passError, setPassError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
@@ -446,7 +448,8 @@ export default function MonsoonApp() {
     } else {
       // A profile left open behind the To do tab is closed, unless it holds unsaved typing.
       setContacts((c) => (c.open !== null && !c.draft ? withOpen(c, null) : c));
-      if (force) setTodos((t) => (t.form ? { ...t, form: null } : t));
+      // "Make it Rain" keeps its directions and results; the list has to show for this.
+      setTodos((t) => (t.rain || (force && t.form) ? { ...t, rain: false, form: force ? null : t.form } : t));
       setTodoFocus({ bucket: view.bucket, ids: view.todoIds, nonce: ++focusCount.current });
       setMode("todo");
     }
@@ -553,6 +556,7 @@ export default function MonsoonApp() {
       forgetBoards();
     }
     personIdRef.current = personId;
+    setPersonId(personId);
     setClaude(body.claude?.status ?? null);
     if (pick) {
       // Set with the CRM itself, so the capture screen never shows first.
@@ -575,6 +579,8 @@ export default function MonsoonApp() {
       if (res.status === 200 && "estates" in res.body) {
         storeBoot(res.body);
         applyBoot(res.body);
+        // Not in applyBoot, which also takes last time's answer: only the server says who is signed in.
+        if (res.body.person) confirmRainPerson(res.body.person.id);
         return;
       }
       if (res.status === 401) {
@@ -761,6 +767,7 @@ export default function MonsoonApp() {
   }, [mode, keyOpen, userOpen, groupsOpen]);
   const shownContact =
     wide && mode === "contacts" && contacts.open !== null && !keyOpen && !userOpen && !groupsOpen ? targetKey(contacts.open) : null;
+  // "Make it Rain" puts itself at the top as it opens (RainView), which is before this runs.
   // A layout effect, so that an open to-do card's own scroll, which runs later, has the last word.
   useLayoutEffect(() => {
     const pane = paneScroller.current;
@@ -1192,7 +1199,7 @@ export default function MonsoonApp() {
     // Contacts tapped while a contact is open: back to the list, with its search and filters.
     if (m === "contacts" && here) setContacts((c) => withOpen(c, null));
     // To do tapped while a to-do is open as a card: back to the view.
-    if (m === "todo" && here) setTodos((t) => (t.card ? { ...t, card: null } : t));
+    if (m === "todo" && here) setTodos((t) => (t.card || t.rain ? { ...t, card: null, rain: false } : t));
     setMode(m);
   };
   const newContact = () => {
@@ -1350,8 +1357,8 @@ export default function MonsoonApp() {
   const pageWriting = pageWrites.size > 0;
   const headerBusy = busy || batchRunning || askBusy || profileBusy || pageWriting;
   // The switch between the Monsoon view and the list, in the phone's top row and the desktop header:
-  // on Contacts while no contact is open, and on To do while no to-do is open in the form (on the phone,
-  // nor as a card, which covers the top row; on the desktop the card stands under the dots). The header
+  // on Contacts while no contact is open, and on To do while neither the to-do form nor "Make it Rain" is open (on the phone,
+  // nor a card, which covers the top row; on the desktop the card stands under the dots). The header
   // stays over every page and the Ask list, which have no Monsoon view, so it drops the switch there.
   const viewSwitch =
     !estate?.available || (wide && pagesOpen)
@@ -1362,7 +1369,7 @@ export default function MonsoonApp() {
             done: 0,
             toggle: () => setContacts((c) => ({ ...c, view: c.view === "monsoon" ? "list" : "monsoon", query: "", importLabel: null })),
           }
-        : mode === "todo" && estate.todos && todos.estate === estate.key && todos.ready !== false && !todos.form && (wide || !todos.card)
+        : mode === "todo" && estate.todos && todos.estate === estate.key && todos.ready !== false && !todos.form && !todos.rain && (wide || !todos.card)
           ? {
               on: (todos.view ?? "monsoon") === "monsoon",
               done: (todos.view ?? "monsoon") === "monsoon" ? doneThisWeek(todos.done) : 0,
@@ -1577,6 +1584,7 @@ export default function MonsoonApp() {
         {mode === "todo" && estate ? (
           <TodoPanel
             estate={estate}
+            personId={personId}
             state={todos}
             onState={setTodos}
             onUnauthorized={() => setPhase("locked")}
@@ -1584,7 +1592,6 @@ export default function MonsoonApp() {
             onPrepare={prepare}
             reloadSignal={profileReload}
             focus={wide && todoFocus ? todoFocus : undefined}
-            monsoon
             inline={wide}
             onAsk={wide ? undefined : () => openAsk({ focus: true })}
           />
