@@ -38,6 +38,11 @@ describe("TodoMonsoon: on the phone", () => {
     swipeLeft();
     expect(p.onOpen).toHaveBeenCalledTimes(2);
   });
+
+  it("keeps the phone's classes in their order", () => {
+    show();
+    expect(document.querySelector("[data-swipe-area]")?.className).toBe("flex min-h-[55dvh] flex-1 flex-col");
+  });
 });
 
 describe("TodoMonsoon: direct, the desktop form", () => {

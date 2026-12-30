@@ -56,6 +56,16 @@ describe("DesktopHeader", () => {
     expect(tab("Contacts")).toHaveAttribute("aria-pressed", "false");
   });
 
+  it("keeps the view switch's place when there is no switch, so Add does not move", () => {
+    setup({ viewSwitch: null });
+    const slot = document.querySelector("[data-view-slot]") as HTMLElement;
+    expect(slot).toHaveClass("h-10", "w-10", "shrink-0");
+    expect(slot).toBeEmptyDOMElement();
+    cleanup();
+    setup({ viewSwitch: { on: true, toggle: vi.fn() } });
+    expect(document.querySelector("[data-view-slot]")).toContainElement(screen.getByRole("button", { name: "Monsoon view" }));
+  });
+
   it("no tab is pressed when mode is null", () => {
     setup({ mode: null });
     for (const name of ["To do", "Contacts"]) expect(tab(name)).toHaveAttribute("aria-pressed", "false");

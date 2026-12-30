@@ -358,7 +358,7 @@ describe("opening on To do, with the view switch and Add in the header", () => {
   const todo = (id: string, title: string) => ({ id, title, dueDate: null, firstDueDate: null, movedCount: 0, status: "open", outcome: null, closedAt: null, owner: null, mine: true, due: "undated", contact: null });
   const withTodos = () =>
     m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [todo("t1", "Send deck"), todo("t2", "Sort files")], done: [] } } as never);
-  const card = (title: string) => within(left()).queryByRole("article", { name: title });
+  const card = (title: string) => within(left()).queryByRole("region", { name: title });
   async function openCard(user: User, title = "Send deck") {
     await opened();
     await user.click(await within(left()).findByRole("button", { name: title }));
@@ -497,6 +497,40 @@ describe("opening on To do, with the view switch and Add in the header", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(card("Send deck")).toBeInTheDocument();
+  });
+
+  it("the To do tab, clicked while on To do, closes the open card", async () => {
+    const user = userEvent.setup();
+    withTodos();
+    await openCard(user);
+    await user.click(headerTab("To do"));
+    expect(card("Send deck")).not.toBeInTheDocument();
+    expect(dots()).toBeInTheDocument();
+  });
+
+  it("the Contacts tab, clicked with a contact open, goes back to the list", async () => {
+    const user = userEvent.setup();
+    const hit = { kind: "person", personId: "p1", orgId: "o1", name: "Jane Tan", title: "Partner", company: "Acme Capital", email: null, member: null, memberOf: null };
+    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [hit] } } as never);
+    m.loadProfile.mockReturnValue(new Promise(() => {}) as never);
+    await opened();
+    await user.click(headerTab("Contacts"));
+    await toList(user);
+    await user.click(await within(left()).findByRole("button", { name: /Jane Tan/ }));
+    expect(within(left()).queryByRole("textbox", { name: "Search contacts" })).not.toBeInTheDocument();
+    await user.click(headerTab("Contacts"));
+    expect(await within(left()).findByRole("textbox", { name: "Search contacts" })).toBeInTheDocument();
+  });
+
+  it("a capture in progress is still there after a visit to To do", async () => {
+    const user = userEvent.setup();
+    await opened();
+    await addFromHeader(user, "New contact");
+    await user.type(screen.getByLabelText("Name"), "Jane Tan");
+    await user.click(headerTab("To do"));
+    expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+    await addFromHeader(user, "New contact");
+    expect(screen.getByLabelText("Name")).toHaveValue("Jane Tan");
   });
 
   it("an Ask list on Contacts has no view switch", async () => {
@@ -705,7 +739,7 @@ describe("the left pane follows the conversation", () => {
   describe("a used to-do focus", () => {
     const row = (id: string, title: string) => ({ id, title, dueDate: null, firstDueDate: null, movedCount: 0, status: "open", outcome: null, closedAt: null, owner: null, mine: true, due: "undated", contact: null });
     const dots = () => within(left()).queryByRole("region", { name: "To do view" });
-    const card = () => screen.queryByRole("article", { name: "Send deck" });
+    const card = () => screen.queryByRole("region", { name: "Send deck" });
     const toDots = (user: ReturnType<typeof userEvent.setup>) => user.click(within(header()).getByRole("button", { name: "Monsoon view" }));
 
     /** Ask shows a to-do in the list; the user goes back to the dots and opens a card. */

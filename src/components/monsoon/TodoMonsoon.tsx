@@ -116,7 +116,7 @@ export default function TodoMonsoon({
   return (
     <div
       data-swipe-area
-      className={`flex flex-1 flex-col ${direct ? "" : "min-h-[55dvh]"}`}
+      className={direct ? "flex flex-1 flex-col" : "flex min-h-[55dvh] flex-1 flex-col"}
     >
       <section
         ref={boardRef}

@@ -146,6 +146,13 @@ describe("TodoCard: Help me do it", () => {
   });
 });
 
+describe("TodoCard: the phone's classes", () => {
+  it("keep their order", () => {
+    show();
+    expect(screen.getByRole("article", { name: TODO.title }).className).toBe("flex flex-1 flex-col gap-6 pt-6 ");
+  });
+});
+
 describe("TodoCard: inline, the desktop form", () => {
   it("sits in the page: no full-screen layer, no run bar", () => {
     show({ inline: true });

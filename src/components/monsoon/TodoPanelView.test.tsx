@@ -468,7 +468,8 @@ describe("the To do view on the desktop layout", () => {
   }
   const dots = () => screen.getByRole("region", { name: "To do view" });
   const dot = (title: string) => within(dots()).getByRole("button", { name: title });
-  const shown = (title: string) => expect(screen.getByRole("article", { name: title })).toBeInTheDocument();
+  const shown = (title: string) => expect(screen.getByRole("region", { name: title })).toBeInTheDocument();
+  const theCard = () => document.querySelector("[data-todo-card]") as HTMLElement;
 
   it("starts on the dots; a click puts the card under them, and the same dot closes it", async () => {
     const t = five();
@@ -554,6 +555,57 @@ describe("the To do view on the desktop layout", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("the Undo bar stands inside the open card, and there is only one", async () => {
+    const t = five();
+    const { user } = await show(t.all);
+    await user.click(dot("Chase the NDA"));
+    m.todoAction.mockResolvedValue(written({ ...t.late, status: "done" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    expect(theCard()).toContainElement(undo);
+    expect(theCard()).toContainElement(screen.getByRole("button", { name: "Add what happened" }));
+    expect(screen.getAllByRole("button", { name: "Undo" })).toHaveLength(1);
+    // With the card closed the bar moves to its place over the page.
+    await user.click(screen.getByRole("button", { name: "Back to To do" }));
+    expect(theCard()).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Undo" })).toHaveLength(1);
+  });
+
+  it("a card that opens or changes is scrolled into view", async () => {
+    const t = five();
+    const scrolled: [Element, unknown][] = [];
+    Element.prototype.scrollIntoView = function (this: Element, how?: unknown) {
+      scrolled.push([this, how]);
+    };
+    try {
+      const { user } = await show(t.all);
+      await user.click(dot("Chase the NDA"));
+      expect(scrolled).toEqual([[theCard(), { block: "nearest" }]]);
+      await user.click(screen.getByRole("button", { name: "Next to-do" }));
+      expect(scrolled).toHaveLength(2);
+      expect(scrolled[1]).toEqual([theCard(), { block: "nearest" }]);
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it("focus that was inside the card follows it to the next one", async () => {
+    const t = five();
+    const { user } = await show(t.all);
+    await user.click(dot("Chase the NDA"));
+    // Opened from a dot: focus stays on the dot.
+    expect(dot("Chase the NDA")).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Next to-do" }));
+    expect(screen.getByRole("region", { name: "Send the term sheet" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Previous to-do" }));
+    expect(screen.getByRole("region", { name: "Chase the NDA" })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
+    expect(screen.getByRole("region", { name: "Send the term sheet" })).toHaveFocus();
+    m.todoAction.mockResolvedValue(written({ ...t.week, status: "done" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.getByRole("region", { name: "Book a room" })).toHaveFocus();
+  });
+
   it("Done on the only open to-do closes the card and shows the empty words", async () => {
     const t = five();
     const { user } = await show([t.plain]);
@@ -562,7 +614,8 @@ describe("the To do view on the desktop layout", () => {
     await user.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.queryByRole("article")).toBeNull();
     expect(screen.getByText("Nothing to do yet. Add your first to-do.")).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "Undo" })).toBeInTheDocument();
+    expect(await screen.findAllByRole("button", { name: "Undo" })).toHaveLength(1);
+    expect(theCard()).toBeNull();
   });
 
   it("a failed write is said once, on the open card", async () => {

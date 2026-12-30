@@ -93,6 +93,17 @@ describe("TickSheet", () => {
     expect(onClose).toHaveBeenCalledWith({ outcome: false, next: null });
   });
 
+  it("an Escape already used elsewhere (a header menu) leaves the sheet open", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const menu = (e: KeyboardEvent) => e.preventDefault();
+    document.addEventListener("keydown", menu, true);
+    render(<TickSheet estate={ESTATE} todo={TODO} onClose={onClose} />);
+    await user.keyboard("{Escape}");
+    document.removeEventListener("keydown", menu, true);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("Skip, Escape and the backdrop post nothing", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();

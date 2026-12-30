@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import type { Todo } from "./api";
 import RunBar, { CloseButton } from "./RunBar";
 import { sentOutcome } from "./sendLinks";
@@ -83,6 +83,7 @@ export default function TodoCard({
   undo,
   children,
   inline = false,
+  takeFocus,
 }: {
   todo: Todo;
   /** Where this to-do stands among all the open ones, from 0. */
@@ -115,6 +116,8 @@ export default function TodoCard({
   children?: ReactNode;
   /** The card stands in the page, not over it. */
   inline?: boolean;
+  /** With `inline`: true when focus was in the card this one replaces. Read once, then cleared. */
+  takeFocus?: MutableRefObject<boolean>;
 }) {
   const [later, setLater] = useState(false);
   // The day in Later's date box, saved only by its own button: an iPhone fills an empty box with
@@ -122,6 +125,17 @@ export default function TodoCard({
   const [picked, setPicked] = useState("");
   const today = localToday();
   const layer = useRef<HTMLDivElement>(null);
+  const section = useRef<HTMLElement>(null);
+  // The card is keyed by its to-do, so this runs as it opens and as it changes: in the page it may be
+  // below the fold.
+  useEffect(() => {
+    if (!inline) return;
+    if (takeFocus?.current) {
+      takeFocus.current = false;
+      section.current?.focus({ preventScroll: true });
+    }
+    section.current?.scrollIntoView?.({ block: "nearest" });
+  }, [inline, takeFocus]);
   // The layer scrolls on its own (a very long to-do): a swipe down goes back only from its top.
   const swipe = useSwipe({ onLeft: onNext, onRight: onPrev, onDown: onBack, atTop: () => (layer.current?.scrollTop ?? 0) <= 0 });
   const overdue = bucketOf(todo.dueDate, today) === "overdue";
@@ -142,8 +156,9 @@ export default function TodoCard({
   const close = <CloseButton label="Back to To do" onClick={onBack} />;
   const body = (
     <article
-      aria-label={todo.title}
-      className={`flex flex-col ${inline ? "gap-4 pt-3" : "flex-1 gap-6 pt-6"} ${
+      // In the page the section around it carries the name.
+      aria-label={inline ? undefined : todo.title}
+      className={`${inline ? "flex flex-col gap-4 pt-3" : "flex flex-1 flex-col gap-6 pt-6"} ${
         from === "right" ? "motion-safe:animate-ms-in-right" : from === "left" ? "motion-safe:animate-ms-in-left" : ""
       }`}
     >
@@ -272,7 +287,7 @@ export default function TodoCard({
 
   if (inline) {
     return (
-      <section data-todo-card className={`${card} flex flex-col p-5`}>
+      <section ref={section} tabIndex={-1} aria-label={todo.title} data-todo-card className={`${card} flex flex-col p-5 outline-none`}>
         <div className="flex items-center justify-between">
           <div className="-ml-2 flex items-center gap-1">
             <StepButton label="Previous to-do" path="M15 6l-6 6 6 6" disabled={index === 0} onClick={onPrev} />

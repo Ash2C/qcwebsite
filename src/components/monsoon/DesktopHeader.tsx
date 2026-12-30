@@ -160,7 +160,10 @@ export default function DesktopHeader({
           </button>
         ))}
       </div>
-      {viewSwitch ? <ViewSwitch on={viewSwitch.on} onToggle={viewSwitch.toggle} size="h-10 w-10" /> : null}
+      {/* The switch's place is kept without it, so Add does not move. */}
+      <div data-view-slot className="h-10 w-10 shrink-0">
+        {viewSwitch ? <ViewSwitch on={viewSwitch.on} onToggle={viewSwitch.toggle} size="h-10 w-10" /> : null}
+      </div>
       <AddButton {...add} />
       <div className="flex-1" />
       {estates.length > 1 && (

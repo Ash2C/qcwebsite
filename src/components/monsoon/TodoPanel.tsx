@@ -184,6 +184,8 @@ export default function TodoPanel({
   // What the arrow keys and Escape do, set below while such a card is on screen.
   const keysRef = useRef<((e: KeyboardEvent) => void) | null>(null);
   keysRef.current = null;
+  // The card in the page is keyed by its to-do: focus inside it would be lost with it, so the next takes it.
+  const takeFocusRef = useRef(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => keysRef.current?.(e);
     document.addEventListener("keydown", onKey);
@@ -452,6 +454,7 @@ export default function TodoPanel({
   const showCard = (id: string | null, from: "left" | "right" | null) => {
     // Nothing slides on the desktop: the card and the dots stay where they are.
     setSlide(inline ? null : from);
+    takeFocusRef.current = inline && id !== null && !!document.activeElement?.closest("[data-todo-card]");
     change(estate.key, () => ({ card: id }));
   };
   /** The card that takes this one's place once it is acted on: the next, else the one before, else the view. */
@@ -516,7 +519,8 @@ export default function TodoPanel({
   ) : null;
   const bars = (
     <>
-      {undoBar(false)}
+      {/* The desktop's open card holds the bar itself; it floats only when no card is open. */}
+      {under && cardTodo ? null : undoBar(false)}
       {tickSheet}
     </>
   );
@@ -559,8 +563,9 @@ export default function TodoPanel({
         run={run}
         from={slide}
         notices={messages}
-        // In the page, Undo and the sheet stand in their usual places and Ask has its own.
-        undo={inline ? undefined : undoBar(true)}
+        undo={undoBar(true)}
+        takeFocus={takeFocusRef}
+        // In the page, the sheet stands in its usual place and Ask has its own.
         onAsk={inline ? undefined : onAsk}
         disabled={askBusy}
         help={{ estateKey: estate.key, mailbox: estate.mailbox, onProblem: setProblem, onUnauthorized: () => unauthorizedRef.current() }}

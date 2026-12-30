@@ -1324,14 +1324,7 @@ export default function MonsoonApp() {
   const desktopHeader = wide ? (
     <DesktopHeader
       mode={pagesOpen || mode === "capture" ? null : mode}
-      onMode={(m: Mode) => {
-        setKeyOpen(false);
-        setUserOpen(false);
-        setGroupsOpen(false);
-        // Contacts chosen while a contact is open: back to the list, with its search and filters.
-        if (m === "contacts" && mode === "contacts") setContacts((c) => withOpen(c, null));
-        setMode(m);
-      }}
+      onMode={goTo}
       modeDisabled={() => pageWriting || reading || saving || tidying || batchRunning || profileBusy || askBusy}
       viewSwitch={viewSwitch && { on: viewSwitch.on, toggle: viewSwitch.toggle }}
       // Add waits as the phone's does, and for any page's own write. With to-dos it asks which.
