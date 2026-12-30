@@ -2,12 +2,13 @@
  * The switch between the Monsoon view and the list, in the phone's top row and the desktop header.
  * `size` is its size classes, which differ between the two.
  */
-export default function ViewSwitch({ on, onToggle, size }: { on: boolean; onToggle(): void; size: string }) {
+export default function ViewSwitch({ on, onToggle, size, title }: { on: boolean; onToggle(): void; size: string; title?: string }) {
   return (
     <button
       type="button"
       aria-label="Monsoon view"
       aria-pressed={on}
+      title={title}
       onClick={onToggle}
       className={`flex ${size} items-center justify-center rounded-full ${on ? "text-ms-blue dark:text-ms-marigold" : "text-neutral-500 dark:text-neutral-400"}`}
     >

@@ -110,7 +110,7 @@ export default function TodoCard({
   onAsk?(): void;
   /** What the last write said (a failure, a notice), shown at the top of the card. */
   notices?: ReactNode;
-  /** The Undo bar for the card just acted on, shown just above Done and Later. */
+  /** The Undo bar for the card just acted on: just above Done and Later, or with `inline` at the card's foot. */
   undo?: ReactNode;
   /** What stands over the card: the what-happened sheet. */
   children?: ReactNode;
@@ -136,6 +136,13 @@ export default function TodoCard({
     }
     section.current?.scrollIntoView?.({ block: "nearest" });
   }, [inline, takeFocus]);
+  // In the page the Undo bar arrives at the card's foot after the write: bring it on screen too.
+  const hasUndo = !!undo;
+  const hadUndo = useRef(hasUndo);
+  useEffect(() => {
+    if (inline && hasUndo && !hadUndo.current) section.current?.scrollIntoView?.({ block: "nearest" });
+    hadUndo.current = hasUndo;
+  }, [inline, hasUndo]);
   // The layer scrolls on its own (a very long to-do): a swipe down goes back only from its top.
   const swipe = useSwipe({ onLeft: onNext, onRight: onPrev, onDown: onBack, atTop: () => (layer.current?.scrollTop ?? 0) <= 0 });
   const overdue = bucketOf(todo.dueDate, today) === "overdue";
@@ -189,7 +196,7 @@ export default function TodoCard({
       />
 
       <div className="mt-auto flex flex-col gap-3">
-        {undo}
+        {inline ? null : undo}
         {later ? (
           <div role="group" aria-label="Later" className="flex flex-col gap-2">
             <div className="flex gap-2">
@@ -281,6 +288,8 @@ export default function TodoCard({
             </button>
           ) : null}
         </div>
+        {/* In the page it comes last, so Done and Later do not move under the pointer when it appears. */}
+        {inline ? undo : null}
       </div>
     </article>
   );

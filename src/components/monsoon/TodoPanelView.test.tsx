@@ -420,6 +420,8 @@ describe("to-dos as cards", () => {
     const bar = (await screen.findByRole("button", { name: "Undo" })).parentElement as HTMLElement;
     expect(bar.className).not.toContain("fixed");
     expect(container.querySelector("[data-full-bleed]")).toContainElement(bar);
+    // Above Done and Later, where the thumb finds it.
+    expect(bar.compareDocumentPosition(screen.getByRole("button", { name: "Done" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("a left swipe anywhere on the page opens the first to-do, but not one that starts on what stands over the page", async () => {

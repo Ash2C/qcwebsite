@@ -177,6 +177,39 @@ describe("TodoCard: inline, the desktop form", () => {
     expect(last.onPrev).toHaveBeenCalledTimes(1);
   });
 
+  it("puts the Undo bar last, under Edit, so Done does not move when it appears", () => {
+    const props = { todo: TODO, index: 0, total: 3, run: { index: 0, count: 3 }, from: null, inline: true, onDone: vi.fn(), onLater: vi.fn(), onNext: vi.fn(), onPrev: vi.fn(), onBack: vi.fn(), onEdit: vi.fn() };
+    const { rerender, container } = render(<TodoCard {...props} />);
+    const before = () => {
+      const all = [...container.querySelectorAll("*")];
+      return all.indexOf(screen.getByRole("button", { name: "Done" }));
+    };
+    const at = before();
+    rerender(<TodoCard {...props} undo={<button type="button">Undo</button>} />);
+    const undo = screen.getByRole("button", { name: "Undo" });
+    expect(screen.getByRole("button", { name: "Edit" }).compareDocumentPosition(undo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(before()).toBe(at);
+  });
+
+  it("scrolls into view again when the Undo bar arrives", () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      const props = { todo: TODO, index: 0, total: 3, run: { index: 0, count: 3 }, from: null, inline: true, onDone: vi.fn(), onLater: vi.fn(), onNext: vi.fn(), onPrev: vi.fn(), onBack: vi.fn(), onEdit: vi.fn() };
+      const { rerender } = render(<TodoCard {...props} />);
+      expect(scroll).toHaveBeenCalledTimes(1);
+      rerender(<TodoCard {...props} undo={<span>Undo</span>} />);
+      expect(scroll).toHaveBeenCalledTimes(2);
+      expect(scroll).toHaveBeenLastCalledWith({ block: "nearest" });
+      // Still there, or gone again: no further scroll.
+      rerender(<TodoCard {...props} undo={<span>Undo</span>} />);
+      rerender(<TodoCard {...props} />);
+      expect(scroll).toHaveBeenCalledTimes(2);
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
   it("has no Ask button, though Ask is offered to it", () => {
     show({ inline: true, onAsk: vi.fn() });
     expect(screen.queryByRole("button", { name: "Ask Monsoon" })).not.toBeInTheDocument();
