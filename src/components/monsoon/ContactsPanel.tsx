@@ -181,6 +181,8 @@ export default function ContactsPanel({
   onOpenAsk,
   askDisabled,
   onClosed,
+  onLeaveList,
+  backLabel,
 }: {
   estate: EstateInfo;
   state: ContactsState;
@@ -207,6 +209,10 @@ export default function ContactsPanel({
   fullBleed?: boolean;
   /** Called when the open contact is closed (the cross, a swipe down or back). */
   onClosed?: () => void;
+  /** Called as a contact is opened from the list or the Monsoon view, while that is still on screen. */
+  onLeaveList?: () => void;
+  /** The open contact's back link, when closing goes somewhere other than the list. */
+  backLabel?: string;
   /** Opens Ask from the full-screen contact, which has no bottom bar. */
   onOpenAsk?: () => void;
   askDisabled?: boolean;
@@ -399,12 +405,14 @@ export default function ContactsPanel({
         key={targetKey(open)}
         step={at >= 0 ? { prev: stepTo(at - 1), next: stepTo(at + 1) } : undefined}
         fullBleed={fullBleed}
+        columns={!fullBleed}
         onAsk={fullBleed ? onOpenAsk : undefined}
         askDisabled={askDisabled}
         run={at >= 0 ? { index: at, count: stops.length } : undefined}
         estate={estate}
         target={open}
         onBack={goBack}
+        backLabel={backLabel}
         onOpen={(target) => onChange((s) => withOpen(s, target))}
         onUnauthorized={onUnauthorized}
         onLoadFailed={() => onChange((s) => (s.autoResearch ? { ...s, autoResearch: false } : s))}
@@ -442,7 +450,10 @@ export default function ContactsPanel({
         <AskList
           title={askList.title}
           contacts={askList.contacts}
-          onOpen={(target) => onChange((s) => withOpen(s, target))}
+          onOpen={(target) => {
+            onLeaveList?.();
+            onChange((s) => withOpen(s, target));
+          }}
           onAddTodo={onAddTodo}
           onClose={() => onChange((s) => ({ ...s, askList: null }))}
         />
@@ -636,6 +647,7 @@ export default function ContactsPanel({
             arrived.current = "opened";
             cameFrom.current = "right";
             stageStops.current = stage;
+            onLeaveList?.();
             onChange((s) => withOpen(s, target));
           }}
           onShowStage={(key) => onChange((s) => ({ ...s, view: "list", stage: key }))}
@@ -713,6 +725,7 @@ export default function ContactsPanel({
                     onClick={() => {
                       // Where the list was, so going back to it lands on the same rows.
                       listScroll.current = typeof window === "undefined" ? 0 : window.scrollY;
+                      onLeaveList?.();
                       onChange((s) => withOpen(s, target));
                     }}
                     className={`${rowClass} active:bg-neutral-100 dark:active:bg-white/10`}

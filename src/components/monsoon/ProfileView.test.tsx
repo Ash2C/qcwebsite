@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import ProfileView, { phoneSegments } from "./ProfileView";
@@ -64,6 +64,19 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("ProfileView", () => {
+  it("the back link reads Contacts, or the label it is given", async () => {
+    m.loadProfile.mockResolvedValue(profile());
+    view();
+    await flush();
+    expect(screen.getByRole("button", { name: "‹ Contacts" })).toBeInTheDocument();
+    cleanup();
+    const handlers = view({ backLabel: "‹ To do" });
+    await flush();
+    expect(screen.queryByRole("button", { name: "‹ Contacts" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "‹ To do" }));
+    expect(handlers.onBack).toHaveBeenCalledTimes(1);
+  });
+
   it("the type, stage and priority bubbles each open their chooser under the name, one at a time", async () => {
     m.loadProfile.mockResolvedValue(profile({ member: MEMBER, memberOf: "self" }));
     const roles = [{ key: "lp_prospect", label: "LP prospect" }, { key: "introducer", label: "Introducer" }];
@@ -952,5 +965,89 @@ describe("ProfileView: the Email button and Gmail", () => {
     );
     // The address in the details card still opens the phone's own mail app.
     expect(screen.getByRole("link", { name: "jane+lp@acme.com" })).toHaveAttribute("href", "mailto:jane%2Blp@acme.com");
+  });
+});
+
+describe("ProfileView: two columns on a wide window", () => {
+  const LINES = Array.from({ length: 5 }, (_, i) => ({ at: NOON_13, kind: "note", summary: `Line ${i + 1}`, by: null }));
+  const FULL = {
+    kind: "company", personId: null, name: "Acme Capital", title: null, company: null,
+    member: MEMBER, memberOf: "self", timeline: LINES, timelineTotal: 5,
+    people: [{ personId: "p2", name: "Ravi Patel", title: "Analyst" }],
+  };
+  const acts = () => <button type="button">Add note</button>;
+  const main = () => document.querySelector<HTMLElement>("[data-profile-main]")!;
+  const side = () => document.querySelector<HTMLElement>("[data-profile-side]")!;
+  const headings = ["Acme Capital", "To do", "Timeline", "Notes", "People"];
+
+  it("the timeline is on the right, everything else on the left, each once", async () => {
+    m.loadProfile.mockResolvedValue(profile(FULL));
+    view({ columns: true, actions: acts });
+    await flush();
+    expect(document.querySelectorAll("[data-columns]")).toHaveLength(1);
+    expect(document.querySelector("[data-columns]")).toContainElement(screen.getByRole("button", { name: "‹ Contacts" }));
+    for (const name of headings) expect(screen.getAllByRole("heading", { name })).toHaveLength(1);
+    expect(side()).toContainElement(screen.getByRole("heading", { name: "Timeline" }));
+    for (const name of headings.filter((h) => h !== "Timeline")) expect(main()).toContainElement(screen.getByRole("heading", { name }));
+    expect(main()).toContainElement(screen.getByRole("button", { name: "Add note" }));
+    expect(main()).toContainElement(screen.getByRole("link", { name: "Call" }));
+    expect(main()).toContainElement(screen.getByRole("link", { name: "jane@acme.com" }));
+    expect(main()).not.toContainElement(side());
+    expect(side()).toHaveClass("xl:sticky", "xl:overflow-y-auto");
+  });
+
+  it("the timeline column can be reached from the keyboard", async () => {
+    m.loadProfile.mockResolvedValue(profile(FULL));
+    view({ columns: true });
+    await flush();
+    expect(screen.getByRole("region", { name: "Timeline" })).toBe(side());
+    expect(side()).toHaveAttribute("tabindex", "0");
+    // The brand's accent in place of the site's cyan focus outline.
+    expect(side()).toHaveClass("focus-visible:outline-ms-blue", "dark:focus-visible:outline-ms-marigold");
+  });
+
+  it("Show all still expands the timeline in the right column", async () => {
+    m.loadProfile.mockResolvedValue(profile(FULL));
+    view({ columns: true });
+    await flush();
+    expect(within(side()).getAllByRole("listitem")).toHaveLength(3);
+    fireEvent.click(within(side()).getByRole("button", { name: "Show all 5" }));
+    expect(within(side()).getAllByRole("listitem")).toHaveLength(5);
+  });
+
+  it("below xl the timeline is ordered between the actions and the details", async () => {
+    m.loadProfile.mockResolvedValue(profile(FULL));
+    view({ columns: true, actions: acts });
+    await flush();
+    // Both columns dissolve into the one column, where the order puts the details after the timeline.
+    expect(main()).toHaveClass("contents", "xl:flex");
+    expect(side()).toHaveClass("order-1", "xl:order-none");
+    const rest = screen.getByRole("heading", { name: "Notes" }).closest("section")!.parentElement!;
+    expect(rest.parentElement).toBe(main());
+    expect(rest).toHaveClass("order-2", "xl:order-none", "empty:hidden");
+    expect(rest).not.toContainElement(screen.getByRole("button", { name: "Add note" }));
+  });
+
+  it("the loading and failed states are one column", async () => {
+    m.loadProfile.mockReturnValue(new Promise(() => {}) as never);
+    view({ columns: true });
+    await flush();
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
+    expect(document.querySelector("[data-profile-side], [data-columns]")).toBeNull();
+    cleanup();
+    m.loadProfile.mockResolvedValue({ status: 500, body: {} } as never);
+    view({ columns: true });
+    await flush();
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(document.querySelector("[data-profile-side], [data-columns]")).toBeNull();
+  });
+
+  it("the phone's full-screen contact has no columns", async () => {
+    m.loadProfile.mockResolvedValue(profile(FULL));
+    view({ columns: true, fullBleed: true });
+    await flush();
+    expect(screen.getByRole("heading", { name: "Acme Capital" })).toBeInTheDocument();
+    expect(document.querySelector("[data-columns], [data-profile-main], [data-profile-side]")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Timeline" })).toBeNull();
   });
 });

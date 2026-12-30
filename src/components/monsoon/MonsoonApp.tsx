@@ -11,7 +11,7 @@ import type { ImportJob, ImportJobChange } from "./ImportPanel";
 import MonsoonLoader from "./MonsoonLoader";
 import MonsoonLogo from "./MonsoonLogo";
 import ThemeSwitch from "./ThemeSwitch";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CardFields, CardKind } from "@/lib/monsoon/extract";
 import type { CardMatch } from "@/lib/monsoon/match";
 import type { CaptureResult } from "@/lib/monsoon/capture";
@@ -400,8 +400,8 @@ export default function MonsoonApp() {
   // Counts every focus, also across clears: the To do panel tells a new one from a handled one by it.
   const focusCount = useRef(0);
   // The latest of everything applyView reads: it runs from inside a send that began on an older render.
-  const paneRef = useRef({ wide, estateKey: estate?.key, mode, contacts, todos, keyOpen, userOpen });
-  paneRef.current = { wide, estateKey: estate?.key, mode, contacts, todos, keyOpen, userOpen };
+  const paneRef = useRef({ wide, estateKey: estate?.key, mode, contacts, todos, keyOpen, userOpen, groupsOpen });
+  paneRef.current = { wide, estateKey: estate?.key, mode, contacts, todos, keyOpen, userOpen, groupsOpen };
   // A highlight is shown once: it goes when the user leaves the To do tab (or opens a page over it),
   // so coming back later shows the plain list and scrolls nowhere.
   useEffect(() => {
@@ -438,6 +438,7 @@ export default function MonsoonApp() {
       setContacts((c) => ({ ...withOpen(c, null), askList: { title: view.title, contacts: view.contacts } }));
       setMode("contacts");
     } else if (view.kind === "contact") {
+      rememberPlace(now.mode, now.contacts.open !== null, now.keyOpen || now.userOpen || now.groupsOpen);
       setContacts((c) => withOpen(c, refTarget(view.ref)));
       setMode("contacts");
     } else {
@@ -726,12 +727,48 @@ export default function MonsoonApp() {
   // Opens a profile (from a chip in an answer, a To do row, the batch review, the match line or the
   // save line): Contacts with that profile open behind Ask, whose window is minimised so the profile
   // can be read. The conversation stays as it is.
-  // On the phone a contact opened from another tab (a to-do card, the capture screen) takes the
-  // whole screen; closing it goes back to that tab.
+  // A contact opened from another tab (a to-do card, the capture screen) goes back to that tab when
+  // closed.
   const [contactFrom, setContactFrom] = useState<"capture" | Mode | null>(null);
+  // It is forgotten once that contact is no longer there to close: on the desktop it can also be left
+  // by Add, an Ask list or a change of CRM, and the next contact opened from the list goes back there.
+  useEffect(() => {
+    if (mode !== "contacts" || contacts.open === null) setContactFrom(null);
+  }, [mode, contacts.open]);
+  // The desktop's left pane scrolls in one box that stays across screens (there is none on the phone):
+  // a contact shows from its top, and Back gives the screen it was opened from its place again.
+  const paneScroller = useRef<HTMLDivElement>(null);
+  const paneFrom = useRef(0);
+  const listFrom = useRef<number | null>(null);
+  // What Back has just asked for, applied once that screen is rendered.
+  const paneRestore = useRef<number | null>(null);
+  const paneTop = () => paneScroller.current?.scrollTop ?? 0;
+  /**
+   * Notes where a contact is opened from: another screen (which Back returns to) or the Contacts
+   * list, and where either stood. Under a page that is not known.
+   */
+  function rememberPlace(from: "capture" | Mode, contactOpen: boolean, covered: boolean) {
+    if (from !== "contacts") {
+      setContactFrom(from);
+      paneFrom.current = covered ? 0 : paneTop();
+    } else if (!contactOpen && !covered) listFrom.current = paneTop();
+  }
+  // The list's place is forgotten once Contacts is left by a tab or a page is opened over it.
+  useEffect(() => {
+    if (mode !== "contacts" || keyOpen || userOpen || groupsOpen) listFrom.current = null;
+  }, [mode, keyOpen, userOpen, groupsOpen]);
+  const shownContact =
+    wide && mode === "contacts" && contacts.open !== null && !keyOpen && !userOpen && !groupsOpen ? targetKey(contacts.open) : null;
+  // A layout effect, so that an open to-do card's own scroll, which runs later, has the last word.
+  useLayoutEffect(() => {
+    const pane = paneScroller.current;
+    if (pane && shownContact !== null) pane.scrollTop = 0;
+    else if (pane && paneRestore.current !== null) pane.scrollTop = paneRestore.current;
+    paneRestore.current = null;
+  }, [shownContact, mode]);
   function openContact(target: ContactTarget) {
     if (askBusy || profileBusy) return;
-    if (!wide && mode !== "contacts") setContactFrom(mode);
+    rememberPlace(mode, contacts.open !== null, keyOpen || userOpen || groupsOpen);
     setContacts((c) => withOpen(c, target));
     setKeyOpen(false);
     setUserOpen(false);
@@ -743,6 +780,8 @@ export default function MonsoonApp() {
   // window is minimised (not expanded over it, which would withdraw the request).
   function openAndResearch(personId: string) {
     if (askBusy || profileBusy) return;
+    // Desktop only: on the phone, closing a researched contact goes to the list, as it did.
+    if (wide) rememberPlace(mode, contacts.open !== null, keyOpen || userOpen || groupsOpen);
     setContacts((c) => withOpenResearch(c, personId));
     setKeyOpen(false);
     setUserOpen(false);
@@ -1335,6 +1374,7 @@ export default function MonsoonApp() {
           ...(estate?.todos ? [{ label: "New to-do", disabled: tabLocked, onSelect: newTodo }] : []),
         ],
       }}
+      doneWeek={viewSwitch?.done ?? 0}
       estates={estates}
       estateKey={estateKey}
       onEstate={(key) => {
@@ -1370,13 +1410,14 @@ export default function MonsoonApp() {
   // The phone: with a page of their own to open, the light / dark switch and the Claude chip are on it.
   const tucked = !!personName && !!estate?.available;
   const claudeProblem = claude === "missing" || claude === "key_rejected" || claude === "no_credit";
+  // An open contact lays itself out in two columns from xl, so it gets a wider column there.
   const mainClass = wide
-    ? "mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 px-4 pb-6 pt-6"
+    ? `mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 px-4 pb-6 pt-6${shownContact !== null ? " xl:max-w-5xl" : ""}`
     : `mx-auto flex min-h-dvh max-w-md flex-col gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] ${roomForAsk}`;
   const frame = (main: React.ReactNode) =>
     wide ? (
       <AskPageContext.Provider value={{ askBusy, above: footprint, reportBusy }}>
-        <DesktopShell header={desktopHeader} ask={paned ? <AskPane looking={lookingLine(prepared ?? viewing)}>{askPanel}</AskPane> : null}>
+        <DesktopShell scrollerRef={paneScroller} header={desktopHeader} ask={paned ? <AskPane looking={lookingLine(prepared ?? viewing)}>{askPanel}</AskPane> : null}>
           {main}
         </DesktopShell>
       </AskPageContext.Provider>
@@ -1546,11 +1587,20 @@ export default function MonsoonApp() {
             searchOnDemand={!wide}
             viewSwitchOutside
             fullBleed={!wide}
+            onLeaveList={() => {
+              listFrom.current = paneTop();
+            }}
             onClosed={() => {
+              // Back: the screen returned to gets its place again. The phone has no pane to place, and a
+              // position kept there would fire later on the wide layout.
+              paneRestore.current = !wide ? null : contactFrom ? paneFrom.current : listFrom.current;
+              listFrom.current = null;
               if (!contactFrom) return;
               setContactFrom(null);
               setMode(contactFrom);
             }}
+            // The phone closes with a cross; the desktop's back link says where it goes.
+            backLabel={!wide ? undefined : contactFrom === "todo" ? "‹ To do" : contactFrom === "capture" ? "‹ Back" : undefined}
             onOpenAsk={bleed ? () => openAsk(voice.phone === false ? { focus: true } : undefined) : undefined}
             askDisabled={askBlocked}
             onAddTodo={wide && estate.todos ? addTodoFor : undefined}
