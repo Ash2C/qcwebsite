@@ -996,6 +996,14 @@ describe("ProfileView: two columns on a wide window", () => {
     expect(side()).toHaveClass("xl:sticky", "xl:overflow-y-auto");
   });
 
+  it("the timeline column can be reached from the keyboard", async () => {
+    m.loadProfile.mockResolvedValue(profile(FULL));
+    view({ columns: true });
+    await flush();
+    expect(screen.getByRole("region", { name: "Timeline" })).toBe(side());
+    expect(side()).toHaveAttribute("tabindex", "0");
+  });
+
   it("Show all still expands the timeline in the right column", async () => {
     m.loadProfile.mockResolvedValue(profile(FULL));
     view({ columns: true });
@@ -1038,5 +1046,6 @@ describe("ProfileView: two columns on a wide window", () => {
     await flush();
     expect(screen.getByRole("heading", { name: "Acme Capital" })).toBeInTheDocument();
     expect(document.querySelector("[data-columns], [data-profile-main], [data-profile-side]")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Timeline" })).toBeNull();
   });
 });

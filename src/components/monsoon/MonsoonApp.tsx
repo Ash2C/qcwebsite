@@ -11,7 +11,7 @@ import type { ImportJob, ImportJobChange } from "./ImportPanel";
 import MonsoonLoader from "./MonsoonLoader";
 import MonsoonLogo from "./MonsoonLogo";
 import ThemeSwitch from "./ThemeSwitch";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CardFields, CardKind } from "@/lib/monsoon/extract";
 import type { CardMatch } from "@/lib/monsoon/match";
 import type { CaptureResult } from "@/lib/monsoon/capture";
@@ -438,6 +438,7 @@ export default function MonsoonApp() {
       setContacts((c) => ({ ...withOpen(c, null), askList: { title: view.title, contacts: view.contacts } }));
       setMode("contacts");
     } else if (view.kind === "contact") {
+      if (now.mode !== "contacts") recordOrigin(now.mode, now.keyOpen || now.userOpen);
       setContacts((c) => withOpen(c, refTarget(view.ref)));
       setMode("contacts");
     } else {
@@ -734,9 +735,28 @@ export default function MonsoonApp() {
   useEffect(() => {
     if (mode !== "contacts" || contacts.open === null) setContactFrom(null);
   }, [mode, contacts.open]);
+  // The desktop's left pane scrolls in one box that stays across screens (there is none on the phone):
+  // a contact shows from its top, and Back gives the screen it was opened from its place again.
+  const paneScroller = useRef<HTMLDivElement>(null);
+  const paneFrom = useRef(0);
+  const paneRestore = useRef(false);
+  /** Notes the screen a contact is opened from, and where it stood; under a page, that is not known. */
+  function recordOrigin(from: "capture" | Mode, covered: boolean) {
+    setContactFrom(from);
+    paneFrom.current = covered ? 0 : (paneScroller.current?.scrollTop ?? 0);
+  }
+  const shownContact =
+    wide && mode === "contacts" && contacts.open !== null && !keyOpen && !userOpen && !groupsOpen ? targetKey(contacts.open) : null;
+  // A layout effect, so that an open to-do card's own scroll, which runs later, has the last word.
+  useLayoutEffect(() => {
+    const pane = paneScroller.current;
+    if (pane && shownContact !== null) pane.scrollTop = 0;
+    else if (pane && paneRestore.current) pane.scrollTop = paneFrom.current;
+    paneRestore.current = false;
+  }, [shownContact, mode]);
   function openContact(target: ContactTarget) {
     if (askBusy || profileBusy) return;
-    if (mode !== "contacts") setContactFrom(mode);
+    if (mode !== "contacts") recordOrigin(mode, keyOpen || userOpen);
     setContacts((c) => withOpen(c, target));
     setKeyOpen(false);
     setUserOpen(false);
@@ -748,6 +768,8 @@ export default function MonsoonApp() {
   // window is minimised (not expanded over it, which would withdraw the request).
   function openAndResearch(personId: string) {
     if (askBusy || profileBusy) return;
+    // Desktop only: on the phone, closing a researched contact goes to the list, as it did.
+    if (wide && mode !== "contacts") recordOrigin(mode, keyOpen || userOpen);
     setContacts((c) => withOpenResearch(c, personId));
     setKeyOpen(false);
     setUserOpen(false);
@@ -1377,14 +1399,13 @@ export default function MonsoonApp() {
   const tucked = !!personName && !!estate?.available;
   const claudeProblem = claude === "missing" || claude === "key_rejected" || claude === "no_credit";
   // An open contact lays itself out in two columns from xl, so it gets a wider column there.
-  const contactShowing = mode === "contacts" && contacts.open !== null && !pagesOpen;
   const mainClass = wide
-    ? `mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 px-4 pb-6 pt-6${contactShowing ? " xl:max-w-5xl" : ""}`
+    ? `mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 px-4 pb-6 pt-6${shownContact !== null ? " xl:max-w-5xl" : ""}`
     : `mx-auto flex min-h-dvh max-w-md flex-col gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] ${roomForAsk}`;
   const frame = (main: React.ReactNode) =>
     wide ? (
       <AskPageContext.Provider value={{ askBusy, above: footprint, reportBusy }}>
-        <DesktopShell header={desktopHeader} ask={paned ? <AskPane looking={lookingLine(prepared ?? viewing)}>{askPanel}</AskPane> : null}>
+        <DesktopShell scrollerRef={paneScroller} header={desktopHeader} ask={paned ? <AskPane looking={lookingLine(prepared ?? viewing)}>{askPanel}</AskPane> : null}>
           {main}
         </DesktopShell>
       </AskPageContext.Provider>
@@ -1557,6 +1578,7 @@ export default function MonsoonApp() {
             onClosed={() => {
               if (!contactFrom) return;
               setContactFrom(null);
+              paneRestore.current = true;
               setMode(contactFrom);
             }}
             // The phone closes with a cross; the desktop's back link says where it goes.

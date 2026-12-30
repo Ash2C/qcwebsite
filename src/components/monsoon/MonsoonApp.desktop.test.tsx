@@ -1073,4 +1073,122 @@ describe("closing a contact goes back to where it was opened from", () => {
     await waitFor(() => expect(m.loadUserPage).toHaveBeenCalled());
     narrow();
   });
+
+  // The left pane scrolls in one box that stays across screens; jsdom lays nothing out, so its
+  // scrollTop is a plain number here.
+  const scroller = () => left().firstElementChild as HTMLDivElement;
+  const scrolledTo = (top: number) => Object.defineProperty(scroller(), "scrollTop", { value: top, writable: true, configurable: true });
+  const JANE_VIEW = { kind: "contact", note: "Opened Jane Tan", label: "Jane Tan", ref: { memberId: "m1", personId: "p1", name: "Jane Tan", company: "Acme Capital", kind: "person" } };
+  const askShows = (extra: object) => m.askCrm.mockResolvedValue({ status: 200, body: { answer: "Here.", refs: [], proposals: [], ...extra } } as never);
+
+  it("an Ask contact view shown from To do closes back to To do", async () => {
+    const user = userEvent.setup();
+    profiles();
+    askShows({ view: JANE_VIEW });
+    await opened();
+    await user.type(askBox(), "Show Jane{Enter}");
+    // The back link is drawn again once the profile has loaded, so wait for the name first.
+    await within(left()).findByRole("heading", { name: "Jane Tan" });
+    await user.click(await back("‹ To do"));
+    expect(within(screen.getByRole("group", { name: "Mode" })).getByRole("button", { name: "To do" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("Run research from Ask on To do closes back to To do", async () => {
+    const user = userEvent.setup();
+    profiles();
+    askShows({ research: { personId: "p1", name: "Jane Tan", company: "Acme Capital" } });
+    m.researchContact.mockReturnValue(new Promise(() => {}) as never);
+    await opened();
+    await user.type(askBox(), "Research Jane{Enter}");
+    await user.click(await within(pane()).findByRole("button", { name: "Run research" }));
+    expect(await back("‹ To do")).toBeInTheDocument();
+  });
+
+  it("a contact left through New to-do leaves no origin for the next one", async () => {
+    const user = userEvent.setup();
+    profiles();
+    refAnswer();
+    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [HIT] } } as never);
+    render(<MonsoonApp />);
+    await ready();
+    await user.type(askBox(), "Who is Jane?{Enter}");
+    await user.click(await within(pane()).findByRole("button", { name: /Jane Tan/ }));
+    expect(await back("‹ Back")).toBeInTheDocument();
+    // The profile has a header element of its own, so Add is found on the whole screen.
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("menuitem", { name: "New to-do" }));
+    const tab = () => within(screen.getByRole("group", { name: "Mode" })).getByRole("button", { name: "Contacts" });
+    // The contact is still open behind: the first tap shows it, the second goes to the list.
+    await user.click(tab());
+    await user.click(tab());
+    await toList(user);
+    await user.click(await within(left()).findByRole("button", { name: /Jane Tan/ }));
+    expect(await back("‹ Contacts")).toBeInTheDocument();
+  });
+
+  it("both of the desktop's scrollers have a thin scrollbar that is dark in the dark theme", async () => {
+    const user = userEvent.setup();
+    await fromTodoCard(user);
+    for (const el of [scroller(), left().querySelector("[data-profile-side]")]) {
+      expect(el).toHaveClass("[scrollbar-width:thin]", "dark:[color-scheme:dark]");
+    }
+  });
+
+  it("a contact opened from far down To do shows from the top, and Back returns to the same place", async () => {
+    const user = userEvent.setup();
+    m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [ROW], done: [] } } as never);
+    profiles();
+    await opened();
+    await user.click(await within(left()).findByRole("button", { name: "Send deck" }));
+    scrolledTo(640);
+    await user.click(within(card()!).getByRole("button", { name: /Jane Tan/ }));
+    await within(left()).findByRole("heading", { name: "Jane Tan" });
+    expect(scroller().scrollTop).toBe(0);
+    scroller().scrollTop = 90;
+    // With the card's own scroll silent, the remembered place is what stands.
+    await user.click(await back("‹ To do"));
+    expect(scroller().scrollTop).toBe(640);
+  });
+
+  it("back on To do, the open card's own scroll has the last word", async () => {
+    const user = userEvent.setup();
+    await fromTodoCard(user);
+    scrolledTo(0);
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function () {
+      scroller().scrollTop = 123;
+    };
+    try {
+      await user.click(await back("‹ To do"));
+      expect(scroller().scrollTop).toBe(123);
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
+  });
+
+  it("an Ask contact view also shows from the top and gives the place back", async () => {
+    const user = userEvent.setup();
+    profiles();
+    askShows({ view: JANE_VIEW });
+    await opened();
+    scrolledTo(300);
+    await user.type(askBox(), "Show Jane{Enter}");
+    await within(left()).findByRole("heading", { name: "Jane Tan" });
+    expect(scroller().scrollTop).toBe(0);
+    await user.click(await back("‹ To do"));
+    expect(scroller().scrollTop).toBe(300);
+  });
+
+  it("a contact opened from the Contacts list starts at the top", async () => {
+    const user = userEvent.setup();
+    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [HIT] } } as never);
+    profiles();
+    await opened();
+    await user.click(headerTab("Contacts"));
+    await toList(user);
+    scrolledTo(500);
+    await user.click(await within(left()).findByRole("button", { name: /Jane Tan/ }));
+    await within(left()).findByRole("heading", { name: "Jane Tan" });
+    expect(scroller().scrollTop).toBe(0);
+  });
 });

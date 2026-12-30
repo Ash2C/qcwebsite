@@ -13,7 +13,7 @@ import { localDate } from "./AskPanel";
 import type { ContactTarget } from "./ContactsPanel";
 import { stageLabel } from "./labels";
 import { GROUP_SAVE_FAILURE, makeRelationship, moveUpDetail, notNow, type MoveOutcome } from "./groupMoves";
-import { card, secondaryButton } from "./styles";
+import { card, paneScrollbar, secondaryButton } from "./styles";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -882,10 +882,16 @@ export default function ProfileView({
             <div className="order-2 flex flex-col gap-4 empty:hidden xl:order-none">{lower}</div>
           </div>
           {/* From xl it stays in view beside the left column and scrolls on its own when it is taller
-              than the pane. The padding keeps card edges and focus outlines from being clipped. */}
+              than the pane. Its height leaves room for the header bar and the back row above it, so its
+              foot is inside the pane before any scrolling. The padding keeps card edges and focus
+              outlines from being clipped. It takes keyboard focus because Safari will not otherwise
+              focus a box that scrolls. */}
           <div
             data-profile-side
-            className="order-1 xl:sticky xl:top-4 xl:order-none xl:col-start-2 xl:-m-1 xl:max-h-[calc(100dvh-6.5rem)] xl:min-w-0 xl:overflow-y-auto xl:p-1"
+            tabIndex={0}
+            role="region"
+            aria-label="Timeline"
+            className={`order-1 xl:sticky xl:top-4 xl:order-none xl:col-start-2 xl:-m-1 xl:max-h-[calc(100dvh-11rem)] xl:min-w-0 xl:overflow-y-auto xl:p-1 ${paneScrollbar}`}
           >
             {timeline}
           </div>
