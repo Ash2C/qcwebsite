@@ -138,6 +138,46 @@ describe("aiRecorder", () => {
     expect(log.mock.calls).toEqual([["monsoon: recordAiUsage failed (TypeError)"]]);
   });
 
+  it("a write that starts while Claude is still working waits for the reply", async () => {
+    // Next runs after() as soon as the connection closes, which a phone can do mid-call.
+    const { recorder, write, flush } = setup();
+    let answer: (reply: unknown) => void = () => undefined;
+    const c = recorder.wrap(client(() => new Promise((resolve) => (answer = resolve))), "research", "own");
+    const pending = call(c);
+    const flushed = flush();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(write).not.toHaveBeenCalled();
+    answer({ usage: { input_tokens: 9, output_tokens: 1, server_tool_use: { web_search_requests: 4 } } });
+    await pending;
+    await flushed;
+    expect(write.mock.calls).toEqual([[[expect.objectContaining({ calls: 1, input: 9, webSearches: 4 })]]]);
+  });
+
+  it("a write that starts while a call is failing waits for the failure", async () => {
+    const { recorder, write, flush } = setup();
+    let fail: (err: Error) => void = () => undefined;
+    const c = recorder.wrap(client(() => new Promise((_, reject) => (fail = reject))), "ask", "own");
+    const pending = call(c);
+    const flushed = flush();
+    fail(new Error("boom"));
+    await expect(pending).rejects.toThrow("boom");
+    await flushed;
+    expect(write.mock.calls).toEqual([[[expect.objectContaining({ calls: 1, failedCalls: 1 })]]]);
+  });
+
+  it("a call made after the write gets a write of its own, counted once", async () => {
+    const tasks: (() => Promise<void>)[] = [];
+    const write = vi.fn<(rows: AiUsageRow[]) => Promise<void>>(async () => undefined);
+    const recorder = aiRecorder(write, (task) => void tasks.push(task));
+    const c = recorder.wrap(client(async () => ({ usage: { input_tokens: 5, output_tokens: 0 } })), "ask", "own");
+    await call(c);
+    await tasks[0]();
+    await call(c);
+    expect(tasks).toHaveLength(2);
+    await tasks[1]();
+    expect(write.mock.calls.map(([rows]) => rows.map((r) => [r.calls, r.input]))).toEqual([[[1, 5]], [[1, 5]]]);
+  });
+
   it("nothing from the prompt or reply reaches the row", async () => {
     const { recorder, write, flush } = setup();
     const c = recorder.wrap(client(async () => ({ content: [{ type: "text", text: "REPLY-Y" }], usage: { input_tokens: 1, output_tokens: 1 } })), "ask", "own");

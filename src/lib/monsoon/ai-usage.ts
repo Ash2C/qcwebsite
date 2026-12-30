@@ -50,11 +50,20 @@ export function aiRecorder(
   schedule: (task: () => Promise<void>) => void = (task) => after(task),
 ): AiRecorder {
   const rows = new Map<string, AiUsageRow>();
+  const inFlight = new Set<Promise<unknown>>();
   let scheduled = false;
 
+  /**
+   * "After the response" also comes when the person closes the app mid-call, so this waits for the
+   * calls still running and then takes the rows. A call made after that schedules a write of its own.
+   */
   async function flush(): Promise<void> {
+    while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
+    const done = [...rows.values()];
+    rows.clear();
+    scheduled = false;
     try {
-      await write([...rows.values()]);
+      await write(done);
     } catch (err) {
       logFailure(err);
     }
@@ -73,17 +82,9 @@ export function aiRecorder(
   return {
     wrap(client, action, keySource) {
       const create = client.messages.create.bind(client.messages) as unknown as Create;
-      const counted: Create = async (params, options) => {
+      const run: Create = async (params, options) => {
         const row = rowFor(action, params.model, keySource);
         row.calls++;
-        if (!scheduled) {
-          scheduled = true;
-          try {
-            schedule(flush);
-          } catch (err) {
-            logFailure(err); // outside a request there is no "after the response": the call is not logged
-          }
-        }
         let reply: unknown;
         try {
           reply = await create(params, options);
@@ -100,6 +101,21 @@ export function aiRecorder(
         const cost = callCost(params.model, used);
         row.costUsd = cost === null || row.costUsd === null ? null : row.costUsd + cost;
         return reply;
+      };
+      const counted: Create = (params, options) => {
+        const call = run(params, options);
+        inFlight.add(call);
+        const settled = () => void inFlight.delete(call);
+        call.then(settled, settled);
+        if (!scheduled) {
+          scheduled = true;
+          try {
+            schedule(flush);
+          } catch (err) {
+            logFailure(err); // outside a request there is no "after the response": the call is not logged
+          }
+        }
+        return call;
       };
       client.messages.create = counted as unknown as typeof client.messages.create;
       return client;

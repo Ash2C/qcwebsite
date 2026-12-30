@@ -432,9 +432,17 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       ]);
     });
 
+    it("averages cost over the runs Claude answered, so failures do not make an action look cheaper", async () => {
+      await seed("acme", { action: "ask", cost: 0.02 });
+      await seed("acme", { action: "ask", failed: 1, cost: 0 });
+      await run(["usage"]);
+      expect(lines[1]).toBe("ask | 2 runs | avg $0.0200 | total $0.02 | 1.0 calls per run | 1 failed calls");
+    });
+
     it("a research action that never got an answer shows no search average", async () => {
       await seed("acme", { action: "research", failed: 1, cost: 0 });
       await run(["usage"]);
+      expect(lines[1]).toContain("avg n/a | total $0.00");
       expect(lines[1]).toContain("searches avg n/a");
       expect(text()).not.toMatch(/NaN|null/);
     });

@@ -723,10 +723,11 @@ export async function runAdmin(argv: string[], deps: AdminDeps): Promise<number>
         const only = pos.length === 1 ? await customer(pos[0]) : null;
         const where = "u.at > now() - make_interval(days => $1) AND ($2::uuid IS NULL OR u.customer_id = $2)";
         const args = [days, only?.id ?? null];
-        // A sum or average is null when none of its rows has a price.
+        // A sum or average is null when none of its rows has a price. The average leaves out runs whose
+        // calls all failed: they cost nothing on record and would make the action look cheaper.
         const money = (v: number | null, digits: number) => (v === null ? "n/a" : `$${v.toFixed(digits)}`);
         const actions = await db.query(
-          `SELECT u.action, count(*)::int AS runs, avg(u.cost_usd)::float8 AS avg, sum(u.cost_usd)::float8 AS total,
+          `SELECT u.action, count(*)::int AS runs, (avg(u.cost_usd) FILTER (WHERE u.failed_calls < u.calls))::float8 AS avg, sum(u.cost_usd)::float8 AS total,
                   avg(u.calls)::float8 AS calls, sum(u.failed_calls)::int AS failed,
                   count(*) FILTER (WHERE u.cost_usd IS NULL)::int AS unpriced
              FROM ai_usage u WHERE ${where}
