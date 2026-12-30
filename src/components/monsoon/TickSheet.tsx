@@ -64,6 +64,8 @@ export default function TickSheet({
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // An Escape already used (closing a header menu) is done with.
+      if (e.defaultPrevented) return;
       if (e.key === "Escape" && !e.isComposing) leave();
     };
     document.addEventListener("keydown", onKey);

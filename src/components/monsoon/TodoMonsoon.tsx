@@ -38,6 +38,8 @@ function keepChoices(estate: string, choices: Record<string, boolean>): void {
 // (overdue first), its count, and a dot for every to-do. A tap on a dot names the to-do; a swipe to
 // the left anywhere on the page (the view, the space under it down to the bottom bar, the top row)
 // opens the picked to-do, else the very first one (the most overdue), as a card.
+// With `direct` (the desktop layout) a click on a dot opens its to-do at once, the card standing in
+// the page beside the dots, and there is no swipe.
 export default function TodoMonsoon({
   estateKey,
   groups,
@@ -45,6 +47,9 @@ export default function TodoMonsoon({
   dimmed,
   onOpen,
   onShowList,
+  direct = false,
+  openId = null,
+  onClose,
 }: {
   estateKey: string;
   groups: TodoGroup[];
@@ -55,6 +60,12 @@ export default function TodoMonsoon({
   onOpen(id: string): void;
   /** A row holds more to-dos than it draws dots: the list shows them all. */
   onShowList(): void;
+  /** A click on a dot opens the to-do, with no name shown first. */
+  direct?: boolean;
+  /** With `direct`: the to-do whose card is open. */
+  openId?: string | null;
+  /** With `direct`: a click on the open to-do's dot closes it. */
+  onClose?(): void;
 }) {
   const [choices, setChoices] = useState<Record<string, boolean>>(() =>
     readChoices(estateKey),
@@ -77,15 +88,20 @@ export default function TodoMonsoon({
   }, [picked, groups]);
 
   // Listened for on the whole page: the thumb should not have to find a line.
-  usePageSwipe({
-    onLeft: () => {
-      const all = groups.flatMap((g) => g.todos);
-      const first =
-        (picked === null ? undefined : all.find((t) => t.id === picked)) ??
-        all[0];
-      if (first) onOpen(first.id);
+  usePageSwipe(
+    {
+      onLeft: () => {
+        const all = groups.flatMap((g) => g.todos);
+        const first =
+          (picked === null ? undefined : all.find((t) => t.id === picked)) ??
+          all[0];
+        if (first) onOpen(first.id);
+      },
     },
-  });
+    !direct,
+  );
+  // The dot shown as pressed: the open to-do, or on the phone the one being named.
+  const marked = direct ? openId : picked;
 
   const fullest = Math.max(1, ...groups.map((g) => g.todos.length));
   const isOpen = (g: TodoGroup) =>
@@ -98,7 +114,10 @@ export default function TodoMonsoon({
   };
 
   return (
-    <div data-swipe-area className="flex min-h-[55dvh] flex-1 flex-col">
+    <div
+      data-swipe-area
+      className={direct ? "flex flex-1 flex-col" : "flex min-h-[55dvh] flex-1 flex-col"}
+    >
       <section
         ref={boardRef}
         aria-label="To do view"
@@ -176,12 +195,15 @@ export default function TodoMonsoon({
                         <button
                           type="button"
                           aria-label={t.title}
-                          aria-pressed={t.id === picked}
+                          aria-pressed={t.id === marked}
                           title={words}
-                          onClick={() =>
-                            setPicked(t.id === picked ? null : t.id)
-                          }
-                          className={`relative flex h-8 w-8 items-center justify-center rounded-full ${t.id === picked ? "bg-neutral-200 dark:bg-white/15" : ""}`}
+                          onClick={() => {
+                            if (!direct)
+                              setPicked(t.id === picked ? null : t.id);
+                            else if (t.id === openId) onClose?.();
+                            else onOpen(t.id);
+                          }}
+                          className={`relative flex h-8 w-8 items-center justify-center rounded-full ${t.id === marked ? "bg-neutral-200 dark:bg-white/15" : ""}`}
                         >
                           <span
                             {...(high ? { "data-high": "" } : {})}
@@ -189,7 +211,7 @@ export default function TodoMonsoon({
                           />
                         </button>
                         {/* The picked dot's to-do floats just under it; a tap on it opens the card, as a swipe to the left does. */}
-                        {t.id === picked ? (
+                        {!direct && t.id === picked ? (
                           <button
                             ref={nameRef}
                             type="button"

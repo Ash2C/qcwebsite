@@ -120,6 +120,7 @@ export default function TodoPanel({
   reloadSignal,
   focus,
   monsoon = false,
+  inline = false,
   onAsk,
 }: {
   estate: EstateInfo;
@@ -138,6 +139,8 @@ export default function TodoPanel({
   focus?: { bucket: TodoBucket | null; ids: string[]; nonce: number };
   /** The phone: the tab offers the To do view (dots by due date, each to-do a card) and starts on it. */
   monsoon?: boolean;
+  /** Desktop layout, with `monsoon`: a click on a dot opens the card in the page, under the dots. */
+  inline?: boolean;
   /** Opens Ask; a to-do open as a full-screen card covers the bottom bar, so the card offers it. */
   onAsk?(): void;
 }) {
@@ -176,6 +179,18 @@ export default function TodoPanel({
   const flow = monsoon && (view.view ?? "monsoon") === "monsoon";
   const flowRef = useRef(flow);
   flowRef.current = flow;
+  // The desktop's form of the view: the card stands under the dots, not over the page.
+  const under = flow && inline;
+  // What the arrow keys and Escape do, set below while such a card is on screen.
+  const keysRef = useRef<((e: KeyboardEvent) => void) | null>(null);
+  keysRef.current = null;
+  // The card in the page is keyed by its to-do: focus inside it would be lost with it, so the next takes it.
+  const takeFocusRef = useRef(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keysRef.current?.(e);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
 
   /** Applies a change to the state of this estate (or a fresh one when the stored state is another's). */
   function change(key: string, fn: (s: TodosState) => Partial<TodosState>) {
@@ -338,13 +353,26 @@ export default function TodoPanel({
     onOpenContact(c.personId ? { personId: c.personId } : c.orgId ? { orgId: c.orgId } : { memberId: c.memberId });
   }
 
+  // Rows Ask points at are shown in the list, so the dots and any open card give way to it. Only a new
+  // focus does this: the user can switch back to the dots afterwards.
+  const focusedRef = useRef<number | null>(null);
+  useEffect(() => {
+    const nonce = focus?.nonce ?? null;
+    if (nonce === null || focusedRef.current === nonce) return;
+    focusedRef.current = nonce;
+    if (under) change(estate.key, () => ({ view: "list", card: null }));
+    // the view is read as it was when the focus arrived
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus?.nonce]);
+
   // Each new focus from Ask scrolls to what it points at, once the list is on screen.
   const listRef = useRef<HTMLDivElement>(null);
   const scrolledRef = useRef<number | null>(null);
   const focusNonce = focus?.nonce ?? null;
   const listed = view.open.length;
   useEffect(() => {
-    if (!focus || focusNonce === null || scrolledRef.current === focusNonce) return;
+    // The dots have lines for the same buckets: wait for the list.
+    if (!focus || under || focusNonce === null || scrolledRef.current === focusNonce) return;
     const root = listRef.current;
     if (!root) return;
     const target =
@@ -355,7 +383,7 @@ export default function TodoPanel({
     (target as HTMLElement | null)?.scrollIntoView?.({ block: "start", behavior: "smooth" });
     // focus is read at the nonce it came with
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusNonce, listed, phase]);
+  }, [focusNonce, listed, phase, under]);
 
   if (!supported) {
     return <p className="px-1 text-neutral-600 dark:text-neutral-300">{NOT_READY}</p>;
@@ -424,7 +452,9 @@ export default function TodoPanel({
   const cardAt = flow && view.card ? cards.findIndex((t) => t.id === view.card) : -1;
   const cardTodo = cardAt >= 0 ? cards[cardAt] : null;
   const showCard = (id: string | null, from: "left" | "right" | null) => {
-    setSlide(from);
+    // Nothing slides on the desktop: the card and the dots stay where they are.
+    setSlide(inline ? null : from);
+    takeFocusRef.current = inline && id !== null && !!document.activeElement?.closest("[data-todo-card]");
     change(estate.key, () => ({ card: id }));
   };
   /** The card that takes this one's place once it is acted on: the next, else the one before, else the view. */
@@ -489,66 +519,90 @@ export default function TodoPanel({
   ) : null;
   const bars = (
     <>
-      {undoBar(false)}
+      {/* The desktop's open card holds the bar itself; it floats only when no card is open. */}
+      {under && cardTodo ? null : undoBar(false)}
       {tickSheet}
     </>
   );
 
-  if (cardTodo) {
+  const openCard = () => {
+    if (!cardTodo) return null;
     const target = targetOf(cardTodo);
     const group = groups.find((g) => g.todos.some((t) => t.id === cardTodo.id));
     const run = { index: Math.max(0, group?.todos.findIndex((t) => t.id === cardTodo.id) ?? 0), count: group?.todos.length ?? 1 };
+    const onNext = () => {
+      const next = cards[cardAt + 1];
+      if (next) showCard(next.id, "right");
+    };
+    const onPrev = () => {
+      const prev = cards[cardAt - 1];
+      // On the first card there is none before it: the phone goes back to the view.
+      if (prev) showCard(prev.id, "left");
+      else if (!inline) showCard(null, "left");
+    };
+    const onBack = () => showCard(null, "left");
+    if (inline) {
+      keysRef.current = (e) => {
+        // A key already used (Escape closing a header menu) is done with. Keys meant for a box move its
+        // cursor, and the what-happened sheet keeps the card as it is.
+        if (e.defaultPrevented || sheet || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        const from = e.target instanceof Element ? e.target : null;
+        if (from?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+        if (e.key === "ArrowLeft") onPrev();
+        else if (e.key === "ArrowRight") onNext();
+        else if (e.key === "Escape") onBack();
+      };
+    }
     return (
-        <TodoCard
-          key={cardTodo.id}
-          todo={cardTodo}
-          index={cardAt}
-          total={cards.length}
-          run={run}
-          from={slide}
-          notices={messages}
-          undo={undoBar(true)}
-          onAsk={onAsk}
-          disabled={askBusy}
-          help={{ estateKey: estate.key, mailbox: estate.mailbox, onProblem: setProblem, onUnauthorized: () => unauthorizedRef.current() }}
-          onDone={(outcome) => {
-            if (askBusy) return;
-            const next = after(cardTodo);
-            void tick(cardTodo, outcome);
-            showCard(next, "right");
-          }}
-          onLater={(day, words) => {
-            if (askBusy) return;
-            const next = after(cardTodo);
-            void moveTo(cardTodo, day, words);
-            showCard(next, "right");
-          }}
-          onNext={() => {
-            const next = cards[cardAt + 1];
-            if (next) showCard(next.id, "right");
-          }}
-          onPrev={() => {
-            // On the first card there is none before it: back to the view.
-            const prev = cards[cardAt - 1];
-            showCard(prev ? prev.id : null, "left");
-          }}
-          onBack={() => showCard(null, "left")}
-          onEdit={() => {
-            setNotice(null);
-            setForm({ kind: "edit", id: cardTodo.id });
-          }}
-          onOpenContact={target ? () => onOpenContact(target) : undefined}
-          onPrepare={() => onPrepare(cardTodo)}
-        >
-          {tickSheet}
-        </TodoCard>
+      <TodoCard
+        key={cardTodo.id}
+        inline={inline}
+        todo={cardTodo}
+        index={cardAt}
+        total={cards.length}
+        run={run}
+        from={slide}
+        notices={messages}
+        undo={undoBar(true)}
+        takeFocus={takeFocusRef}
+        // In the page, the sheet stands in its usual place and Ask has its own.
+        onAsk={inline ? undefined : onAsk}
+        disabled={askBusy}
+        help={{ estateKey: estate.key, mailbox: estate.mailbox, onProblem: setProblem, onUnauthorized: () => unauthorizedRef.current() }}
+        onDone={(outcome) => {
+          if (askBusy) return;
+          const next = after(cardTodo);
+          void tick(cardTodo, outcome);
+          showCard(next, "right");
+        }}
+        onLater={(day, words) => {
+          if (askBusy) return;
+          const next = after(cardTodo);
+          void moveTo(cardTodo, day, words);
+          showCard(next, "right");
+        }}
+        onNext={onNext}
+        onPrev={onPrev}
+        onBack={onBack}
+        onEdit={() => {
+          setNotice(null);
+          setForm({ kind: "edit", id: cardTodo.id });
+        }}
+        onOpenContact={target ? () => onOpenContact(target) : undefined}
+        onPrepare={() => onPrepare(cardTodo)}
+      >
+        {inline ? null : tickSheet}
+      </TodoCard>
     );
-  }
+  };
+
+  // The phone's card is the whole screen.
+  if (cardTodo && !inline) return openCard();
 
   // Read moments ago (usually in the background before the tab was opened): no dimming while it refreshes.
   const fresh = view.loadedAt !== undefined && Date.now() - view.loadedAt < FRESH_MS;
   return (
-    <div ref={listRef} className={`flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))] ${flow ? "flex-1" : ""}`}>
+    <div ref={listRef} className={`flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))] ${flow && !inline ? "flex-1" : ""}`}>
       {/* The phone adds from its bottom bar and switches view from its top row. */}
       {monsoon ? null : (
       <div className="flex justify-end">
@@ -565,7 +619,8 @@ export default function TodoPanel({
       </div>
       )}
 
-      {messages}
+      {/* An open card says it itself, where the user is looking. */}
+      {cardTodo ? null : messages}
 
       {phase === "failed" ? (
         <div className="flex flex-col gap-3">
@@ -586,14 +641,20 @@ export default function TodoPanel({
       ) : phase === "ready" && rows.length === 0 ? (
         <p className="px-1 text-neutral-500 dark:text-neutral-400">{EMPTY}</p>
       ) : flow ? (
-        <TodoMonsoon
-          estateKey={estate.key}
-          groups={groups}
-          slideIn={slide === "left"}
-          dimmed={phase === "loading" && !fresh}
-          onOpen={(id) => showCard(id, "right")}
-          onShowList={() => change(estate.key, () => ({ view: "list", card: null }))}
-        />
+        <>
+          <TodoMonsoon
+            estateKey={estate.key}
+            groups={groups}
+            slideIn={slide === "left"}
+            dimmed={phase === "loading" && !fresh}
+            onOpen={(id) => showCard(id, "right")}
+            onShowList={() => change(estate.key, () => ({ view: "list", card: null }))}
+            direct={inline}
+            openId={view.card ?? null}
+            onClose={() => showCard(null, "left")}
+          />
+          {openCard()}
+        </>
       ) : (
         GROUPS.map(({ bucket, heading }) => {
           const group = rows.filter((t) => bucketOf(t.dueDate, today) === bucket).sort(byDue);
