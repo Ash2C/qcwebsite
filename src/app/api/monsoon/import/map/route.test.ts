@@ -62,6 +62,13 @@ describe("POST /api/monsoon/import/map", () => {
     expect(claudeMapping).toHaveBeenCalledTimes(1);
   });
 
+  it("labels its Claude call as import mapping for the usage log", async () => {
+    const anthropic = vi.spyOn(account, "anthropic");
+    claudeMapping.mockResolvedValue({ fullName: 0, company: 1, email: 2 });
+    await POST(post({ headers: ODD, samples: SAMPLES }));
+    expect(anthropic.mock.calls).toEqual([[{ timeout: 25_000, action: "import_map" }]]);
+  });
+
   it("asks Claude once for an unfamiliar file, as one AI use of kind import", async () => {
     claudeMapping.mockResolvedValue({ fullName: 0, company: 1, email: 2 });
     const res = await POST(post({ headers: ODD, samples: SAMPLES }));

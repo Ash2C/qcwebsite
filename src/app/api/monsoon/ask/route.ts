@@ -300,7 +300,7 @@ export async function POST(request: Request) {
     // One AI use for the whole question, however many rounds the loop takes. The customer's own
     // key (or its free trial) and model; the customer id comes from the session, never the body.
     await account.beginAi("ask");
-    const client = account.anthropic({ timeout: 20_000 }).messages as unknown as ModelClient;
+    const client = account.anthropic({ timeout: 20_000, action: "ask" }).messages as unknown as ModelClient;
     const model = account.model();
     // Started before the CRM connection and awaited inside it, so the two waits overlap. The person
     // and customer come from the session, never the body.

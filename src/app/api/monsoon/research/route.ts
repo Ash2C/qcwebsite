@@ -79,7 +79,7 @@ export async function POST(request: Request) {
     // One AI use. The customer's own key (or its free trial) and model (a missing key is named to
     // the app; a refused model is a 502).
     await account.beginAi("research");
-    const client = account.anthropic({ timeout: RESEARCH_TIMEOUT_MS });
+    const client = account.anthropic({ timeout: RESEARCH_TIMEOUT_MS, action: "research" });
     run = await runResearch(client, account.model(), subject, { timeoutMs: RESEARCH_TIMEOUT_MS });
     await account.noteClaude();
   } catch (err) {

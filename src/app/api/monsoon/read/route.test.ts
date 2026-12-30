@@ -142,6 +142,14 @@ describe("POST /api/monsoon/read", () => {
     });
   });
 
+  it("labels its Claude call as a card read for the usage log", async () => {
+    const account = signInAs(fakeAccount({ pipelines: PIPELINES, db: FAKE_DB, claude: FAKE_CLAUDE }));
+    const anthropic = vi.spyOn(account, "anthropic");
+    extractCards.mockResolvedValue([]);
+    await POST(await post(formWith(new Blob(["ABC"], { type: "image/jpeg" }))));
+    expect(anthropic.mock.calls).toEqual([[{ timeout: 25_000, action: "read" }]]);
+  });
+
   it("answers 409 claude_key_missing when the customer has no Claude key, without reading", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     signInAs(fakeAccount({ pipelines: PIPELINES, db: FAKE_DB }));

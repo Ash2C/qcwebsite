@@ -63,7 +63,7 @@ export async function POST(request: Request) {
         const found = await gatherContext(
           {
             db,
-            client: account.anthropic({ timeout: 20_000 }).messages as unknown as ModelClient,
+            client: account.anthropic({ timeout: 20_000, action: "todo_help" }).messages as unknown as ModelClient,
             model: account.model(),
             customerId: account.customer.id,
             estate: estate.key,
@@ -97,7 +97,7 @@ export async function POST(request: Request) {
 
   try {
     if ("aiError" in step) throw step.aiError;
-    const help = await helpWithTodo(account.anthropic({ timeout: 25_000 }), account.model(), step.subject, today, forced);
+    const help = await helpWithTodo(account.anthropic({ timeout: 25_000, action: "todo_help" }), account.model(), step.subject, today, forced);
     await account.noteClaude();
     await account.record("ask", estate.key);
     return NextResponse.json(help);

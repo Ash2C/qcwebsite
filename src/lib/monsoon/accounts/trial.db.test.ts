@@ -15,6 +15,25 @@ const TRIAL_KEY = "sk-ant-api03-TRIALKEY-0123456789-tttt";
 const OWN_KEY = "sk-ant-api03-OWNKEY-0123456789-oooo";
 const PAUSED = "The free trial is paused. Add your own Claude key, or try again later.";
 
+// The usage log is written once the response has been sent: the test runs that step itself.
+const afterTasks: (() => Promise<void>)[] = [];
+vi.mock("next/server", async (orig) => ({
+  ...(await orig<typeof import("next/server")>()),
+  after: (task: () => Promise<void>) => void afterTasks.push(task),
+}));
+const sent = async () => {
+  for (const task of afterTasks.splice(0)) await task();
+};
+/** Claude's HTTP reply, so the real SDK client is what gets counted. */
+const claudeReplies = () =>
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({ id: "m", type: "message", role: "assistant", model: "claude-haiku-5-5", stop_reason: "end_turn", content: [], usage: { input_tokens: 1000, output_tokens: 100 } }),
+    ),
+  );
+const PING = { model: "claude-haiku-5-5", max_tokens: 5, messages: [{ role: "user" as const, content: "hi" }] };
+
 const refused = () => Object.assign(new Error("invalid x-api-key"), { status: 401 });
 const noCredit = () => Object.assign(new Error("Your credit balance is too low"), { status: 400 });
 
@@ -37,7 +56,9 @@ describe.skipIf(!db.available)("the free trial", () => {
   });
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    afterTasks.length = 0;
   });
 
   /** A customer with one person (its key person). `limit` null is a customer from before the trial. */
@@ -59,6 +80,17 @@ describe.skipIf(!db.available)("the free trial", () => {
   const customerStatus = async (cid: string) => (await client.query("SELECT claude_status, claude_checked_at FROM customers WHERE id = $1", [cid])).rows[0];
   const health = async () => (await client.query("SELECT status FROM trial_key_health")).rows[0]?.status ?? null;
   const state = (cid: string, pid: string) => loadClaudeKeyState({ customer: { id: cid, code: "acme-co", name: "Acme", model: "m" }, person: { id: pid, name: "Ann", ownerKey: "AN" } });
+
+  it("a call on the trial key is recorded as trial in the usage log", async () => {
+    claudeReplies();
+    const { cid, pid } = await seed();
+    const a = await account(cid, pid);
+    await a.beginAi("read");
+    await a.anthropic({ timeout: 1000, action: "read" }).messages.create(PING);
+    await sent();
+    const r = await client.query("SELECT customer_id, action, key_source, calls FROM ai_usage");
+    expect(r.rows).toEqual([{ customer_id: cid, action: "read", key_source: "trial", calls: 1 }]);
+  });
 
   it("is 14 days or 150 uses", () => {
     expect([TRIAL_DAYS, TRIAL_USES]).toEqual([14, 150]);
@@ -101,17 +133,17 @@ describe.skipIf(!db.available)("the free trial", () => {
     it("anthropic() refuses the trial key until the gate has run on this account, then uses it and records one use", async () => {
       const { cid, pid } = await seed();
       const a = await account(cid, pid);
-      expect(() => a.anthropic({ timeout: 1000 })).toThrow(NotConnected);
+      expect(() => a.anthropic({ timeout: 1000, action: "ask" })).toThrow(NotConnected);
       expect(await uses(cid)).toBe(0);
 
       await a.beginAi("read");
-      expect(a.anthropic({ timeout: 1000 }).apiKey).toBe(TRIAL_KEY);
+      expect(a.anthropic({ timeout: 1000, action: "ask" }).apiKey).toBe(TRIAL_KEY);
       const rows = await client.query("SELECT customer_id, person_id, kind FROM trial_uses");
       expect(rows.rows).toEqual([{ customer_id: cid, person_id: pid, kind: "read" }]);
 
       // The next request is a new account object: it starts closed again.
       const b = await account(cid, pid);
-      expect(() => b.anthropic({ timeout: 1000 })).toThrow(NotConnected);
+      expect(() => b.anthropic({ timeout: 1000, action: "ask" })).toThrow(NotConnected);
       expect(await uses(cid)).toBe(1);
     });
 
@@ -119,7 +151,7 @@ describe.skipIf(!db.available)("the free trial", () => {
       const { cid, pid } = await seed({ limit: null });
       const a = await account(cid, pid);
       await a.beginAi("ask");
-      expect(() => a.anthropic({ timeout: 1000 })).toThrow(NotConnected);
+      expect(() => a.anthropic({ timeout: 1000, action: "ask" })).toThrow(NotConnected);
       expect(await uses(cid)).toBe(0);
       expect(await beginTrialUse(cid, pid, "ask")).toEqual({ granted: false, probe: false });
     });
@@ -129,7 +161,7 @@ describe.skipIf(!db.available)("the free trial", () => {
       vi.stubEnv("MONSOON_TRIAL_CLAUDE_KEY", "  ");
       const a = await account(cid, pid);
       await a.beginAi("ask");
-      expect(() => a.anthropic({ timeout: 1000 })).toThrow(NotConnected);
+      expect(() => a.anthropic({ timeout: 1000, action: "ask" })).toThrow(NotConnected);
       expect(await uses(cid)).toBe(0);
     });
 
@@ -141,7 +173,7 @@ describe.skipIf(!db.available)("the free trial", () => {
 
       const a = await account(cid, pid);
       await a.beginAi("ask");
-      expect(a.anthropic({ timeout: 1000 }).apiKey).toBe(TRIAL_KEY);
+      expect(a.anthropic({ timeout: 1000, action: "ask" }).apiKey).toBe(TRIAL_KEY);
       expect(await uses(cid)).toBe(1);
       const first = await clock(cid);
       expect(first.trial_started_at).toBeInstanceOf(Date);
@@ -173,19 +205,19 @@ describe.skipIf(!db.available)("the free trial", () => {
       await client.query("UPDATE customers SET trial_started_at = now() - interval '15 days', trial_ends_at = now() - interval '1 day' WHERE id = $1", [late.cid]);
       const b = await account(late.cid, late.pid);
       await b.beginAi("ask");
-      expect(() => b.anthropic({ timeout: 1000 })).toThrow(NotConnected);
+      expect(() => b.anthropic({ timeout: 1000, action: "ask" })).toThrow(NotConnected);
 
       const spent = await seed({ limit: 2, code: "spent-co" });
       for (const kind of ["read", "tidy"] as const) {
         const c = await account(spent.cid, spent.pid);
         await c.beginAi(kind);
-        expect(c.anthropic({ timeout: 1000 }).apiKey).toBe(TRIAL_KEY);
+        expect(c.anthropic({ timeout: 1000, action: "ask" }).apiKey).toBe(TRIAL_KEY);
       }
       const d = await account(spent.cid, spent.pid);
       await d.beginAi("research");
       let thrown: unknown;
       try {
-        d.anthropic({ timeout: 1000 });
+        d.anthropic({ timeout: 1000, action: "ask" });
       } catch (err) {
         thrown = err;
       }
@@ -215,7 +247,7 @@ describe.skipIf(!db.available)("the free trial", () => {
       expect(await replaceClaudeKey(cid, pid, OWN_KEY)).toBe(true);
       const a = await account(cid, pid);
       await a.beginAi("ask");
-      expect(a.anthropic({ timeout: 1000 }).apiKey).toBe(OWN_KEY);
+      expect(a.anthropic({ timeout: 1000, action: "ask" }).apiKey).toBe(OWN_KEY);
       expect(await uses(cid)).toBe(0);
       // Even for an account object built before the key was saved, the database decides.
       expect(await beginTrialUse(cid, pid, "ask")).toEqual({ granted: false, probe: false });
@@ -233,7 +265,7 @@ describe.skipIf(!db.available)("the free trial", () => {
       const { cid, pid } = await seed();
       const a = await account(cid, pid);
       await a.beginAi("read");
-      a.anthropic({ timeout: 1000 });
+      a.anthropic({ timeout: 1000, action: "ask" });
       await a.noteClaude(refused());
       expect(await health()).toBe("key_rejected");
       expect(await customerStatus(cid)).toEqual({ claude_status: null, claude_checked_at: null });
@@ -243,7 +275,7 @@ describe.skipIf(!db.available)("the free trial", () => {
       await client.query("UPDATE trial_key_health SET checked_at = now() - interval '2 minutes'");
       const b = await account(cid, pid);
       await b.beginAi("read");
-      b.anthropic({ timeout: 1000 });
+      b.anthropic({ timeout: 1000, action: "ask" });
       await b.noteClaude(noCredit());
       expect(await health()).toBe("no_credit");
       expect(await customerStatus(cid)).toEqual({ claude_status: null, claude_checked_at: null });
@@ -254,7 +286,7 @@ describe.skipIf(!db.available)("the free trial", () => {
       const { cid, pid } = await seed();
       const a = await account(cid, pid);
       await a.beginAi("research");
-      a.anthropic({ timeout: 1000 });
+      a.anthropic({ timeout: 1000, action: "ask" });
       await a.noteClaude(forbidden());
       expect(await health()).toBeNull();
       // Not a pause and not a key problem: the route answers with its own ordinary failure.
@@ -270,14 +302,14 @@ describe.skipIf(!db.available)("the free trial", () => {
       await noteTrialKey("ok", true);
       const b = await account(cid, pid);
       await b.beginAi("research");
-      b.anthropic({ timeout: 1000 });
+      b.anthropic({ timeout: 1000, action: "ask" });
       await b.noteClaude(forbidden());
       expect(await health()).toBe("ok");
 
       // Out of credit can arrive as a 403 too: that is still the trial key's own fault.
       const c = await account(cid, pid);
       await c.beginAi("ask");
-      c.anthropic({ timeout: 1000 });
+      c.anthropic({ timeout: 1000, action: "ask" });
       const broke = Object.assign(new Error("Your credit balance is too low"), { status: 403 });
       await c.noteClaude(broke);
       expect(await health()).toBe("no_credit");
@@ -297,7 +329,7 @@ describe.skipIf(!db.available)("the free trial", () => {
       const { cid, pid } = await seed();
       const a = await account(cid, pid);
       await a.beginAi("read");
-      a.anthropic({ timeout: 1000 });
+      a.anthropic({ timeout: 1000, action: "ask" });
       await a.noteClaude();
       expect(await health()).toBe("ok");
       expect(await customerStatus(cid)).toEqual({ claude_status: null, claude_checked_at: null });
@@ -305,7 +337,7 @@ describe.skipIf(!db.available)("the free trial", () => {
 
       const b = await account(cid, pid);
       await b.beginAi("read");
-      b.anthropic({ timeout: 1000 });
+      b.anthropic({ timeout: 1000, action: "ask" });
       await b.noteClaude();
       expect((await client.query("SELECT checked_at FROM trial_key_health")).rows[0].checked_at).toEqual(first);
     });
@@ -323,7 +355,7 @@ describe.skipIf(!db.available)("the free trial", () => {
       const { cid, pid } = await seed({ code: "trial-co" });
       const b = await account(cid, pid);
       await b.beginAi("ask");
-      b.anthropic({ timeout: 1000 });
+      b.anthropic({ timeout: 1000, action: "ask" });
       const busy = Object.assign(new Error("overloaded"), { status: 529 });
       await b.noteClaude(busy);
       expect(await health()).toBeNull();
@@ -341,7 +373,7 @@ describe.skipIf(!db.available)("the free trial", () => {
       );
       expect(err).toBeInstanceOf(TrialPaused);
       expect((err as Error).message).toBe(PAUSED);
-      expect(() => a.anthropic({ timeout: 1000 })).toThrow(NotConnected);
+      expect(() => a.anthropic({ timeout: 1000, action: "ask" })).toThrow(NotConnected);
       expect(await uses(cid)).toBe(0);
       const res = claudeFailureResponse(err)!;
       expect(res.status).toBe(409);
@@ -372,7 +404,7 @@ describe.skipIf(!db.available)("the free trial", () => {
       const old = await seed({ limit: null });
       const a = await account(old.cid, old.pid);
       await a.beginAi("ask");
-      expect(() => a.anthropic({ timeout: 1000 })).toThrow(NotConnected);
+      expect(() => a.anthropic({ timeout: 1000, action: "ask" })).toThrow(NotConnected);
     });
 
     it("trialKeyHealth says unset, ok, or what went wrong", async () => {

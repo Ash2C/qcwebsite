@@ -234,7 +234,7 @@ async function syncLeased(deps: SyncDeps, opts: SyncOpts): Promise<SyncReport> {
   const claudeClient = (): ModelClient | null => {
     if (claude === undefined) {
       try {
-        claude = account.anthropic({ timeout: CLAUDE_CLIENT_TIMEOUT_MS }).messages as unknown as ModelClient;
+        claude = account.anthropic({ timeout: CLAUDE_CLIENT_TIMEOUT_MS, action: "email_summary" }).messages as unknown as ModelClient;
       } catch {
         claude = null; // no Claude key: touches are written without a summary line
       }

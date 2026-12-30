@@ -11,6 +11,25 @@ const accounts = makeAccountsTestDb();
 const crm = makeTestDb("account");
 const CLAUDE_KEY = "sk-ant-test-0123456789";
 
+// The usage log is written once the response has been sent: the test runs that step itself.
+const afterTasks: (() => Promise<void>)[] = [];
+vi.mock("next/server", async (orig) => ({
+  ...(await orig<typeof import("next/server")>()),
+  after: (task: () => Promise<void>) => void afterTasks.push(task),
+}));
+const sent = async () => {
+  for (const task of afterTasks.splice(0)) await task();
+};
+/** Claude's HTTP reply, so the real SDK client is what gets counted. */
+const claudeReplies = () =>
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({ id: "m", type: "message", role: "assistant", model: "claude-haiku-5-5", stop_reason: "end_turn", content: [], usage: { input_tokens: 1000, output_tokens: 100 } }),
+    ),
+  );
+const PING = { model: "claude-haiku-5-5", max_tokens: 5, messages: [{ role: "user" as const, content: "hi" }] };
+
 describe.skipIf(!accounts.available)("requireAccount", () => {
   let client: Client;
   let cid: string;
@@ -69,6 +88,8 @@ describe.skipIf(!accounts.available)("requireAccount", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    afterTasks.length = 0;
   });
 
   function req(cookie?: string): Request {
@@ -114,17 +135,73 @@ describe.skipIf(!accounts.available)("requireAccount", () => {
   });
 
   it("anthropic() throws NotConnected without a key and builds a client with one", async () => {
-    await expect(async () => (await account()).anthropic({ timeout: 1000 })).rejects.toBeInstanceOf(NotConnected);
+    await expect(async () => (await account()).anthropic({ timeout: 1000, action: "ask" })).rejects.toBeInstanceOf(NotConnected);
     await client.query("UPDATE customers SET claude_key_enc = $1 WHERE id = $2", [
       encryptSecret(CLAUDE_KEY, cid, "claude_key"),
       cid,
     ]);
     clearAccountCache();
     const a = await account();
-    const claude = a.anthropic({ timeout: 1234 });
+    const claude = a.anthropic({ timeout: 1234, action: "ask" });
     expect(claude.apiKey).toBe(CLAUDE_KEY);
     expect(claude.timeout).toBe(1234);
     expect(claude.maxRetries).toBe(0);
+  });
+
+  describe("the usage log", () => {
+    const usage = async () =>
+      (await client.query("SELECT customer_id, action, key_source, calls, failed_calls, input_tokens::int AS i, output_tokens::int AS o, cost_usd::float8 AS cost FROM ai_usage ORDER BY id")).rows;
+    async function withKey(): Promise<Account> {
+      await client.query("UPDATE customers SET claude_key_enc = $1 WHERE id = $2", [encryptSecret(CLAUDE_KEY, cid, "claude_key"), cid]);
+      clearAccountCache();
+      return account();
+    }
+
+    it("a call with the customer's own key is recorded as own, after the response", async () => {
+      claudeReplies();
+      const a = await withKey();
+      const reply = await a.anthropic({ timeout: 1000, action: "read" }).messages.create(PING);
+      expect(reply.usage.input_tokens).toBe(1000);
+      expect(await usage()).toEqual([]);
+      await sent();
+      expect(await usage()).toEqual([
+        { customer_id: cid, action: "read", key_source: "own", calls: 1, failed_calls: 0, i: 1000, o: 100, cost: expect.closeTo(0.00015, 8) },
+      ]);
+    });
+
+    it("two clients from one account make one write", async () => {
+      claudeReplies();
+      const a = await withKey();
+      await a.anthropic({ timeout: 1000, action: "todo_help" }).messages.create(PING);
+      await a.anthropic({ timeout: 1000, action: "todo_help" }).messages.create(PING);
+      expect(afterTasks).toHaveLength(1);
+      await sent();
+      expect(await usage()).toMatchObject([{ action: "todo_help", calls: 2, i: 2000 }]);
+    });
+
+    it("a refused call is counted, and the caller still gets Claude's own error", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => Response.json({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }, { status: 401 })));
+      const a = await withKey();
+      await expect(a.anthropic({ timeout: 1000, action: "ask" }).messages.create(PING)).rejects.toMatchObject({ status: 401 });
+      await sent();
+      expect(await usage()).toMatchObject([{ action: "ask", calls: 1, failed_calls: 1, i: 0, cost: 0 }]);
+    });
+
+    it("a missing table does not break the call", async () => {
+      claudeReplies();
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const a = await withKey();
+      await client.query("ALTER TABLE ai_usage RENAME TO ai_usage_away");
+      try {
+        const reply = await a.anthropic({ timeout: 1000, action: "read" }).messages.create(PING);
+        expect(reply.usage.output_tokens).toBe(100);
+        await expect(sent()).resolves.toBeUndefined();
+        expect(log.mock.calls).toEqual([[expect.stringMatching(/^monsoon: recordAiUsage failed \(\w+\)$/)]]);
+      } finally {
+        await client.query("ALTER TABLE ai_usage_away RENAME TO ai_usage");
+        log.mockRestore();
+      }
+    });
   });
 
   it("never keeps a decrypted value on the account", async () => {
@@ -134,7 +211,7 @@ describe.skipIf(!accounts.available)("requireAccount", () => {
     ]);
     clearAccountCache();
     const a = await account();
-    a.anthropic({ timeout: 1000 });
+    a.anthropic({ timeout: 1000, action: "ask" });
     await a.withDb("main", async () => 1);
     const dump = JSON.stringify(a) + Object.values(a).map(String).join("");
     expect(dump).not.toContain(CLAUDE_KEY);

@@ -87,6 +87,12 @@ describe("POST /api/monsoon/todos/help", () => {
     expect(helpWithTodo).not.toHaveBeenCalled();
   });
 
+  it("labels the search and the draft as to-do help for the usage log", async () => {
+    const anthropic = vi.spyOn(account, "anthropic");
+    expect((await POST(req(valid()))).status).toBe(200);
+    expect(anthropic.mock.calls).toEqual([[{ timeout: 20_000, action: "todo_help" }], [{ timeout: 25_000, action: "todo_help" }]]);
+  });
+
   it("200 with the answer, one AI use counted as ask", async () => {
     const res = await POST(req(valid()));
     expect(res.status).toBe(200);

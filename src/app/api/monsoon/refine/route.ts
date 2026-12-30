@@ -52,7 +52,7 @@ export async function POST(request: Request) {
 
   try {
     await account.beginAi("tidy"); // one AI use
-    const out = await refineContact(account.anthropic({ timeout: 25_000 }), account.model(), {
+    const out = await refineContact(account.anthropic({ timeout: 25_000, action: "tidy" }), account.model(), {
       fields,
       notes: b.notes,
       spoken: b.spoken,

@@ -201,6 +201,13 @@ describe("runSync", () => {
     expect(h.store.recordRun).toHaveBeenCalledWith({ accounts: true }, owner, "zeroone", { ok: true, historyId: "900" });
   });
 
+  it("makes one Claude client for the whole run, labelled as email summaries for the usage log", async () => {
+    const h = harness({ messages: { a: external("a"), b: external("b") }, historyIds: ["a", "b"] });
+    await runSync(h.deps(link({ historyId: "500" })), { now: fixedNow });
+    expect(h.summarize).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(h.account.anthropic).mock.calls).toEqual([[{ timeout: expect.any(Number), action: "email_summary" }]]);
+  });
+
   it("a lookback rewinds to now minus lookbackDays and lists with an after: query, skipping history", async () => {
     const h = harness({ messages: { a: external("a") } });
     await runSync(h.deps(link({ historyId: "500" })), { now: fixedNow, lookbackDays: 30 });

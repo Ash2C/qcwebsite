@@ -14,6 +14,7 @@ import {
   evictAccount,
   loadAccountRows,
   recordActivity,
+  recordAiUsage,
   recordFeedback,
   reserveSpeak,
   activityInLastDay,
@@ -28,6 +29,7 @@ import {
   type PipelineRow,
 } from "./store";
 import { beginTrialUse, noteTrialKey, trialKey, type AiKind } from "./trial";
+import { aiRecorder, type AiAction } from "../ai-usage";
 
 export type PipelineInfo = { key: string; label: string; defaultRole: string; connected: boolean };
 
@@ -45,8 +47,11 @@ export type Account = {
    * the trial key is failing.
    */
   beginAi(kind: AiKind): Promise<void>;
-  /** Throws NotConnected("Claude key") with no key of its own and no trial use granted by beginAi. */
-  anthropic(opts: { timeout: number }): Anthropic;
+  /**
+   * Throws NotConnected("Claude key") with no key of its own and no trial use granted by beginAi.
+   * `action` names the calls in the usage log (see ai-usage), which the client keeps by itself.
+   */
+  anthropic(opts: { timeout: number; action: AiAction }): Anthropic;
   model(): string;
   /** Who is looking at the to-do list: this person, and the owner keys of the customer's active people. Cached for the request. */
   viewer(): Promise<Viewer>;
@@ -100,6 +105,8 @@ export function buildAccount(rows: { customer: CustomerRow; person: PersonRow; p
   let trialProbe = false;
   let trialUsed = false;
   let viewerPromise: Promise<Viewer> | null = null;
+  // One per request, so every client this account hands out adds to the same row.
+  const usage = aiRecorder((rows) => recordAiUsage(customer.id, rows));
   // Which of the key's own faults `err` is, if any.
   const keyFault = (err: unknown): ClaudeStatus | null => {
     const reason = claudeFailure(err);
@@ -131,18 +138,19 @@ export function buildAccount(rows: { customer: CustomerRow; person: PersonRow; p
       trialGranted = use.granted;
       trialProbe = use.probe;
     },
-    anthropic({ timeout }) {
+    anthropic({ timeout, action }) {
       if (customer.claudeKeyEnc === null) {
         const key = trialGranted ? trialKey() : null;
         if (key === null) throw new NotConnected("Claude key");
         trialUsed = true;
-        return new Anthropic({ apiKey: key, timeout, maxRetries: 0 });
+        return usage.wrap(new Anthropic({ apiKey: key, timeout, maxRetries: 0 }), action, "trial");
       }
-      return new Anthropic({
+      const client = new Anthropic({
         apiKey: decryptSecret(customer.claudeKeyEnc, customer.id, "claude_key"),
         timeout,
         maxRetries: 0,
       });
+      return usage.wrap(client, action, "own");
     },
     model() {
       if (customer.code === "quantcloud" && REFUSED_FOR_QUANTCLOUD.test(customer.model)) {

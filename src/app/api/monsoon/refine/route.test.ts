@@ -76,6 +76,13 @@ describe("POST /api/monsoon/refine", () => {
     expect(refineContact).not.toHaveBeenCalled();
   });
 
+  it("labels its Claude call as a tidy for the usage log", async () => {
+    const anthropic = vi.spyOn(account, "anthropic");
+    refineContact.mockResolvedValue(OUT);
+    expect((await POST(req(valid()))).status).toBe(200);
+    expect(anthropic.mock.calls).toEqual([[{ timeout: 25_000, action: "tidy" }]]);
+  });
+
   it("400 Nothing to tidy for blank spoken", async () => {
     const res = await POST(req(valid({ spoken: "  \n " })));
     expect(res.status).toBe(400);

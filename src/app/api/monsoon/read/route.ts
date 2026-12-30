@@ -54,7 +54,7 @@ export async function POST(request: Request) {
     // One AI use. Resolved per request: the customer's own key (or its free trial) and model
     // (NotConnected without either).
     await account.beginAi("read");
-    const cards = await extractCards(account.anthropic({ timeout: 25_000 }), account.model(), {
+    const cards = await extractCards(account.anthropic({ timeout: 25_000, action: "read" }), account.model(), {
       base64,
       mediaType: file.type as MediaType,
     });

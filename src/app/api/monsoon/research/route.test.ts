@@ -289,7 +289,7 @@ describe("POST /api/monsoon/research", () => {
   it("uses the customer's client and model, and records research on a none outcome from the model", async () => {
     runResearch.mockResolvedValue({ vetted: { outcome: "nothing" } });
     await POST(post({ estate: "traxo", memberId: MEMBER, customer: "c0000000-0000-4000-8000-00000000000b" }));
-    expect(anthropic).toHaveBeenCalledWith({ timeout: 45_000 });
+    expect(anthropic).toHaveBeenCalledWith({ timeout: 45_000, action: "research" });
     expect(runResearch.mock.calls[0][0]).toBe(fakeClaude);
     expect(runResearch.mock.calls[0][1]).toBe("claude-sonnet-5-5");
     expect(account.record).toHaveBeenCalledWith("research", "traxo");

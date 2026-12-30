@@ -36,9 +36,9 @@ describe("testing/account", () => {
     expect(await res.json()).toEqual({ rows: [{ n: 1 }], by: "VF" });
     expect(db.query).toHaveBeenCalledWith("SELECT 1");
     // Like the real account, it hands out no Claude client until the AI gate has been awaited.
-    expect(() => account.anthropic({ timeout: 1 })).toThrow("beginAi");
+    expect(() => account.anthropic({ timeout: 1, action: "ask" })).toThrow("beginAi");
     await account.beginAi("ask");
-    expect(account.anthropic({ timeout: 1 })).toBe(claude);
+    expect(account.anthropic({ timeout: 1, action: "ask" })).toBe(claude);
     const failure = new Error("x");
     expect(account.aiError(failure)).toBe(failure);
     await account.record("ask", "main");
@@ -52,7 +52,7 @@ describe("testing/account", () => {
     await expect(account.withDb("main", async () => 1)).rejects.toBeInstanceOf(NotConnected);
     await expect(account.withDb("nope", async () => 1)).rejects.toBeInstanceOf(NotConnected);
     await account.beginAi("ask");
-    expect(() => account.anthropic({ timeout: 1 })).toThrow(NotConnected);
+    expect(() => account.anthropic({ timeout: 1, action: "ask" })).toThrow(NotConnected);
     expect(account.pipeline("main")?.label).toBe("Main");
   });
 });

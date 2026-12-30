@@ -43,7 +43,7 @@ export async function POST(request: Request) {
   let mapping: Mapping | null = null;
   try {
     await account.beginAi("import"); // one AI use
-    const proposed = await claudeMapping(account.anthropic({ timeout: 25_000 }), headers, samples as string[][]);
+    const proposed = await claudeMapping(account.anthropic({ timeout: 25_000, action: "import_map" }), headers, samples as string[][]);
     await account.noteClaude();
     mapping = validateMapping(proposed, headers.length);
   } catch (err) {

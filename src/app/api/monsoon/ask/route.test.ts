@@ -228,7 +228,7 @@ describe("POST /api/monsoon/ask", () => {
       { role: "assistant", content: "No refs", refs: [] },
       user("move her"),
     ]);
-    expect(anthropic).toHaveBeenCalledWith({ timeout: 20_000 });
+    expect(anthropic).toHaveBeenCalledWith({ timeout: 20_000, action: "ask" });
     expect(account.record).toHaveBeenCalledTimes(1);
     expect(account.record).toHaveBeenCalledWith("ask", "traxo");
   });
