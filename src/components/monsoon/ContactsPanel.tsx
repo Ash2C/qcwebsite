@@ -5,6 +5,7 @@ import type { ContactHit } from "@/lib/monsoon/contacts";
 import type { ShownContact } from "@/lib/monsoon/ask/show";
 import type { ImportInfo, SiftHit, Sort, StageInfo } from "@/lib/monsoon/sift";
 import AskList from "./AskList";
+import ContactsExplorer, { exploreStops, type ExploreMemory } from "./ContactsExplorer";
 import MonsoonLoader from "./MonsoonLoader";
 import MonsoonView from "./MonsoonView";
 import { usePageSwipe, useSwipe } from "./useSwipe";
@@ -44,6 +45,8 @@ export type ContactsState = {
   viewRole?: string | null;
   /** Desktop layout: the contacts an Ask answer listed, shown in place of the search list; absent or null for none. */
   askList?: { title: string; contacts: ShownContact[] } | null;
+  /** Desktop layout: the explorer's filters, rows, place and unsaved typing, for the CRM it names. */
+  explore?: ExploreMemory | null;
 };
 export const EMPTY_CONTACTS: ContactsState = { query: "", open: null, draft: null };
 /** How the Contacts tab starts in the app: on the Monsoon view. */
@@ -175,6 +178,8 @@ export default function ContactsPanel({
   reloadSignal,
   onPrepare,
   onAddTodo,
+  explorer = false,
+  onAskAbout,
   searchOnDemand,
   viewSwitchOutside,
   fullBleed = false,
@@ -212,6 +217,10 @@ export default function ContactsPanel({
   askDisabled?: boolean;
   /** Add to-do on a row of the Ask list; absent for a CRM without to-dos. */
   onAddTodo?: (contact: ShownContact) => void;
+  /** Desktop layout: the list is the explorer (stage tiles, filters, rows that open in place). */
+  explorer?: boolean;
+  /** Points Ask at a contact of the explorer (null: at nobody), and puts the cursor in its box. */
+  onAskAbout?: (viewing: AskViewing | null, focus: boolean) => void;
 }) {
   // The plain list (no search, no filter, no import) kept in this browser from last time shows at
   // once, dimmed, until the fresh one arrives.
@@ -297,7 +306,9 @@ export default function ContactsPanel({
   const searching = q.length >= 2;
   // What an Ask answer listed stands in for the whole list: nothing is searched while it shows.
   const askList = !estateChanged && state.askList ? state.askList : null;
-  const listing = state.open === null && !estateChanged && askList === null;
+  // The explorer reads its own list; the Monsoon view, and a search typed over it, are as on the phone.
+  const exploring = explorer && state.view !== "monsoon";
+  const listing = state.open === null && !estateChanged && askList === null && !exploring;
   // One import's contacts stand in for the list of everyone; the search does not apply to them.
   const importing = importLabel !== null && !estateChanged;
   const term = searching && !importing ? q : "";
@@ -377,7 +388,7 @@ export default function ContactsPanel({
     const fromView = arrived.current === "opened";
     // Full screen, a swipe steps through the list's contacts as it does through a stage's.
     const stepping = fromView || fullBleed;
-    const stops = fromView ? stageStops.current : askList === null ? rows.map(targetOf).filter((t): t is ContactTarget => t !== null) : [];
+    const stops = fromView ? stageStops.current : exploring && askList === null ? exploreStops(state.explore) : askList === null ? rows.map(targetOf).filter((t): t is ContactTarget => t !== null) : [];
     const at = stops.findIndex((t) => targetKey(t) === targetKey(open));
     const stepTo = (i: number) => {
       const t = stops[i];
@@ -447,6 +458,31 @@ export default function ContactsPanel({
           onClose={() => onChange((s) => ({ ...s, askList: null }))}
         />
       </div>
+    );
+  }
+
+  if (exploring) {
+    if (estateChanged) return null; // one render, until the old CRM's choices are cleared
+    return (
+      <ContactsExplorer
+        key={estate.key}
+        estate={estate}
+        memory={state.explore ?? null}
+        onMemory={(next) => onChange((s) => ({ ...s, explore: next(s.explore ?? null), stage: null }))}
+        start={stage === null ? null : { stage, role: estate.roles.some((r) => r.key === state.viewRole) ? (state.viewRole as string) : "" }}
+        group={group}
+        onGroup={(g) => onChange((s) => ({ ...s, group: g }))}
+        imports={imports}
+        importLabel={importLabel}
+        onImport={(label) => onChange((s) => ({ ...s, importLabel: label }))}
+        onOpen={(target) => {
+          arrived.current = null;
+          onChange((s) => withOpen(s, target));
+        }}
+        onAskAbout={onAskAbout}
+        onUnauthorized={onUnauthorized}
+        reloadSignal={reloadSignal}
+      />
     );
   }
 

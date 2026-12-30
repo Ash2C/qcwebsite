@@ -21,6 +21,7 @@ vi.mock("./api", () => ({
   actOnCrm: vi.fn(),
   actOnCrmBatch: vi.fn(),
   searchContacts: vi.fn(),
+  loadExplore: vi.fn(),
   loadProfile: vi.fn(),
   proposeChange: vi.fn(),
   researchContact: vi.fn(),
@@ -80,6 +81,19 @@ function memoryStorage() {
   };
 }
 
+// What the desktop's Contacts list reads: Jane Tan, in the CRM's one active stage.
+const EXPLORE = {
+  rows: [{ memberId: "m1", personId: "p1", orgId: "o1", name: "Jane Tan", company: "Acme Capital", country: null, role: "lp_prospect", stage: "lead", group: null, priority: null, next: null, last: null, recentAt: null }],
+  stages: [{ key: "lead", label: "Lead" }],
+  total: 1,
+};
+/** Opens Jane Tan's profile from the desktop list. */
+async function openJane(user: { click(el: Element): Promise<void> }) {
+  await user.click(await screen.findByRole("button", { name: /^Jane Tan/ }));
+  await user.click(await screen.findByRole("button", { name: "Open profile" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Open profile" })).not.toBeInTheDocument());
+}
+
 let screenWidth: ReturnType<typeof fakeMatchMedia>;
 
 beforeEach(() => {
@@ -91,6 +105,7 @@ beforeEach(() => {
   signedInWith(TRAXO, ZEROONE);
   m.loadTodos.mockResolvedValue({ status: 200, body: { ready: true, open: [], done: [] } } as never);
   m.searchContacts.mockResolvedValue({ status: 200, body: { results: [] } } as never);
+  m.loadExplore.mockResolvedValue({ status: 200, body: { explore: EXPLORE } } as never);
   m.loadClaudeKey.mockResolvedValue({ status: 200, body: {} } as never);
   m.loadUserPage.mockResolvedValue({ status: 200, body: {} } as never);
   screenWidth = fakeMatchMedia(true);
@@ -510,16 +525,14 @@ describe("opening on To do, with the view switch and Add in the header", () => {
 
   it("the Contacts tab, clicked with a contact open, goes back to the list", async () => {
     const user = userEvent.setup();
-    const hit = { kind: "person", personId: "p1", orgId: "o1", name: "Jane Tan", title: "Partner", company: "Acme Capital", email: null, member: null, memberOf: null };
-    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [hit] } } as never);
     m.loadProfile.mockReturnValue(new Promise(() => {}) as never);
     await opened();
     await user.click(headerTab("Contacts"));
     await toList(user);
-    await user.click(await within(left()).findByRole("button", { name: /Jane Tan/ }));
-    expect(within(left()).queryByRole("textbox", { name: "Search contacts" })).not.toBeInTheDocument();
+    await openJane(user);
+    expect(within(left()).queryByRole("searchbox")).not.toBeInTheDocument();
     await user.click(headerTab("Contacts"));
-    expect(await within(left()).findByRole("textbox", { name: "Search contacts" })).toBeInTheDocument();
+    expect(await within(left()).findByRole("searchbox", { name: "Search name or firm" })).toBeInTheDocument();
   });
 
   it("a capture in progress is still there after a visit to To do", async () => {
@@ -559,7 +572,6 @@ describe("the left pane follows the conversation", () => {
     ],
   };
   const withView = (text: string, view: unknown) => ({ status: 200, body: { answer: text, refs: [], proposals: [], view } }) as never;
-  const HIT = { kind: "person", personId: "p1", orgId: "o1", name: "Jane Tan", title: "Partner", company: "Acme Capital", email: null, member: null, memberOf: null };
   const PROFILE = {
     kind: "person", personId: "p1", orgId: "o1", name: "Jane Tan", title: "Partner", company: "Acme Capital",
     email: null, phone: null, linkedin: null, country: null, website: null, notes: null,
@@ -665,14 +677,13 @@ describe("the left pane follows the conversation", () => {
 
   it("with unsaved profile edits the view is held: nothing moves, the chat says Ready on the left, and Show asks before discarding", async () => {
     const user = userEvent.setup();
-    m.searchContacts.mockResolvedValue({ status: 200, body: { contacts: [HIT] } } as never);
     m.loadProfile.mockResolvedValue({ status: 200, body: { profile: PROFILE } } as never);
     m.askCrm.mockResolvedValue(withView("Two.", LIST_VIEW));
     render(<MonsoonApp />);
     await ready();
     await user.click(within(header()).getByRole("button", { name: "Contacts" }));
     await toList(user);
-    await user.click(await within(left()).findByRole("button", { name: /Jane Tan/ }));
+    await openJane(user);
     await user.click(await within(left()).findByRole("button", { name: "Add note" }));
     await user.type(within(left()).getByPlaceholderText("Type or dictate a note"), "Half a note");
 

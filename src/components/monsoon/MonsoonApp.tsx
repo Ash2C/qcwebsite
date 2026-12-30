@@ -1370,8 +1370,9 @@ export default function MonsoonApp() {
   // The phone: with a page of their own to open, the light / dark switch and the Claude chip are on it.
   const tucked = !!personName && !!estate?.available;
   const claudeProblem = claude === "missing" || claude === "key_rejected" || claude === "no_credit";
+  const exploring = wide && !pagesOpen && mode === "contacts" && contacts.open === null && contacts.view !== "monsoon" && !contacts.askList;
   const mainClass = wide
-    ? "mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 px-4 pb-6 pt-6"
+    ? `mx-auto flex min-h-full w-full ${exploring ? "max-w-5xl" : "max-w-3xl"} flex-col gap-4 px-4 pb-6 pt-6`
     : `mx-auto flex min-h-dvh max-w-md flex-col gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] ${roomForAsk}`;
   const frame = (main: React.ReactNode) =>
     wide ? (
@@ -1554,6 +1555,15 @@ export default function MonsoonApp() {
             onOpenAsk={bleed ? () => openAsk(voice.phone === false ? { focus: true } : undefined) : undefined}
             askDisabled={askBlocked}
             onAddTodo={wide && estate.todos ? addTodoFor : undefined}
+            explorer={wide}
+            onAskAbout={
+              wide
+                ? (who, focus) => {
+                    setViewing(who);
+                    if (focus) openAsk({ focus: true });
+                  }
+                : undefined
+            }
           />
         ) : batch && estate ? (
           <BatchReview

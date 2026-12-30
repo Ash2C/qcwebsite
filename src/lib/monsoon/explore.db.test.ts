@@ -4,7 +4,8 @@ vi.mock("@/lib/monsoon/accounts/account", async () => (await import("@/lib/monso
 import { GET } from "@/app/api/monsoon/contacts/route";
 import { fakeAccount, signInAs } from "./testing/account";
 import { makeV2TestDb, testDb } from "./testing/db";
-import { entryText, listExplore } from "./explore";
+import { listExplore } from "./explore";
+import { entryText } from "./explore-rules";
 
 let db: Client;
 async function person(name: string, x: { group?: string; country?: string; org?: string; stage?: string } = {}): Promise<string> {
@@ -55,6 +56,10 @@ describe.skipIf(!testDb.available)("listExplore (real Postgres)", () => {
     expect(await names("&q=zz")).toEqual(["Rel"]);
     expect(await names(`&member=${intel}`)).toEqual(["Intel"]);
     expect((await get("&member=1")).status).toBe(400);
+    await db.query("UPDATE people SET source = 'import:May list' WHERE name = 'Intel'");
+    expect(await names("&import=May%20list")).toEqual(["Intel"]);
+    expect(await names("&import=May%20list&group=relationship")).toEqual([]);
+    expect(await names("&import=Other")).toEqual([]);
   });
 });
 

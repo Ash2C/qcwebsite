@@ -5,6 +5,7 @@ import { readOnly, type QueryOptions } from "./ask/queries";
 import { groupsReady } from "./groups";
 import type { ContactGroup } from "./group-names";
 import { RECENT_AT_SQL } from "./import/entries";
+import { entryText } from "./explore-rules";
 import { actionLabel, captureOrigin } from "./rules";
 
 export type ExploreRow = {
@@ -28,20 +29,13 @@ export type Explore = { rows: ExploreRow[]; stages: ExploreStage[]; total: numbe
 
 /** More members than this are not read; `total` still counts them and the screen says so. */
 export const EXPLORE_MAX = 10_000;
-const TEXT_MAX = 160;
 
 const iso = (v: unknown): string | null => (v instanceof Date ? v.toISOString() : v ? String(v) : null);
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
 
-/** An entry's words without the mail log's link and id at the end, also when they were cut part-way. */
-export function entryText(summary: string | null): string {
-  const s = (summary ?? "").replace(/\s*\[gm:[^\]\s]*\]?/g, "").replace(/\s+\(gmail:[^)]*\)?$/, "").replace(/\s+/g, " ").trim();
-  return s.length > TEXT_MAX ? `${s.slice(0, TEXT_MAX - 1).trimEnd()}…` : s;
-}
-
 export async function listExplore(
   db: ClientBase,
-  o: { groups?: ContactGroup[]; memberId?: string },
+  o: { groups?: ContactGroup[]; memberId?: string; importLabel?: string },
   opts?: QueryOptions,
 ): Promise<Explore> {
   // Before the read-only transaction: the groups do not exist below schema version 3.
@@ -67,10 +61,15 @@ export async function listExplore(
                       WHERE t.member_id = m.id AND t.kind IN ('note', 'email', 'call', 'meeting')
                       ORDER BY t.at DESC LIMIT 5) e
            ) la ON true
-          WHERE ($1::uuid IS NULL OR m.id = $1)${groups ? " AND m.contact_group = ANY($2::text[])" : ""}
+          WHERE ($1::uuid IS NULL OR m.id = $1)
+            -- One import's people: their own entry, else their company's (as listImported has it).
+            AND ($2::text IS NULL OR EXISTS (
+                  SELECT 1 FROM people ip WHERE ip.source = $2
+                     AND (ip.id = m.person_id OR (ip.org_id = m.org_id AND NOT EXISTS (SELECT 1 FROM members own WHERE own.person_id = ip.id)))))
+            ${groups ? "AND m.contact_group = ANY($3::text[])" : ""}
           ORDER BY m.id
           LIMIT ${EXPLORE_MAX}`,
-        groups ? [o.memberId ?? null, groups] : [o.memberId ?? null],
+        [o.memberId ?? null, o.importLabel ? `import:${o.importLabel}` : null, ...(groups ? [groups] : [])],
       );
       const rows = r.rows.map((x): ExploreRow => {
         const entries = (x.entries ?? []) as { kind: string; at: string; summary: string | null }[];

@@ -34,7 +34,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * for each contact (capped a stage). `since` (the `asOf` of an earlier answer) marks the dots added or moved after it as fresh. Only `group` and `role` (one role's contacts only) apply to it besides; it shows the groups the plain list would.
  *
  * `explore=1` answers `{ explore }` instead: every member of the groups the plain list would show (or of
- * the `group` asked for), in short, for the desktop list to count and filter. With `member=<id>` it is that
+ * the `group` asked for), in short, for the desktop list to count and filter; `import` keeps one import's. With `member=<id>` it is that
  * member only, whatever its group.
  *
  * `group` is `default` (or missing), `all` or a group name. By default a list shows the groups switched
@@ -71,7 +71,7 @@ async function get(request: Request) {
   const sinceParam = params.get("since") ?? "";
   const boardRole = /^[A-Za-z0-9_-]{1,60}$/.test(roleParam) ? roleParam : "";
   const searching = !board && !explore && label === "" && q.length >= MIN_QUERY;
-  const importing = !board && !explore && label !== "";
+  const importing = !board && label !== "";
 
   try {
     const body = await account.withDb(estate.key, async (db) => {
@@ -93,7 +93,7 @@ async function get(request: Request) {
         }
         const meta = { groupFilter: groups ?? null, ...(allShown ? { allShown: true } : {}) };
         const inGroups = groups ? { groups } : {};
-        if (explore) return { explore: await listExplore(db, memberId !== null ? { memberId } : inGroups), ...meta };
+        if (explore) return { explore: await listExplore(db, memberId !== null ? { memberId } : { ...inGroups, ...(label !== "" ? { importLabel: label } : {}) }), ...meta };
         if (board) {
           // Taken before the read, so nothing that happens during it is missed next time.
           const asOf = new Date().toISOString();

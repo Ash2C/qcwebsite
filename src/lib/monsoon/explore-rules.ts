@@ -60,6 +60,12 @@ export function isQuiet(row: ExploreRow, today: string): boolean {
   return row.last !== null && Date.parse(today) - Date.parse(dayOf(row.last.at)) > QUIET_DAYS * 86_400_000;
 }
 
+/** An entry's words without the mail log's link and id at the end, also when they were cut part-way. */
+export function entryText(summary: string | null, max = 160): string {
+  const s = (summary ?? "").replace(/\s*\[gm:[^\]\s]*\]?/g, "").replace(/\s+\(gmail:[^)]*\)?$/, "").replace(/\s+/g, " ").trim();
+  return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
+}
+
 type Skip = "stage" | "role" | "place";
 type Context = { filters: ExploreFilters; active: Set<string>; words: string[]; today: string };
 const contextOf = (filters: ExploreFilters, stages: ExploreStage[], today: string): Context => ({

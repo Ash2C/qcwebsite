@@ -324,10 +324,11 @@ export async function searchContacts(
 
 export type ExploreReply = { explore: Explore; groupFilter?: ContactGroup[] | null; allShown?: boolean };
 /** The desktop list: every shown member in short; with `member`, that one only. */
-export async function loadExplore(estate: string, opts: { group?: GroupChoice; member?: string } = {}): Promise<ApiResult<ExploreReply | { error: string }>> {
+export async function loadExplore(estate: string, opts: { group?: GroupChoice; member?: string; importLabel?: string | null } = {}): Promise<ApiResult<ExploreReply | { error: string }>> {
   const params = new URLSearchParams({ estate, explore: "1" });
   if (opts.group && opts.group !== "default") params.set("group", opts.group);
   if (opts.member) params.set("member", opts.member);
+  if (opts.importLabel) params.set("import", opts.importLabel);
   return parse(await request(`/api/monsoon/contacts?${params}`, { cache: "no-store" }, TIMEOUT_MS.standard));
 }
 
