@@ -1,4 +1,7 @@
 // Shared class names and the six-field list, used by the single form and the batch review.
+// The desktop's own scrolling boxes: a thin scrollbar, drawn dark in the dark theme (Windows draws a
+// bright one otherwise).
+export const paneScrollbar = "[scrollbar-width:thin] dark:[color-scheme:dark]";
 export const card =
   "rounded-2xl bg-white dark:bg-ms-night-soft shadow-sm ring-1 ring-black/5 dark:ring-white/10";
 export const fieldInput =

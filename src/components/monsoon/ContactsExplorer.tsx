@@ -235,6 +235,12 @@ export default function ContactsExplorer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const leaveFor = (target: ContactTarget) => {
+    // The scroll event of the last movement may not have come yet.
+    place.current.top = root.current?.closest<HTMLElement>(".overflow-y-auto")?.scrollTop ?? place.current.top;
+    onOpen(target);
+  };
+
   // --- Filters ----------------------------------------------------------------------------------
   const f = m.filters;
   const [everyone, setEveryone] = useState<{ q: string; hits: SiftHit[] | "loading" | "failed" } | null>(null);
@@ -495,7 +501,7 @@ export default function ContactsExplorer({
     const d = draftOf(r.memberId);
     const lastDay = r.last ? dayOf(r.last.at) : "";
     const late = r.next?.day ? r.next.day < today : false;
-    const facts = [r.company, r.country, r.role === common ? null : capital(roleLabel(estate, r.role)), r.stage === listedUnder ? null : `Now ${stageName(r.stage)}`].filter(Boolean).join(" · ");
+    const facts = [r.stage === listedUnder ? null : `Now ${stageName(r.stage)}`, r.company, r.country, r.role === common ? null : capital(roleLabel(estate, r.role))].filter(Boolean).join(" · ");
     const past = history[r.memberId];
     const wrong = problem?.memberId === r.memberId ? problem.text : null;
     return (
@@ -575,7 +581,7 @@ export default function ContactsExplorer({
               <button type="button" aria-pressed={r.priority === "high"} disabled={held} className={r.priority === "high" ? "h-11 rounded-xl bg-white px-4 text-[15px] font-semibold text-ms-blue ring-2 ring-ms-blue disabled:opacity-50 dark:bg-ms-night-soft dark:text-ms-marigold dark:ring-ms-marigold" : action} onClick={() => void setHigh(r)}>
                 {r.priority === "high" ? "★ High priority" : "High priority"}
               </button>
-              <button type="button" disabled={busy} className={action} onClick={() => onOpen(personTarget(r))}>
+              <button type="button" disabled={busy} className={action} onClick={() => leaveFor(personTarget(r))}>
                 Open profile
               </button>
               {onAskAbout ? (
@@ -783,7 +789,7 @@ export default function ContactsExplorer({
               const target: ContactTarget | null = h.kind === "person" && h.personId ? { personId: h.personId } : h.orgId ? { orgId: h.orgId } : h.member ? { memberId: h.member.memberId } : null;
               return target ? (
                 <li key={`${h.kind}:${h.personId ?? h.orgId ?? h.member?.memberId}`}>
-                  <button type="button" disabled={busy} onClick={() => onOpen(target)} className="flex min-h-[56px] w-full flex-col justify-center px-4 py-2 text-left hover:bg-ms-blue/5 dark:hover:bg-ms-night-line/60">
+                  <button type="button" disabled={busy} onClick={() => leaveFor(target)} className="flex min-h-[56px] w-full flex-col justify-center px-4 py-2 text-left hover:bg-ms-blue/5 dark:hover:bg-ms-night-line/60">
                     <span className="font-semibold">{h.name}</span>
                     <span className={`text-[14px] ${dim}`}>{[h.kind === "company" ? "Company" : h.company, h.member ? stageName(h.member.stage) : "On file, not on the pipeline"].filter(Boolean).join(" · ")}</span>
                   </button>

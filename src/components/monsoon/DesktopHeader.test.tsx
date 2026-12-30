@@ -264,6 +264,22 @@ describe("DesktopHeader", () => {
     expect(addButton()).toBeDisabled();
   });
 
+  it("shows the done count, with its title, directly after Add", () => {
+    setup({ doneWeek: 3 });
+    const count = screen.getByTitle("3 done in the last 7 days");
+    expect(count).toHaveTextContent("✓3");
+    expect(count).toHaveAttribute("data-done-week");
+    expect(screen.getByRole("button", { name: "Add" }).parentElement!.nextElementSibling).toBe(count);
+  });
+
+  it("shows no done count when it is 0 or left out", () => {
+    setup({ doneWeek: 0 });
+    expect(document.querySelector("[data-done-week]")).toBeNull();
+    cleanup();
+    setup();
+    expect(document.querySelector("[data-done-week]")).toBeNull();
+  });
+
   it("with no choices there is no Add button", () => {
     setup({ add: { disabled: false, choices: [] } });
     expect(screen.queryByRole("button", { name: "Add" })).not.toBeInTheDocument();

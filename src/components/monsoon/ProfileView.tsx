@@ -13,7 +13,7 @@ import { localDate } from "./AskPanel";
 import type { ContactTarget } from "./ContactsPanel";
 import { stageLabel } from "./labels";
 import { GROUP_SAVE_FAILURE, makeRelationship, moveUpDetail, notNow, type MoveOutcome } from "./groupMoves";
-import { card, secondaryButton } from "./styles";
+import { card, paneScrollbar, secondaryButton } from "./styles";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -245,8 +245,14 @@ export default function ProfileView({
   run,
   onAsk,
   askDisabled = false,
+  backLabel = "‹ Contacts",
+  columns = false,
 }: {
+  /** The desktop layout: from `xl:` the timeline stands in its own column at the right. */
+  columns?: boolean;
   askDisabled?: boolean;
+  /** The text of the back link, which says where it goes; the phone's close button has none. */
+  backLabel?: string;
   /** Opens Ask; the full-screen contact has no bottom bar, so its top row offers it. */
   onAsk?: () => void;
   /**
@@ -416,7 +422,7 @@ export default function ProfileView({
       disabled={actionBusy}
       className="-ml-2 min-h-[44px] self-start px-2 text-[17px] font-medium text-ms-blue disabled:opacity-50 dark:text-ms-marigold"
     >
-      ‹ Contacts
+      {backLabel}
     </button>
   );
 
@@ -493,55 +499,13 @@ export default function ProfileView({
       ]
     : undefined;
 
-  return (
-    <div data-full-bleed={fullBleed ? "contact" : undefined} className={`flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))] ${fullBleed ? "flex-1" : ""}`}>
-      {fullBleed ? (
-        <div className="flex flex-col">
-          {back}
-          <div role="tablist" aria-label="Contact pages" className="-mx-2 flex gap-1">
-            {PAGES.map((pg) => (
-              <button
-                key={pg.key}
-                type="button"
-                role="tab"
-                aria-selected={page === pg.key}
-                onClick={() => setPage(pg.key)}
-                className={`min-h-[44px] rounded-xl px-3 text-[15px] font-semibold ${
-                  page === pg.key ? "text-neutral-900 dark:text-white" : "text-neutral-500 active:bg-neutral-100 dark:text-neutral-400 dark:active:bg-white/10"
-                }`}
-              >
-                {pg.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : (
-      <div className="flex items-center justify-between gap-2">
-        {back}
-        {step ? (
-          <div className="flex shrink-0 gap-1">
-            <button type="button" aria-label="Previous contact" disabled={actionBusy || !step.prev} onClick={step.prev} className={stepButton}>
-              ‹
-            </button>
-            <button type="button" aria-label="Next contact" disabled={actionBusy || !step.next} onClick={step.next} className={stepButton}>
-              ›
-            </button>
-          </div>
-        ) : null}
-      </div>
-      )}
+  // The full-screen contact is never split: its pages are tabs.
+  const twoColumns = columns && !fullBleed;
+  const acrossBoth = twoColumns ? " xl:col-span-2" : "";
 
-      {refreshFailed ? (
-        <div className="flex items-center justify-between gap-3 px-1">
-          <p role="alert" className="text-red-700 dark:text-red-300">
-            Could not refresh. Check signal.
-          </p>
-          <button type="button" onClick={reload} className="min-h-[44px] px-3 font-medium text-ms-blue dark:text-ms-marigold">
-            Retry
-          </button>
-        </div>
-      ) : null}
-
+  // Everything above the timeline, the timeline, and everything below it.
+  const upper = (
+    <>
       <header className={`flex flex-col gap-2 px-1 ${on("now")}`}>
         <h2 className={`break-words font-display font-normal leading-tight text-neutral-900 dark:text-white ${fullBleed ? "text-[34px]" : "text-[28px]"}`}>{p.name}</h2>
         {p.kind === "company" ? (
@@ -742,32 +706,36 @@ export default function ProfileView({
       {actions ? (
         <div className={`${fullBleed ? "mt-auto" : ""} ${on("now")}`}>{actions(p, reload, setActionBusy, { open: picking, slot: stageSlot, close: closeStage }, lead)}</div>
       ) : null}
-
-      <section className={`flex flex-col gap-2 ${on("history")}`}>
-        <h3 className={sectionHeading}>{p.timelineOf ? `Timeline of ${p.timelineOf}` : "Timeline"}</h3>
-        {p.timeline.length === 0 ? (
-          <p className="px-1 text-neutral-500 dark:text-neutral-400">No timeline yet.</p>
-        ) : (
-          <ul className={`${card} divide-y divide-black/5 dark:divide-white/10`}>
-            {(allTimeline ? p.timeline : p.timeline.slice(0, TIMELINE_FIRST)).map((t, i) => (
-              <li key={i} className="px-4 py-3">
-                <p className="whitespace-pre-wrap break-words text-[16px] text-neutral-900 dark:text-white">
-                  {`${formatDate(t.at)} · ${actionLabel(t.kind, t.summary)} · ${t.summary}`}
-                </p>
-                {t.by ? <p className="text-[14px] text-neutral-500 dark:text-neutral-400">{`by ${t.by}`}</p> : null}
-              </li>
-            ))}
-          </ul>
-        )}
-        {!allTimeline && p.timeline.length > TIMELINE_FIRST ? (
-          <button type="button" onClick={() => setAllTimeline(true)} className={secondaryButton}>
-            {`Show all ${p.timeline.length}`}
-          </button>
-        ) : p.timelineTotal > p.timeline.length ? (
-          <p className="px-1 text-[14px] text-neutral-500 dark:text-neutral-400">{`Showing ${p.timeline.length} of ${p.timelineTotal}`}</p>
-        ) : null}
-      </section>
-
+    </>
+  );
+  const timeline = (
+    <section className={`flex flex-col gap-2 ${on("history")}`}>
+      <h3 className={sectionHeading}>{p.timelineOf ? `Timeline of ${p.timelineOf}` : "Timeline"}</h3>
+      {p.timeline.length === 0 ? (
+        <p className="px-1 text-neutral-500 dark:text-neutral-400">No timeline yet.</p>
+      ) : (
+        <ul className={`${card} divide-y divide-black/5 dark:divide-white/10`}>
+          {(allTimeline ? p.timeline : p.timeline.slice(0, TIMELINE_FIRST)).map((t, i) => (
+            <li key={i} className="px-4 py-3">
+              <p className="whitespace-pre-wrap break-words text-[16px] text-neutral-900 dark:text-white">
+                {`${formatDate(t.at)} · ${actionLabel(t.kind, t.summary)} · ${t.summary}`}
+              </p>
+              {t.by ? <p className="text-[14px] text-neutral-500 dark:text-neutral-400">{`by ${t.by}`}</p> : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!allTimeline && p.timeline.length > TIMELINE_FIRST ? (
+        <button type="button" onClick={() => setAllTimeline(true)} className={secondaryButton}>
+          {`Show all ${p.timeline.length}`}
+        </button>
+      ) : p.timelineTotal > p.timeline.length ? (
+        <p className="px-1 text-[14px] text-neutral-500 dark:text-neutral-400">{`Showing ${p.timeline.length} of ${p.timelineTotal}`}</p>
+      ) : null}
+    </section>
+  );
+  const lower = (
+    <>
       {/* Only the details this contact has; Edit is the way to add the rest. */}
       {p.email || p.phone || p.linkedin || p.country || p.website || (member?.nextAction && !estate.todos) ? (
         <dl className={`${card} divide-y divide-black/5 dark:divide-white/10 ${on("details")}`}>
@@ -849,6 +817,92 @@ export default function ProfileView({
           </ul>
         </section>
       ) : null}
+    </>
+  );
+
+  return (
+    <div
+      data-full-bleed={fullBleed ? "contact" : undefined}
+      data-columns={twoColumns ? "" : undefined}
+      className={`flex flex-col gap-4 pb-[max(1rem,env(safe-area-inset-bottom))] ${fullBleed ? "flex-1" : ""}${twoColumns ? "xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:items-start" : ""}`}
+    >
+      {fullBleed ? (
+        <div className="flex flex-col">
+          {back}
+          <div role="tablist" aria-label="Contact pages" className="-mx-2 flex gap-1">
+            {PAGES.map((pg) => (
+              <button
+                key={pg.key}
+                type="button"
+                role="tab"
+                aria-selected={page === pg.key}
+                onClick={() => setPage(pg.key)}
+                className={`min-h-[44px] rounded-xl px-3 text-[15px] font-semibold ${
+                  page === pg.key ? "text-neutral-900 dark:text-white" : "text-neutral-500 active:bg-neutral-100 dark:text-neutral-400 dark:active:bg-white/10"
+                }`}
+              >
+                {pg.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+      <div className={`flex items-center justify-between gap-2${acrossBoth}`}>
+        {back}
+        {step ? (
+          <div className="flex shrink-0 gap-1">
+            <button type="button" aria-label="Previous contact" disabled={actionBusy || !step.prev} onClick={step.prev} className={stepButton}>
+              ‹
+            </button>
+            <button type="button" aria-label="Next contact" disabled={actionBusy || !step.next} onClick={step.next} className={stepButton}>
+              ›
+            </button>
+          </div>
+        ) : null}
+      </div>
+      )}
+
+      {refreshFailed ? (
+        <div className={`flex items-center justify-between gap-3 px-1${acrossBoth}`}>
+          <p role="alert" className="text-red-700 dark:text-red-300">
+            Could not refresh. Check signal.
+          </p>
+          <button type="button" onClick={reload} className="min-h-[44px] px-3 font-medium text-ms-blue dark:text-ms-marigold">
+            Retry
+          </button>
+        </div>
+      ) : null}
+
+      {twoColumns ? (
+        // One set of elements at every width. Below xl both column boxes dissolve into the single
+        // column (`contents`) and the order puts the timeline back between the actions and the details.
+        <>
+          <div data-profile-main className="contents xl:col-start-1 xl:flex xl:min-w-0 xl:flex-col xl:gap-4">
+            {upper}
+            <div className="order-2 flex flex-col gap-4 empty:hidden xl:order-none">{lower}</div>
+          </div>
+          {/* From xl it stays in view beside the left column and scrolls on its own when it is taller
+              than the pane. Its height leaves room for the header bar and the back row above it, so its
+              foot is inside the pane before any scrolling. The padding keeps card edges and focus
+              outlines from being clipped. It takes keyboard focus because Safari will not otherwise
+              focus a box that scrolls. */}
+          <div
+            data-profile-side
+            tabIndex={0}
+            role="region"
+            aria-label="Timeline"
+            className={`order-1 xl:sticky xl:top-4 xl:order-none xl:col-start-2 xl:-m-1 xl:max-h-[calc(100dvh-11rem)] xl:min-w-0 xl:overflow-y-auto xl:p-1 focus-visible:outline-ms-blue dark:focus-visible:outline-ms-marigold ${paneScrollbar}`}
+          >
+            {timeline}
+          </div>
+        </>
+      ) : (
+        <>
+          {upper}
+          {timeline}
+          {lower}
+        </>
+      )}
     </div>
   );
 }
