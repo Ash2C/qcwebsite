@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, type ReactNode } from "react";
+import { dayLabel } from "@/lib/monsoon/ask/describe";
 import { MAX_UPLOAD, type RainResult, type Reach, type Sealed } from "@/lib/monsoon/rain/types";
 import { driveWhose, rainDraft, rainReach } from "../api";
 import { copyText, emailLink, isIOS, linkedinLink, openLink, whatsappLink } from "../sendLinks";
@@ -310,6 +311,7 @@ export default function RainMessage(p: MessageProps) {
       </div>
       {missing ? <p className={muted}>{missing}</p> : null}
       {result.note ? <p className={muted}>{result.note}</p> : null}
+      {result.later ? <p className={`${muted} break-words`}>{`After sending: ${result.later.title} · ${dayLabel(result.later.dueDate)}`}</p> : null}
       {drive ? (
         <div className="flex min-w-0 items-center gap-2">
           <p className="min-w-0 flex-1 text-[15px]">

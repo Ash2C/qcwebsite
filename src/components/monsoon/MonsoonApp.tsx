@@ -1,6 +1,7 @@
 "use client";
 
 import { claudeFailureText } from "./claudeFailure";
+import { copyWordsOnly } from "./sendLinks";
 import ClaudeChip from "./ClaudeChip";
 import ClaudeKeyPanel from "./ClaudeKeyPanel";
 import { nextChipStatus, onClaudeStatus, type ClaudeChipStatus } from "./claudeStatus";
@@ -397,6 +398,12 @@ export default function MonsoonApp() {
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [todoKey, phase, profileReload]);
+
+  // Copied words go into emails: they leave without this page's font and size.
+  useEffect(() => {
+    document.addEventListener("copy", copyWordsOnly);
+    return () => document.removeEventListener("copy", copyWordsOnly);
+  }, []);
   // --- The left pane follows the conversation (desktop layout only) -----------------------------
   // What an Ask answer pointed at on the To do tab: rows to highlight, and a bucket to scroll to.
   const [todoFocus, setTodoFocus] = useState<{ bucket: TodoDue | null; ids: string[]; nonce: number } | null>(null);

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Help } from "@/lib/monsoon/todo-help";
-import { copyText, emailLink, isIOS, linkedinLink, openLink, sentOutcome, shareText, whatsappLink } from "./sendLinks";
+import { copyText, copyWordsOnly, emailLink, isIOS, linkedinLink, openLink, sentOutcome, shareText, whatsappLink } from "./sendLinks";
 
 type Message = Extract<Help, { kind: "message" }>;
 const HARD = "Hi Anna & team,\n\n50% off? See #3 — 你好 👋\r\nRegards";
@@ -9,6 +9,26 @@ const HARD = "Hi Anna & team,\n\n50% off? See #3 — 你好 👋\r\nRegards";
 function params(link: string): URLSearchParams {
   return new URLSearchParams(link.slice(link.indexOf("?") + 1));
 }
+
+describe("copyWordsOnly", () => {
+  const event = (target: EventTarget | null) => ({ target, clipboardData: { setData: vi.fn() } as unknown as DataTransfer, preventDefault: vi.fn() });
+
+  it("puts only the marked words of a field on the clipboard", () => {
+    const field = document.createElement("textarea");
+    field.value = "Hi Anna,\n\nThanks.";
+    field.setSelectionRange(0, 8);
+    const e = event(field);
+    copyWordsOnly(e);
+    expect(vi.mocked(e.clipboardData.setData).mock.calls).toEqual([["text/plain", "Hi Anna,"]]);
+    expect(e.preventDefault).toHaveBeenCalled();
+  });
+
+  it("leaves a copy of nothing to the browser", () => {
+    const e = event(document.createElement("textarea"));
+    copyWordsOnly(e);
+    expect(e.preventDefault).not.toHaveBeenCalled();
+  });
+});
 
 describe("emailLink", () => {
   it("builds a mailto with the subject and the body", () => {

@@ -41,6 +41,7 @@ const GONE = "That to-do is no longer there.";
 const CHANGED = "This To Do changed since. Start it again.";
 const BAD_RESEARCH = "Invalid research";
 const NO_OBJECTIVES = "Could not read your objectives. Try again.";
+const NO_PAGE = "Could not read how you write. Try again.";
 const TOO_LONG = "That took too long. Try again.";
 const FAILED = "Could not work on this to-do. Try again.";
 
@@ -66,18 +67,18 @@ function httpsLink(value: string): string | null {
   }
 }
 
-type OwnPage = { failed: boolean; objectives: string | null; text: string };
+type OwnPage = { failed: boolean; objectives: string | null; style: string | null; text: string };
 
 /** The user's own page for this CRM: their objectives, and all of it as text. Never rejects. */
 async function ownPage(account: Account, estate: string): Promise<OwnPage> {
   try {
     const context = await loadAskContext({ customerId: account.customer.id, personId: account.person.id }, estate, { timeoutMs: PAGE_MS });
-    if (!context) return { failed: false, objectives: null, text: "" };
+    if (!context) return { failed: false, objectives: null, style: null, text: "" };
     const { person, work, notes } = context.page;
-    const text = [person.phone, person.email, work.company, work.website, work.roleObjectives, ...notes.map((n) => n.body)];
-    return { failed: false, objectives: work.roleObjectives?.trim() || null, text: text.filter(Boolean).join("\n") };
+    const text = [person.phone, person.email, work.company, work.website, work.roleObjectives, work.writingStyle, ...notes.map((n) => n.body)];
+    return { failed: false, objectives: work.roleObjectives?.trim() || null, style: work.writingStyle?.trim() || null, text: text.filter(Boolean).join("\n") };
   } catch {
-    return { failed: true, objectives: null, text: "" };
+    return { failed: true, objectives: null, style: null, text: "" };
   }
 }
 
@@ -229,6 +230,9 @@ export async function POST(request: Request) {
         return { stop: page.failed ? fail(NO_OBJECTIVES, 502) : NextResponse.json({ needs: "objectives" }) };
       }
 
+      // A triage writes to nobody. Without the guide a message could ask what the user never asks: better none than that.
+      if (page.failed && kind !== "triage") return { stop: fail(NO_PAGE, 502) };
+
       // Only the to-do's own contact, at the CRM's address; never someone the search below finds.
       const address = plainEmail(subject.recipient?.email);
       const gmail = address !== null ? await pendingGmail : null;
@@ -242,7 +246,8 @@ export async function POST(request: Request) {
             )
           : { emails: [], emailsFailed: false };
       const input: WorkInput = {
-        direction, kind, link, fileName: fileName || null, previous: previous?.result ?? null, change: change || null, research, objectives, ownPage: page.text, ...mail, ...crm,
+        direction, kind, link, fileName: fileName || null, previous: previous?.result ?? null, change: change || null, research, objectives,
+        writer: { about: page.objectives, style: page.style }, ownPage: page.text, ...mail, ...crm,
       };
       let context: HelpFound;
       try {

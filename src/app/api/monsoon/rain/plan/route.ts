@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAccount, type Account, type PipelineInfo } from "@/lib/monsoon/accounts/account";
+import { loadWriterPage } from "@/lib/monsoon/accounts/profile";
 import { readJson } from "@/lib/monsoon/body";
 import { offerable } from "@/lib/monsoon/drive/choose";
 import type { DriveFile } from "@/lib/monsoon/drive/client";
@@ -79,6 +80,8 @@ export async function POST(request: Request) {
   if (!estate) return bad("Unknown estate");
   const today = resolveToday(b.today, Date.now());
 
+  // Planning goes on without it: the step that writes reads it again, and stops when it cannot.
+  const pendingWriter = loadWriterPage({ customerId: account.customer.id, personId: account.person.id }, estate.key);
   const on = driveOn();
   const pending = on ? readyToSend(request, account, estate) : null;
   const loaded = await loadOwnTodos(account, estate, today, ids, "plan", on);
@@ -91,8 +94,9 @@ export async function POST(request: Request) {
   // Without the CRM's names nobody can tell whose a file is, so none is offered.
   const offers = ready && names ? new Map(todos.map((t) => [t.id, offerable(ready.files, contactOf(t), names, ready.own)])) : undefined;
 
+  const writer = await pendingWriter;
   const run = await runClaude(account, estate, { label: "plan", action: "rain_plan", failed: FAILED, timeoutMs: 45_000 }, (client, model) =>
-    planTodos(client, model, todos, today, offers),
+    planTodos(client, model, todos, today, offers, writer),
   );
   return run.ok ? NextResponse.json({ plans: run.value }) : run.response;
 }

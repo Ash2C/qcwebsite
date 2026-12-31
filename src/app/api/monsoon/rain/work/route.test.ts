@@ -446,6 +446,16 @@ describe("POST /api/monsoon/rain/work", () => {
     });
   });
 
+  it("a message is written with how the user writes in this CRM, or not at all", async () => {
+    loadAskContext.mockResolvedValue({ page: { ...PAGE, work: { ...PAGE.work, writingStyle: "Ask, never push." } }, ownerNames: {} });
+    expect(await (await POST(req(valid()))).json()).toHaveProperty("sealed");
+    expect(prompt().how_i_write).toBe("Ask, never push.");
+    create.mockClear();
+    loadAskContext.mockRejectedValue(new Error("down"));
+    expect((await POST(req(valid()))).status).toBe(502);
+    expect(create).not.toHaveBeenCalled();
+  });
+
   describe("triage", () => {
     it("asks for objectives when there are none and no direction, with no AI use", async () => {
       for (const context of [null, { page: { ...PAGE, work: { ...PAGE.work, roleObjectives: " " } } }]) {

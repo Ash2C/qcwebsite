@@ -411,3 +411,9 @@ ALTER TABLE ai_usage DROP CONSTRAINT IF EXISTS ai_usage_action_check,
   ));
 
 INSERT INTO accounts_migrations (version) VALUES (12) ON CONFLICT DO NOTHING;
+
+-- Version 13: how the user writes to people, per person and pipeline, in their own words. Read when
+-- Monsoon plans or writes a message for them. Plain text, like role_objectives beside it.
+ALTER TABLE person_work ADD COLUMN IF NOT EXISTS writing_style TEXT NULL;
+
+INSERT INTO accounts_migrations (version) VALUES (13) ON CONFLICT DO NOTHING;

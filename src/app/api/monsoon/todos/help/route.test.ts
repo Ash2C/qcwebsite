@@ -8,6 +8,8 @@ vi.mock("@/lib/monsoon/todo-help", async (orig) => ({
   helpWithTodo: (...args: unknown[]) => helpWithTodo(...args),
 }));
 const gatherContext = vi.fn();
+const loadWriterPage = vi.fn();
+vi.mock("@/lib/monsoon/accounts/profile", () => ({ loadWriterPage: (...a: unknown[]) => loadWriterPage(...a) }));
 vi.mock("@/lib/monsoon/todo-help-context", () => ({ gatherContext: (...args: unknown[]) => gatherContext(...args) }));
 const todosReady = vi.fn();
 vi.mock("@/lib/monsoon/todos", async (orig) => ({
@@ -35,11 +37,13 @@ function req(body: unknown, raw?: string): Request {
     body: raw ?? JSON.stringify(body),
   });
 }
+const WRITER = { about: "Partner at Acme.", style: "Ask, never push." };
 const valid = (over: Record<string, unknown> = {}) => ({ estate: "main", id: ID, ...over });
 
 beforeEach(() => {
   loadHelpSubject.mockReset().mockResolvedValue(SUBJECT);
   helpWithTodo.mockReset().mockResolvedValue(HELP);
+  loadWriterPage.mockReset().mockResolvedValue(WRITER);
   todosReady.mockReset().mockResolvedValue(true);
   gatherContext.mockReset().mockResolvedValue(FOUND);
   account = fakeAccount({ claude: FAKE_CLAUDE, model: "claude-test-1", db: FAKE_DB });
@@ -105,13 +109,22 @@ describe("POST /api/monsoon/todos/help", () => {
       "Vincent",
     );
     // The draft is given what the CRM search found.
-    expect(helpWithTodo).toHaveBeenCalledWith(FAKE_CLAUDE, "claude-test-1", { ...SUBJECT, found: FOUND }, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), null);
+    expect(helpWithTodo).toHaveBeenCalledWith(FAKE_CLAUDE, "claude-test-1", { ...SUBJECT, found: FOUND }, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), null, WRITER);
+    expect(loadWriterPage.mock.calls[0][1]).toBe("main");
     expect(gatherContext).toHaveBeenCalledTimes(1);
     expect(gatherContext.mock.calls[0][0]).toMatchObject({ db: FAKE_DB, model: "claude-test-1", estate: "main", customerId: account.customer.id });
     expect(gatherContext.mock.calls[0][1]).toEqual(SUBJECT);
     expect(vi.mocked(account.beginAi).mock.calls).toEqual([["ask"]]);
     expect(vi.mocked(account.record).mock.calls).toEqual([["ask", "main"]]);
     expect(account.noteClaude).toHaveBeenCalledWith();
+  });
+
+  it("writes nothing when how the user writes cannot be read", async () => {
+    loadWriterPage.mockResolvedValue(null);
+    const res = await POST(req(valid()));
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: "Could not read how you write. Try again." });
+    expect(helpWithTodo).not.toHaveBeenCalled();
   });
 
   it("passes the asked-for channel through", async () => {

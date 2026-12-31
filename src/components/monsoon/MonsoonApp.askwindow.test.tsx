@@ -613,7 +613,7 @@ describe("one write at a time: a page write in flight blocks Ask", () => {
   describe("the user's own page", () => {
     const PAGE = {
       person: { name: "Dana Ray", phone: null, email: null },
-      work: { company: null, website: null, roleObjectives: null },
+      work: { company: null, website: null, roleObjectives: null, writingStyle: null },
       notes: [],
       notesTotal: 0,
     };

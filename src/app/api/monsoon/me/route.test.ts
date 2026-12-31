@@ -23,7 +23,7 @@ const WHO = { customerId: CUSTOMER, personId: PERSON };
 const OTHER = "99999999-9999-4999-8999-999999999999";
 const PAGE = {
   person: { name: "Vincent", phone: null, email: null },
-  work: { company: "Acme", website: null, roleObjectives: null },
+  work: { company: "Acme", website: null, roleObjectives: null, writingStyle: null },
   notes: [{ id: "n1", body: "A note", at: "2026-11-23T10:00:00.000Z" }],
   notesTotal: 1,
 };

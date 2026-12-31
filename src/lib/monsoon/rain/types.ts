@@ -46,7 +46,8 @@ export type PlannedChange =
 
 export type RainResult =
   | { kind: "message"; method: string; channel: RainChannel | null; subject: string | null; body: string;
-      to: { personId: string; name: string } | null; found: boolean; threadId: string | null; note: string | null }
+      to: { personId: string; name: string } | null; found: boolean; threadId: string | null; note: string | null;
+      later?: { title: string; dueDate: string } } // the To Do for what the direction puts on a later day
   | { kind: "changes"; method: string; changes: PlannedChange[]; finding: string | null; sources: string[] }
   | { kind: "points"; method: string; points: string[] }
   | { kind: "cannot"; method: string; changes: PlannedChange[] }; // changes: at most one move_todo

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Client } from "pg";
 import { makeAccountsTestDb } from "../testing/db";
-import { addUserNote, loadAskContext, loadUserPage, saveUserPage, type PageInput } from "./profile";
+import { addUserNote, loadAskContext, loadUserPage, loadWriterPage, saveUserPage, type PageInput } from "./profile";
 import { clearAccountCache, loadAccountRows } from "./store";
 
 const db = makeAccountsTestDb();
@@ -16,7 +16,7 @@ const INPUT: PageInput = {
   website: "https://acme.example",
   roleObjectives: "Partner.\nRaise the next fund.",
 };
-const EMPTY_WORK = { company: null, website: null, roleObjectives: null };
+const EMPTY_WORK = { company: null, website: null, roleObjectives: null, writingStyle: null };
 
 describe.skipIf(!db.available)("the user's own page", () => {
   let client: Client;
@@ -107,7 +107,7 @@ describe.skipIf(!db.available)("the user's own page", () => {
     const saved = await saveUserPage(ann, "main", INPUT);
     expect(saved).toEqual({
       person: { name: "Ann Lee", phone: "+31 6 1234 5678", email: "ann@example.com" },
-      work: { company: "Acme Ltd", website: "https://acme.example", roleObjectives: "Partner.\nRaise the next fund." },
+      work: { company: "Acme Ltd", website: "https://acme.example", roleObjectives: "Partner.\nRaise the next fund.", writingStyle: null },
       notes: [],
       notesTotal: 0,
     });
@@ -119,14 +119,24 @@ describe.skipIf(!db.available)("the user's own page", () => {
     expect(await profileActivity()).toEqual([{ customer_id: acme, person_id: ann.personId, pipeline_key: "main" }]);
   });
 
+  it("keeps how someone writes per CRM, also when a page from before the field saves, until it is emptied", async () => {
+    const { ann } = await seed();
+    await saveUserPage(ann, "main", INPUT);
+    await saveUserPage(ann, "side", { ...INPUT, writingStyle: "Ask, never push." });
+    expect((await loadUserPage(ann, "main"))?.work.writingStyle).toBeNull();
+    expect((await saveUserPage(ann, "side", INPUT))?.work.writingStyle).toBe("Ask, never push.");
+    expect(await loadWriterPage(ann, "side")).toEqual({ about: "Partner.\nRaise the next fund.", style: "Ask, never push." });
+    expect((await saveUserPage(ann, "side", { ...INPUT, writingStyle: null }))?.work.writingStyle).toBeNull();
+  });
+
   it("a second save rewrites the fields, stores an empty one as NULL, and leaves the other pipeline's work as it was", async () => {
     const { ann } = await seed();
     await saveUserPage(ann, "side", { ...INPUT, company: "Side Co", website: null, roleObjectives: "Advisor" });
     await saveUserPage(ann, "main", INPUT);
     const again = await saveUserPage(ann, "main", { ...INPUT, name: "Ann L", phone: null, company: null, roleObjectives: "Managing partner" });
     expect(again?.person).toEqual({ name: "Ann L", phone: null, email: "ann@example.com" });
-    expect(again?.work).toEqual({ company: null, website: "https://acme.example", roleObjectives: "Managing partner" });
-    expect((await loadUserPage(ann, "side"))?.work).toEqual({ company: "Side Co", website: null, roleObjectives: "Advisor" });
+    expect(again?.work).toEqual({ company: null, website: "https://acme.example", roleObjectives: "Managing partner", writingStyle: null });
+    expect((await loadUserPage(ann, "side"))?.work).toEqual({ company: "Side Co", website: null, roleObjectives: "Advisor", writingStyle: null });
     const rows = await client.query(
       "SELECT l.key, w.company, w.role_objectives FROM person_work w JOIN pipelines l ON l.id = w.pipeline_id WHERE w.person_id = $1 ORDER BY l.key",
       [ann.personId],

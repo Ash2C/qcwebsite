@@ -11,11 +11,11 @@ vi.mock("@/lib/monsoon/todos", async (orig) => ({
 }));
 vi.mock("@/lib/monsoon/accounts/store", () => ({ withAccountsDb: vi.fn(async (fn: (db: unknown) => unknown) => fn("accounts db")) }));
 vi.mock("@/lib/monsoon/drive/link", () => ({ loadDriveLink: vi.fn() }));
-vi.mock("@/lib/monsoon/accounts/profile", () => ({ loadAskContext: vi.fn() }));
+vi.mock("@/lib/monsoon/accounts/profile", () => ({ loadAskContext: vi.fn(), loadWriterPage: vi.fn() }));
 vi.mock("@/lib/monsoon/accounts/account", async () =>
   (await import("@/lib/monsoon/testing/account")).mockRequireAccount(),
 );
-import { loadAskContext } from "@/lib/monsoon/accounts/profile";
+import { loadAskContext, loadWriterPage } from "@/lib/monsoon/accounts/profile";
 import { withAccountsDb } from "@/lib/monsoon/accounts/store";
 import { signSession } from "@/lib/monsoon/auth";
 import { loadDriveLink } from "@/lib/monsoon/drive/link";
@@ -40,12 +40,14 @@ function req(body: unknown, raw?: string): Request {
     body: raw ?? JSON.stringify(body),
   });
 }
+const WRITER = { about: "Partner at Acme.", style: "Ask, never push." };
 const valid = (over: Record<string, unknown> = {}) => ({ estate: "main", today: "2026-12-28", ids: [ID], ...over });
 const manyIds = (n: number) => Array.from({ length: n }, (_, i) => `id-${i}`);
 
 beforeEach(() => {
   vi.setSystemTime("2026-12-28T12:00:00Z"); // the day the requests say it is
   planTodos.mockReset().mockResolvedValue(PLANS);
+  vi.mocked(loadWriterPage).mockReset().mockResolvedValue(WRITER);
   todosReady.mockReset().mockResolvedValue(true);
   listTodos.mockReset().mockResolvedValue({ open: [MINE, THEIRS], done: [{ id: DONE, mine: true, status: "done" }] });
   account = fakeAccount({ claude: FAKE_CLAUDE, model: "claude-test-1", db: FAKE_DB });
@@ -61,6 +63,14 @@ describe("POST /api/monsoon/rain/plan", () => {
     const anthropic = vi.spyOn(account, "anthropic");
     expect((await POST(req(valid()))).status).toBe(200);
     expect(anthropic.mock.calls).toEqual([[{ timeout: 45_000, action: "rain_plan" }]]);
+  });
+
+  it("reads how the user writes in this CRM, and plans without it when it cannot be read", async () => {
+    await POST(req(valid()));
+    expect(vi.mocked(loadWriterPage).mock.calls[0][1]).toBe("main");
+    vi.mocked(loadWriterPage).mockResolvedValue(null);
+    expect((await POST(req(valid()))).status).toBe(200);
+    expect(planTodos.mock.calls[1][5]).toBeNull();
   });
 
   it("answers 401 signed out and does not call the model", async () => {
@@ -92,7 +102,7 @@ describe("POST /api/monsoon/rain/plan", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ plans: PLANS });
     expect(listTodos.mock.calls[0].slice(0, 3)).toEqual([FAKE_DB, { ownerKey: "VF", appOwnerKeys: ["VF"], solo: true }, "2026-12-28"]);
-    expect(planTodos).toHaveBeenCalledWith(FAKE_CLAUDE, "claude-test-1", [MINE], "2026-12-28", undefined);
+    expect(planTodos).toHaveBeenCalledWith(FAKE_CLAUDE, "claude-test-1", [MINE], "2026-12-28", undefined, WRITER);
     expect(vi.mocked(account.beginAi).mock.calls).toEqual([["ask"]]);
     expect(vi.mocked(account.record).mock.calls).toEqual([["ask", "main"]]);
     expect(account.noteClaude).toHaveBeenCalledWith();

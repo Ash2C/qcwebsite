@@ -76,6 +76,21 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
+/**
+ * For a message's own copy event (select and copy, by hand): only the words go along. Otherwise the
+ * browser adds this page's font and size, and the email it is pasted into shows them.
+ */
+export function copyWordsOnly(event: { target: EventTarget | null; clipboardData: DataTransfer | null; preventDefault(): void }): void {
+  const field = event.target;
+  const words =
+    field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement
+      ? field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0)
+      : (window.getSelection()?.toString() ?? "");
+  if (words === "" || !event.clipboardData) return;
+  event.preventDefault();
+  event.clipboardData.setData("text/plain", words);
+}
+
 /** The phone's share sheet, else the clipboard. A share sheet the user closed is `failed`: nothing went anywhere. */
 export async function shareText(text: string): Promise<"shared" | "copied" | "failed"> {
   const nav = typeof navigator === "undefined" ? undefined : navigator;

@@ -46,6 +46,7 @@ function input(over: Partial<WorkInput> = {}): WorkInput {
     change: null,
     research: null,
     objectives: null,
+    writer: { about: null, style: null },
     emails: [],
     emailsFailed: false,
     companySite: null,
@@ -471,6 +472,33 @@ describe("workOn", () => {
     expect(create).toHaveBeenCalledTimes(1);
     expect(sent().model).toBe("m1");
     expect(data()).toMatchObject({ today: TODAY, direction: "Short email with the deck", notes: ["Met at demo day."] });
+  });
+
+  it("tells the model the weekday and the coming days, and that a later day means scheduling", async () => {
+    await workOn(client, "m1", subject(), input(), "2026-12-28");
+    expect(data()).toMatchObject({ weekday: "Monday" });
+    expect(data().next_days).toHaveLength(14);
+    expect(data().next_days[0]).toBe("Tuesday 2026-12-29");
+    expect(data().next_days[13]).toBe("Monday 2027-01-11");
+    expect(sent().system).toContain("the user wants it scheduled, not done now");
+  });
+
+  it("sends how the user writes, and nothing when there is no guide", async () => {
+    await workOn(client, "m1", subject(), input({ writer: { about: "Partner at Acme.", style: "Ask, never push." } }), TODAY);
+    expect(data()).toMatchObject({ about_user: "Partner at Acme.", how_i_write: "Ask, never push." });
+    create.mockClear();
+    await workOn(client, "m1", subject(), input(), TODAY);
+    expect(data()).not.toHaveProperty("how_i_write");
+  });
+
+  it("keeps the later To Do of a message, on a later day only", async () => {
+    const later = async (new_date: string, later_title = "Call Anna") => {
+      create.mockResolvedValue(reply(raw({ later_title, new_date })));
+      return ((await workOn(client, "m1", subject(), input(), "2026-12-28")) as { later?: unknown }).later;
+    };
+    expect(await later("2027-01-05")).toEqual({ title: "Call Anna", dueDate: "2027-01-05" });
+    for (const day of ["2026-12-28", "2026-12-01", "", "2027-02-31"]) expect(await later(day)).toBeUndefined();
+    expect(await later("2027-01-05", " ")).toBeUndefined();
   });
 
   it("keeps the recipient's address and number out of everything it sends", async () => {

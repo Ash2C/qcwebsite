@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { dayLabel } from "@/lib/monsoon/ask/describe";
 import type { Sealed } from "@/lib/monsoon/rain/types";
 import type { TodoTarget } from "../api";
 import { useAskPage, useReportBusy } from "../askPage";
@@ -74,11 +75,15 @@ async function markSent({ row, sealed, result, handed }: Waiting, p: Props): Pro
   p.onChanged();
 }
 
-async function followUp({ row, sealed, result }: Waiting, days: number, p: Props): Promise<void> {
+/** `when`: a number of days from today, or the later To Do the direction asked for. */
+async function followUp({ row, sealed, result }: Waiting, when: number | { title: string; dueDate: string }, p: Props): Promise<void> {
   const { target } = cards.of(sealed);
-  const title = (result.to ? `Follow up with ${result.to.name}` : `Follow up: ${row.title}`).slice(0, MAX_TITLE);
+  const { title, dueDate } =
+    typeof when === "number"
+      ? { title: (result.to ? `Follow up with ${result.to.name}` : `Follow up: ${row.title}`).slice(0, MAX_TITLE), dueDate: addDays(localToday(), when) }
+      : when;
   const add = (to: TodoTarget | null): Promise<TodoReply> =>
-    writeTodo(p.estate.key, { action: "add", title, dueDate: addDays(localToday(), days), ...(to ? { target: to } : {}), source: "next" });
+    writeTodo(p.estate.key, { action: "add", title, dueDate, ...(to ? { target: to } : {}), source: "next" });
   let reply = await add(target);
   // A person Monsoon found may not be in this pipeline: the follow-up then has no contact.
   if (result.found && reply?.status === 400 && serverWords(reply) === NOT_ON_PIPELINE) reply = await add(null);
@@ -121,6 +126,8 @@ function WaitingRow({ w, p, askBusy }: { w: Waiting; p: Props; askBusy: boolean 
   const [copied, setCopied] = useState<boolean | null>(null); // null: not asked
   const off = busy || askBusy; // one write at a time, Ask's included
   const name = result.to?.name ?? row.title;
+  // Its day can have passed while the message waited.
+  const later = result.later && result.later.dueDate >= localToday() ? result.later : null;
   const subject = handed.subject?.trim(); // in full when open; a body shows in full below it
   return (
     <li aria-label={row.title} className={`${card} flex min-w-0 flex-col gap-2 px-4 py-3`}>
@@ -153,12 +160,17 @@ function WaitingRow({ w, p, askBusy }: { w: Waiting; p: Props; askBusy: boolean 
         </div>
       ) : (
         <div role="group" aria-label={`Follow up with ${name}`} className="flex flex-wrap items-center gap-2">
-          <span className={muted}>Follow up?</span>
+          <span className={`${muted} min-w-0 break-words`}>{later ? later.title : "Follow up?"}</span>
+          {later ? (
+            <button type="button" className={chip(false)} disabled={off} onClick={() => void cards.run(sealed, p, () => followUp(w, later, p))}>
+              {dayLabel(later.dueDate)}
+            </button>
+          ) : null}
           <button type="button" className={chip(false)} disabled={busy} onClick={() => cards.put(sealed, { step: "over" })}>
             None
           </button>
           {DAYS.map(([label, days]) => (
-            <button key={label} type="button" className={chip(false)} disabled={off} onClick={() => void cards.run(sealed, p, () => followUp(w, days, p))}>
+            <button key={label} type="button" className={chip(false)} disabled={off} onClick={() => void cards.run(sealed, p, () => followUp(w, later ? { title: later.title, dueDate: addDays(localToday(), days) } : days, p))}>
               {label}
             </button>
           ))}

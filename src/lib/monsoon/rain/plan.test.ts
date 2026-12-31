@@ -89,6 +89,13 @@ describe("planTodos", () => {
     });
   });
 
+  it("sends who the user is and how they write, when that is on file", async () => {
+    const { client, create } = fakeClient([planned("a")]);
+    await planTodos(client, "m", [todo("a")], "2026-12-28", undefined, { about: "Partner at Acme.", style: "Ask, never push." });
+    expect(JSON.parse(create.mock.calls[0][0].messages[0].content[0].text)).toMatchObject({ about_user: "Partner at Acme.", how_i_write: "Ask, never push." });
+    expect(create.mock.calls[0][0].system).toContain("how_i_write");
+  });
+
   it("does not call Claude for no To Dos", async () => {
     const { client, create } = fakeClient([]);
     expect(await planTodos(client, "claude-test-1", [], "2026-12-28")).toEqual([]);

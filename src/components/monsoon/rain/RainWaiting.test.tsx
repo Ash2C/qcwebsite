@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dayLabel } from "@/lib/monsoon/ask/describe";
 import type { RainResult } from "@/lib/monsoon/rain/types";
 import * as api from "../api";
 import { addDays, localToday } from "../todoDates";
@@ -110,6 +111,21 @@ describe("RainWaiting", () => {
     });
     expect(screen.queryByText("Waiting for you to send")).not.toBeInTheDocument();
     expect(log).toEqual(["approving", "sent t1", "changed", "ended", "approving", "changed", "ended"]);
+  });
+
+  it("offers the later To Do the direction asked for, with its own day", async () => {
+    show(rowOf({}, { later: { title: "Call Joe", dueDate: addDays(localToday(), 30) } }));
+    await tap("Sent");
+    expect(screen.getByText("Call Joe")).toBeInTheDocument();
+    await tap(dayLabel(addDays(localToday(), 30)));
+    expect(bodies()[1]).toEqual({ action: "add", title: "Call Joe", dueDate: addDays(localToday(), 30), target: { personId: "p1" }, source: "next" });
+  });
+
+  it("offers the usual follow-up once the later day has passed", async () => {
+    show(rowOf({}, { later: { title: "Call Joe", dueDate: addDays(localToday(), -1) } }));
+    await tap("Sent");
+    expect(screen.getByText("Follow up?")).toBeInTheDocument();
+    expect(screen.queryByText("Call Joe")).not.toBeInTheDocument();
   });
 
   it("None adds nothing", async () => {

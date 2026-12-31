@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAccount } from "@/lib/monsoon/accounts/account";
+import { loadWriterPage } from "@/lib/monsoon/accounts/profile";
 import { readJson } from "@/lib/monsoon/body";
 import { claudeFailureResponse } from "@/lib/monsoon/claude-failure";
 import { resolveToday } from "@/lib/monsoon/today";
@@ -17,6 +18,7 @@ const MAX_BODY = 4096;
 const SEARCH_MS = 28_000;
 const NOT_READY = "To do is being set up for this CRM.";
 const GONE = "That to-do is no longer there.";
+const NO_PAGE = "Could not read how you write. Try again.";
 const FAILED = "Could not help with this to-do. Try again.";
 
 function bad(error: string) {
@@ -49,6 +51,7 @@ export async function POST(request: Request) {
 
   // Two steps share the request's time: looking the to-do up in the CRM (with the connection open),
   // then the draft (after it is given back). The search stops in time to leave the draft its share.
+  const pendingWriter = loadWriterPage({ customerId: account.customer.id, personId: account.person.id }, estate.key);
   const remainingForSearch = () => SEARCH_MS - (Date.now() - startedAt);
   type Step = { subject: HelpSubject } | { stop: "not_ready" | "gone" } | { aiError: unknown };
   let step: Step;
@@ -97,7 +100,10 @@ export async function POST(request: Request) {
 
   try {
     if ("aiError" in step) throw step.aiError;
-    const help = await helpWithTodo(account.anthropic({ timeout: 25_000, action: "todo_help" }), account.model(), step.subject, today, forced);
+    // Without the guide a message could ask what the user never asks: better none than that.
+    const writer = await pendingWriter;
+    if (writer === null) return NextResponse.json({ error: NO_PAGE }, { status: 502 });
+    const help = await helpWithTodo(account.anthropic({ timeout: 25_000, action: "todo_help" }), account.model(), step.subject, today, forced, writer);
     await account.noteClaude();
     await account.record("ask", estate.key);
     return NextResponse.json(help);

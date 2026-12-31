@@ -50,6 +50,8 @@ describe("matchDirection", () => {
     expect(request.model).toBe("claude-test-1");
     expect(JSON.parse(request.messages[0].content[0].text)).toEqual({
       today: "2026-12-28",
+      weekday: "Monday",
+      next_days: expect.arrayContaining(["Tuesday 2026-12-29", "Monday 2027-01-11"]),
       instruction: TEXT,
       todos: [
         {

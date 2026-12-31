@@ -35,7 +35,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
     const r = await client.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
     expect(r.rows.map((x) => x.tablename).sort()).toEqual([...TABLES].sort());
     const m = await client.query("SELECT version FROM accounts_migrations");
-    expect(m.rows.map((x) => x.version).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(m.rows.map((x) => x.version).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
   });
 
   it("applies defaults to customers", async () => {
@@ -123,7 +123,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
     const { join } = await import("node:path");
     await client.query(readFileSync(join(__dirname, "schema.sql"), "utf8"));
     const m = await client.query("SELECT count(*)::int AS n FROM accounts_migrations");
-    expect(m.rows[0].n).toBe(12);
+    expect(m.rows[0].n).toBe(13);
   });
 
   it("version 4: people gain phone and email, and the two page tables have their columns", async () => {
@@ -144,6 +144,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
       "role_objectives text YES",
       "updated_at timestamp with time zone NO",
       "website text YES",
+      "writing_style text YES", // version 13
     ]);
     expect(await cols("person_notes")).toEqual([
       "body text NO",
@@ -572,7 +573,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
       const l = await c2.query("SELECT purpose FROM setup_links WHERE token_hash = 'v1tok'");
       expect(l.rows[0].purpose).toBe("connect");
       const m = await c2.query("SELECT max(version)::int AS v FROM accounts_migrations");
-      expect(m.rows[0].v).toBe(12);
+      expect(m.rows[0].v).toBe(13);
     } finally {
       await c2.end();
       await db.reset();
