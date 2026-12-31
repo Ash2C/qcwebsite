@@ -1,3 +1,4 @@
+import { NO_VOICE } from "../voice/styles";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { HelpSubject } from "../todo-help";
@@ -46,7 +47,7 @@ function input(over: Partial<WorkInput> = {}): WorkInput {
     change: null,
     research: null,
     objectives: null,
-    writer: { about: null, style: null },
+    writer: { about: null, voice: NO_VOICE },
     emails: [],
     emailsFailed: false,
     companySite: null,
@@ -484,11 +485,27 @@ describe("workOn", () => {
   });
 
   it("sends how the user writes, and nothing when there is no guide", async () => {
-    await workOn(client, "m1", subject(), input({ writer: { about: "Partner at Acme.", style: "Ask, never push." } }), TODAY);
-    expect(data()).toMatchObject({ about_user: "Partner at Acme.", how_i_write: "Ask, never push." });
+    await workOn(client, "m1", subject(), input({ writer: { about: "Partner at Acme.", voice: { general: null, styles: { email: "Ask, never push." }, learned: {}, checks: [] } } }), TODAY);
+    expect(data()).toMatchObject({ about_user: "Partner at Acme.", how_i_write: { email: "Ask, never push." } });
     create.mockClear();
     await workOn(client, "m1", subject(), input(), TODAY);
     expect(data()).not.toHaveProperty("how_i_write");
+  });
+
+  it("writes a message again when it holds a banned phrase, and says so when it still does", async () => {
+    const writer = { about: null, voice: { ...NO_VOICE, checks: [{ pattern: "circle back", flags: "i", label: "circle back" }] } };
+    const bad = raw({ body: "Hi Anna, I wanted to Circle back on the deck." });
+    create.mockResolvedValueOnce(reply(bad)).mockResolvedValueOnce(reply(raw({ body: "Hi Anna, any thoughts on the deck?" })));
+    const go = (rewriteBy?: number) => workOn(client, "m1", subject(), input({ writer, ...(rewriteBy ? { rewriteBy } : {}) }), TODAY);
+    expect(await go(Date.now() + 30_000)).toMatchObject({ body: "Hi Anna, any thoughts on the deck?", note: null });
+    expect(JSON.parse(create.mock.calls[1][0].messages[0].content[0].text).rewrite.remove).toEqual(["Circle back"]);
+    expect(data().how_i_write).toEqual({ never_write: ["circle back"] });
+
+    create.mockReset().mockResolvedValueOnce(reply(bad)).mockRejectedValueOnce(new Error("slow"));
+    expect(await go(Date.now() + 30_000)).toMatchObject({ body: expect.stringContaining("Circle back"), note: 'Against your style: "Circle back".' });
+    create.mockReset().mockResolvedValue(reply(bad));
+    await go(Date.now() + 1000); // no time left
+    expect(create).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the later To Do of a message, on a later day only", async () => {

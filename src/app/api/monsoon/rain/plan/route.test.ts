@@ -40,7 +40,7 @@ function req(body: unknown, raw?: string): Request {
     body: raw ?? JSON.stringify(body),
   });
 }
-const WRITER = { about: "Partner at Acme.", style: "Ask, never push." };
+const WRITER = { about: "Partner at Acme.", voice: { general: null, styles: { email: "Ask, never push." }, learned: {}, checks: [] } };
 const valid = (over: Record<string, unknown> = {}) => ({ estate: "main", today: "2026-12-28", ids: [ID], ...over });
 const manyIds = (n: number) => Array.from({ length: n }, (_, i) => `id-${i}`);
 

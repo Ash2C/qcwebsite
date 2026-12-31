@@ -2950,7 +2950,7 @@ describe("The user's own page", () => {
   const BO = { id: "p-bo", name: "Bo Chen" };
   const PAGE = {
     person: { name: "Dana Lee", phone: "+31 6 1234 5678", email: null },
-    work: { company: "Acme Ltd", website: null, roleObjectives: null, writingStyle: null },
+    work: { company: "Acme Ltd", website: null, roleObjectives: null },
     notes: [{ id: "n1", body: "Prefers short answers.", at: "2026-11-20T09:00:00Z" }],
     notesTotal: 1,
   };
@@ -3196,7 +3196,7 @@ describe("Importing contacts", () => {
   const BO = { id: "p-bo", name: "Bo Chen" };
   const PAGE = {
     person: { name: "Dana Lee", phone: null, email: null },
-    work: { company: null, website: null, roleObjectives: null, writingStyle: null },
+    work: { company: null, website: null, roleObjectives: null },
     notes: [],
     notesTotal: 0,
   };

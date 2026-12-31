@@ -10,7 +10,7 @@ const TABLES = [
   "person_work", "person_notes", "signups", "trial_uses", "trial_key_health", "ask_feedback", "gmail_link",
   "connector_access", "connector_clients", "connector_grants", "connector_old_refresh", "connector_codes",
   "ai_usage",
-  "drive_link",
+  "drive_link", "voice_styles",
 ];
 
 describe.skipIf(!db.available)("accounts schema", () => {
@@ -31,11 +31,11 @@ describe.skipIf(!db.available)("accounts schema", () => {
     return r.rows[0].id;
   }
 
-  it("creates all twenty-one tables and records migrations 1 to 12", async () => {
+  it("creates every table and records each migration", async () => {
     const r = await client.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
     expect(r.rows.map((x) => x.tablename).sort()).toEqual([...TABLES].sort());
     const m = await client.query("SELECT version FROM accounts_migrations");
-    expect(m.rows.map((x) => x.version).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    expect(m.rows.map((x) => x.version).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
   });
 
   it("applies defaults to customers", async () => {
@@ -123,7 +123,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
     const { join } = await import("node:path");
     await client.query(readFileSync(join(__dirname, "schema.sql"), "utf8"));
     const m = await client.query("SELECT count(*)::int AS n FROM accounts_migrations");
-    expect(m.rows[0].n).toBe(13);
+    expect(m.rows[0].n).toBe(14);
   });
 
   it("version 4: people gain phone and email, and the two page tables have their columns", async () => {
@@ -573,7 +573,7 @@ describe.skipIf(!db.available)("accounts schema", () => {
       const l = await c2.query("SELECT purpose FROM setup_links WHERE token_hash = 'v1tok'");
       expect(l.rows[0].purpose).toBe("connect");
       const m = await c2.query("SELECT max(version)::int AS v FROM accounts_migrations");
-      expect(m.rows[0].v).toBe(13);
+      expect(m.rows[0].v).toBe(14);
     } finally {
       await c2.end();
       await db.reset();

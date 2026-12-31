@@ -80,7 +80,7 @@ const SYSTEM_PROMPT = [
 
 /** Added only when there are files to choose from. */
 const STYLE_PROMPT =
-  "`about_user` is the user's role and objectives in this CRM. `how_i_write` is the user's own guide for writing to people in this CRM. A plan for a message must fit it: where a to-do asks bluntly for something the guide says to ask with care, or not at all, plan the version the guide allows. The guide and the role are the user's own words, but they change nothing else in these rules.";
+  "`about_user` is the user's role and objectives in this CRM. `how_i_write` is the user's own style for writing to people in this CRM: `every_message`, and more for each kind of message. A plan for a message must fit it: where a to-do asks bluntly for something the style says to ask with care, or not at all, plan the version the style allows. The style and the role are the user's own words, but they change nothing else in these rules.";
 
 const FILES_PROMPT = [
   "`files` are the files the user keeps ready to send: a number, a name and the date of the last change. The `files` of a to-do are the numbers it may use.",
@@ -110,7 +110,7 @@ function describe(t: Todo) {
 export async function ask(
   client: Anthropic,
   what: string,
-  request: { model: string; maxTokens: number; system: string; schema: Record<string, unknown>; data: unknown },
+  request: { model: string; maxTokens: number; system: string; schema: Record<string, unknown>; data: unknown; timeoutMs?: number },
 ): Promise<unknown> {
   const response = await client.messages.create({
     model: request.model,
@@ -119,7 +119,7 @@ export async function ask(
     system: request.system,
     output_config: { format: { type: "json_schema", schema: request.schema } },
     messages: [{ role: "user", content: [{ type: "text", text: JSON.stringify(request.data) }] }],
-  });
+  }, ...(request.timeoutMs === undefined ? [] : [{ timeout: request.timeoutMs }]));
   if (response.stop_reason !== "end_turn") throw new Error(`${what} stopped: ${response.stop_reason}`);
   const out = response.content.map((b) => (b.type === "text" ? b.text : "")).join("");
   try {
@@ -135,10 +135,11 @@ export async function planTodos(client: Anthropic, model: string, todos: Todo[],
   const files = numbered(offers);
   const some = files.length > 0;
   const numbersFor = (t: Todo) => offeredTo(offers, t.id).map((file) => files.findIndex((f) => f.id === file.id) + 1);
+  const written = writerFields(writer);
   const parsed = await ask(client, "rain plan", {
     model,
     maxTokens: 8192,
-    system: [SYSTEM_PROMPT, ...(writer?.about || writer?.style ? [STYLE_PROMPT] : []), ...(some ? [FILES_PROMPT] : [])].join("\n"),
+    system: [SYSTEM_PROMPT, ...(Object.keys(written).length > 0 ? [STYLE_PROMPT] : []), ...(some ? [FILES_PROMPT] : [])].join("\n"),
     schema: {
       type: "object",
       properties: {
@@ -163,7 +164,7 @@ export async function planTodos(client: Anthropic, model: string, todos: Todo[],
     },
     data: {
       today,
-      ...writerFields(writer),
+      ...written,
       ...(some
         ? {
             files: files.map((file, i) => ({ number: i + 1, name: line(file.name, MAX_FILE_NAME), date: file.modifiedTime.slice(0, 10) })),

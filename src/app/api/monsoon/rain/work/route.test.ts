@@ -25,6 +25,8 @@ vi.mock("@/lib/monsoon/ask/queries", async (orig) => ({
   vocabulary: (...a: unknown[]) => vocabulary(...a),
 }));
 const loadAskContext = vi.fn();
+const loadVoice = vi.fn();
+vi.mock("@/lib/monsoon/voice/styles", async (orig) => ({ ...(await orig<object>()), loadVoice: (...a: unknown[]) => loadVoice(...a) }));
 vi.mock("@/lib/monsoon/accounts/profile", () => ({ loadAskContext: (...a: unknown[]) => loadAskContext(...a) }));
 const gmailSetup = vi.fn();
 const gmailRun = vi.fn();
@@ -102,6 +104,7 @@ beforeEach(() => {
   readSubject.mockReset().mockResolvedValue(PERSON);
   vocabulary.mockReset().mockResolvedValue({ stages: [{ key: "passed", label: "Passed", ord: 1, terminal: true }], roles: [{ key: "lp", label: "LP" }], owners: [] });
   loadAskContext.mockReset().mockResolvedValue({ page: PAGE, ownerNames: {} });
+  loadVoice.mockReset().mockResolvedValue({ general: null, styles: {}, learned: {}, checks: [] });
   gmailSetup.mockReset().mockResolvedValue(null);
   gmailRun.mockReset().mockImplementation(async (name: string, i: { thread_id?: string }) =>
     name === "search_email"
@@ -447,11 +450,12 @@ describe("POST /api/monsoon/rain/work", () => {
   });
 
   it("a message is written with how the user writes in this CRM, or not at all", async () => {
-    loadAskContext.mockResolvedValue({ page: { ...PAGE, work: { ...PAGE.work, writingStyle: "Ask, never push." } }, ownerNames: {} });
+    loadVoice.mockResolvedValue({ general: null, styles: { email: "Ask, never push." }, learned: { email: "Opens with Hi." }, checks: [] });
     expect(await (await POST(req(valid()))).json()).toHaveProperty("sealed");
-    expect(prompt().how_i_write).toBe("Ask, never push.");
+    expect(prompt().how_i_write).toEqual({ email: "Ask, never push.", seen_in_sent_email: "Opens with Hi." });
+    expect(loadVoice.mock.calls[0][1]).toBe("main");
     create.mockClear();
-    loadAskContext.mockRejectedValue(new Error("down"));
+    loadVoice.mockRejectedValue(new Error("down"));
     expect((await POST(req(valid()))).status).toBe(502);
     expect(create).not.toHaveBeenCalled();
   });

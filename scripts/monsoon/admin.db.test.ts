@@ -41,28 +41,28 @@ describe.skipIf(!db.available)("monsoon admin", () => {
 
   it("migrate is idempotent", async () => {
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toContain("Schema already applied (version 13).");
-    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(13);
+    expect(text()).toContain("Schema already applied (version 14).");
+    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(14);
   });
 
-  it("migrate applies version 13 to an empty database and says so", async () => {
+  it("migrate applies version 14 to an empty database and says so", async () => {
     await client.query("DROP SCHEMA public CASCADE");
     await client.query("CREATE SCHEMA public");
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 13).");
+    expect(text()).toBe("Schema applied (version 14).");
     expect((await client.query("SELECT to_regclass('public.person_notes') AS t")).rows[0].t).not.toBeNull();
     expect((await client.query("SELECT to_regclass('public.gmail_link') AS t")).rows[0].t).not.toBeNull();
   });
 
-  it("migrate brings a version 3 database up to version 13", async () => {
+  it("migrate brings a version 3 database up to version 14", async () => {
     await client.query("DELETE FROM accounts_migrations WHERE version >= 4");
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 13).");
+    expect(text()).toBe("Schema applied (version 14).");
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema already applied (version 13).");
+    expect(text()).toBe("Schema already applied (version 14).");
   });
 
-  it("migrate brings a version 4 database up to version 13", async () => {
+  it("migrate brings a version 4 database up to version 14", async () => {
     // A database as the live one is today: version 4 applied, with no Granola columns, the version 4
     // action list, a profile activity row, and no version 5 marker.
     await run(["customer", "add", "acme", "Acme"]);
@@ -82,18 +82,18 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     await expect(granola()).rejects.toMatchObject({ code: "23514" });
 
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 13).");
-    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(13);
+    expect(text()).toBe("Schema applied (version 14).");
+    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(14);
     const p = await client.query("SELECT display_name, granola_key_enc, granola_status, granola_checked_at, granola_key_set_at FROM people");
     expect(p.rows).toEqual([
       { display_name: "Ann", granola_key_enc: null, granola_status: null, granola_checked_at: null, granola_key_set_at: null },
     ]);
     await granola();
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema already applied (version 13).");
+    expect(text()).toBe("Schema already applied (version 14).");
   });
 
-  it("migrate brings a version 5 database up to version 13, keeping people and their passcodes", async () => {
+  it("migrate brings a version 5 database up to version 14, keeping people and their passcodes", async () => {
     // A database as the live one is today: version 5, no signups table, passcodes required, no Google
     // id, no shared schema, and the version 5 action list.
     await run(["customer", "add", "acme", "Acme"]);
@@ -114,16 +114,16 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     await expect(approve()).rejects.toMatchObject({ code: "23514" });
 
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 13).");
+    expect(text()).toBe("Schema applied (version 14).");
     const p = await client.query("SELECT display_name, passcode_hash, google_sub FROM people");
     expect(p.rows).toEqual([{ display_name: "Ann", passcode_hash: before, google_sub: null }]);
     expect((await client.query("SELECT to_regclass('public.signups') AS t")).rows[0].t).not.toBeNull();
     await approve();
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema already applied (version 13).");
+    expect(text()).toBe("Schema already applied (version 14).");
   });
 
-  it("migrate brings a version 8 database up to version 13 (the Gmail link), keeping its rows", async () => {
+  it("migrate brings a version 8 database up to version 14 (the Gmail link), keeping its rows", async () => {
     // A database as the live one is before Gmail: version 8, no gmail_link table, the version 8 action
     // list and setup link purposes, a speak activity row and an unused key link, and no version 9 marker.
     await run(["customer", "add", "acme", "Acme"]);
@@ -146,8 +146,8 @@ describe.skipIf(!db.available)("monsoon admin", () => {
          ADD CONSTRAINT setup_links_purpose_check CHECK (purpose IN ('connect', 'replace', 'host', 'key'))`,
     );
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 13).");
-    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(13);
+    expect(text()).toBe("Schema applied (version 14).");
+    expect((await client.query("SELECT max(version)::int AS v FROM accounts_migrations")).rows[0].v).toBe(14);
     expect((await client.query("SELECT to_regclass('public.gmail_link') AS t")).rows[0].t).not.toBeNull();
     expect((await client.query("SELECT count(*)::int AS n FROM activity WHERE action = 'speak'")).rows[0].n).toBe(1);
     expect((await client.query("SELECT count(*)::int AS n FROM setup_links WHERE token_hash = 'v8key'")).rows[0].n).toBe(1);
@@ -156,25 +156,25 @@ describe.skipIf(!db.available)("monsoon admin", () => {
       "INSERT INTO setup_links (customer_id, token_hash, purpose, expires_at) SELECT id, 'v9gm', 'gmail', now() + interval '10 minutes' FROM customers",
     );
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema already applied (version 13).");
+    expect(text()).toBe("Schema already applied (version 14).");
   });
 
-  it("migrate brings a version 10 database up to version 13, keeping its rows", async () => {
+  it("migrate brings a version 10 database up to version 14, keeping its rows", async () => {
     // A database as the live one is before the usage log: version 10, no ai_usage and no drive_link table.
     await run(["customer", "add", "acme", "Acme"]);
     await client.query("INSERT INTO activity (customer_id, action) SELECT id, 'ask' FROM customers");
     await client.query("DELETE FROM accounts_migrations WHERE version >= 11");
     await client.query("DROP TABLE IF EXISTS ai_usage, drive_link");
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 13).");
+    expect(text()).toBe("Schema applied (version 14).");
     expect((await client.query("SELECT to_regclass('public.ai_usage') AS t")).rows[0].t).not.toBeNull();
     expect((await client.query("SELECT to_regclass('public.drive_link') AS t")).rows[0].t).not.toBeNull();
     expect((await client.query("SELECT count(*)::int AS n FROM activity WHERE action = 'ask'")).rows[0].n).toBe(1);
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema already applied (version 13).");
+    expect(text()).toBe("Schema already applied (version 14).");
   });
 
-  it("migrate brings a version 11 database up to version 13 only, keeping its usage rows", async () => {
+  it("migrate brings a version 11 database up to version 14 only, keeping its usage rows", async () => {
     // A database as main leaves it: the usage log is there, Google Drive is not.
     await run(["customer", "add", "acme", "Acme"]);
     const used = (action: string) =>
@@ -194,15 +194,15 @@ describe.skipIf(!db.available)("monsoon admin", () => {
     const applied = async () => (await client.query("SELECT * FROM accounts_migrations ORDER BY version")).rows;
     const before = await applied();
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema applied (version 13).");
+    expect(text()).toBe("Schema applied (version 14).");
     const after = await applied();
     expect(after.slice(0, 11)).toEqual(before);
-    expect(after.map((v) => v.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    expect(after.map((v) => v.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
     expect((await client.query("SELECT to_regclass('public.drive_link') AS t")).rows[0].t).not.toBeNull();
     expect((await client.query("SELECT count(*)::int AS n FROM ai_usage")).rows[0].n).toBe(1);
     await used("rain_work");
     expect(await run(["migrate"])).toBe(0);
-    expect(text()).toBe("Schema already applied (version 13).");
+    expect(text()).toBe("Schema already applied (version 14).");
     expect(await applied()).toEqual(after);
   });
 

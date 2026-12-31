@@ -4,11 +4,12 @@
 // on both, so a person reaches only their own rows and only their own customer's pipelines.
 // Notes only accumulate: this module inserts them and never changes or removes one.
 import type { Client } from "pg";
+import { loadVoice, type Voice } from "../voice/styles";
 import { evictAccount, withAccountsDb } from "./store";
 
 export type UserPage = {
   person: { name: string; phone: string | null; email: string | null };
-  work: { company: string | null; website: string | null; roleObjectives: string | null; writingStyle: string | null };
+  work: { company: string | null; website: string | null; roleObjectives: string | null };
   /** Newest first, at most 50, ISO times. */
   notes: { id: string; body: string; at: string }[];
   /** Every note of this person in this pipeline, including those not listed. */
@@ -22,8 +23,6 @@ export type PageInput = {
   company: string | null;
   website: string | null;
   roleObjectives: string | null;
-  /** Left out by a page opened before this field existed: what is on file then stays. */
-  writingStyle?: string | null;
 };
 
 /** The signed-in customer and person, as the session gives them. */
@@ -34,7 +33,7 @@ export type AskContext = { page: UserPage; ownerNames: Record<string, string> };
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
-const MAX = { name: 80, phone: 40, email: 200, company: 200, website: 300, roleObjectives: 4000, writingStyle: 4000, note: 2000 } as const;
+const MAX = { name: 80, phone: 40, email: 200, company: 200, website: 300, roleObjectives: 4000, note: 2000 } as const;
 const NOTES_SHOWN = 50;
 const ASK_TIMEOUT_MS = 3000;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -91,8 +90,6 @@ export function parsePageInput(body: unknown): Parsed<PageInput> {
   }
   const roleObjectives = optional(b.roleObjectives, "Role and objectives", MAX.roleObjectives, multiLine);
   if (!roleObjectives.ok) return roleObjectives;
-  const writingStyle = optional(b.writingStyle, "How I write", MAX.writingStyle, multiLine);
-  if (!writingStyle.ok) return writingStyle;
 
   return {
     ok: true,
@@ -103,7 +100,6 @@ export function parsePageInput(body: unknown): Parsed<PageInput> {
       company: company.value,
       website: website.value,
       roleObjectives: roleObjectives.value,
-      ...(b.writingStyle === undefined ? {} : { writingStyle: writingStyle.value }),
     },
   };
 }
@@ -133,7 +129,7 @@ async function readPage(db: Client, who: Who, pipelineId: string): Promise<UserP
     who.personId,
   ]);
   if (p.rowCount !== 1) throw new Error("Person not found");
-  const w = await db.query("SELECT company, website, role_objectives, writing_style FROM person_work WHERE person_id = $1 AND pipeline_id = $2", [
+  const w = await db.query("SELECT company, website, role_objectives FROM person_work WHERE person_id = $1 AND pipeline_id = $2", [
     who.personId,
     pipelineId,
   ]);
@@ -146,14 +142,13 @@ async function readPage(db: Client, who: Who, pipelineId: string): Promise<UserP
     [who.personId, pipelineId, NOTES_SHOWN],
   );
   const person = p.rows[0] as { display_name: string; phone: string | null; email: string | null };
-  const work = w.rows[0] as { company: string | null; website: string | null; role_objectives: string | null; writing_style: string | null } | undefined;
+  const work = w.rows[0] as { company: string | null; website: string | null; role_objectives: string | null } | undefined;
   return {
     person: { name: person.display_name, phone: person.phone ?? null, email: person.email ?? null },
     work: {
       company: work?.company ?? null,
       website: work?.website ?? null,
       roleObjectives: work?.role_objectives ?? null,
-      writingStyle: work?.writing_style ?? null,
     },
     notes: (n.rows as { id: string; body: string; created_at: Date }[]).map((r) => ({
       id: r.id,
@@ -195,14 +190,13 @@ export async function saveUserPage(who: Who, pipelineKey: string, input: PageInp
         ]);
         if (p.rowCount !== 1) throw new Error("Person not found");
         await db.query(
-          `INSERT INTO person_work (person_id, pipeline_id, company, website, role_objectives, writing_style)
-           VALUES ($1, $2, $3, $4, $5, $6)
+          `INSERT INTO person_work (person_id, pipeline_id, company, website, role_objectives)
+           VALUES ($1, $2, $3, $4, $5)
            ON CONFLICT (person_id, pipeline_id) DO UPDATE
              SET company = EXCLUDED.company, website = EXCLUDED.website,
                  role_objectives = EXCLUDED.role_objectives,
-                 writing_style = CASE WHEN $7::boolean THEN EXCLUDED.writing_style ELSE person_work.writing_style END,
                  updated_at = now()`,
-          [who.personId, pipelineId, input.company, input.website, input.roleObjectives, input.writingStyle ?? null, input.writingStyle !== undefined],
+          [who.personId, pipelineId, input.company, input.website, input.roleObjectives],
         );
         await db.query(RECORD_PROFILE, [who.customerId, who.personId, pipelineKey]);
         await db.query("COMMIT");
@@ -248,13 +242,13 @@ export async function addUserNote(who: Who, pipelineKey: string, body: string): 
 }
 
 /** What a step that writes for the user is told about them, for one pipeline. */
-export type WriterPage = { about: string | null; style: string | null };
+export type WriterPage = { about: string | null; voice: Voice };
 
 /** The user's role and objectives and how they write, for one pipeline. Null when the read failed. Never rejects. */
 export async function loadWriterPage(who: Who, pipelineKey: string, timeoutMs?: number): Promise<WriterPage | null> {
   try {
-    const context = await loadAskContext(who, pipelineKey, { timeoutMs });
-    return { about: context?.page.work.roleObjectives?.trim() || null, style: context?.page.work.writingStyle?.trim() || null };
+    const [context, voice] = await Promise.all([loadAskContext(who, pipelineKey, { timeoutMs }), loadVoice(who, pipelineKey, timeoutMs)]);
+    return { about: context?.page.work.roleObjectives?.trim() || null, voice };
   } catch {
     return null;
   }

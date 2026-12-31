@@ -46,7 +46,7 @@ const WORK_ROWS: Row[] = [
   { key: "company", label: "Company", type: "text", auto: "organization", words: true },
   { key: "website", label: "Website", type: "url", mode: "url", auto: "url" },
 ];
-const KEYS: Key[] = ["name", "phone", "email", "company", "website", "roleObjectives", "writingStyle"];
+const KEYS: Key[] = ["name", "phone", "email", "company", "website", "roleObjectives"];
 
 const fromPage = (p: UserPage): PageInput => ({
   name: p.person.name,
@@ -55,7 +55,6 @@ const fromPage = (p: UserPage): PageInput => ({
   company: p.work.company,
   website: p.work.website,
   roleObjectives: p.work.roleObjectives,
-  writingStyle: p.work.writingStyle ?? null,
 });
 const text = (value: string | null | undefined): string => value ?? "";
 // An empty field is sent as null; the server stores it as nothing.
@@ -247,7 +246,6 @@ export default function UserPanel({
       company: orNull(values.company),
       website: orNull(values.website),
       roleObjectives: orNull(values.roleObjectives),
-      writingStyle: orNull(values.writingStyle),
     };
     try {
       const res = await saveUserPage(estateKey, input);
@@ -401,20 +399,6 @@ export default function UserPanel({
                     value={text(values.roleObjectives)}
                     readOnly={saving}
                     onChange={(e) => edit("roleObjectives", e.target.value)}
-                    className={`${fieldInput} resize-none overflow-y-auto`}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="u-writingStyle" className={fieldLabel}>
-                    How I write
-                  </label>
-                  <textarea
-                    id="u-writingStyle"
-                    rows={8}
-                    value={text(values.writingStyle)}
-                    readOnly={saving}
-                    placeholder="Tone, what to ask of whom, what never to ask"
-                    onChange={(e) => edit("writingStyle", e.target.value)}
                     className={`${fieldInput} resize-none overflow-y-auto`}
                   />
                 </div>

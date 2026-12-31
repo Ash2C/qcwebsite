@@ -17,6 +17,7 @@ import { reachOf, workOn, type WorkInput } from "@/lib/monsoon/rain/work";
 import { plainEmail } from "@/lib/monsoon/reach";
 import { readSubject } from "@/lib/monsoon/research-subject";
 import { resolveToday } from "@/lib/monsoon/today";
+import { loadVoice, NO_VOICE, type Voice } from "@/lib/monsoon/voice/styles";
 import { candidatesForDraft, loadHelpSubject, type HelpFound, type HelpSubject } from "@/lib/monsoon/todo-help";
 import { gatherContext } from "@/lib/monsoon/todo-help-context";
 import { getTodo, todosReady } from "@/lib/monsoon/todos";
@@ -67,18 +68,19 @@ function httpsLink(value: string): string | null {
   }
 }
 
-type OwnPage = { failed: boolean; objectives: string | null; style: string | null; text: string };
+type OwnPage = { failed: boolean; objectives: string | null; voice: Voice; text: string };
 
 /** The user's own page for this CRM: their objectives, and all of it as text. Never rejects. */
 async function ownPage(account: Account, estate: string): Promise<OwnPage> {
   try {
-    const context = await loadAskContext({ customerId: account.customer.id, personId: account.person.id }, estate, { timeoutMs: PAGE_MS });
-    if (!context) return { failed: false, objectives: null, style: null, text: "" };
+    const who = { customerId: account.customer.id, personId: account.person.id };
+    const [context, voice] = await Promise.all([loadAskContext(who, estate, { timeoutMs: PAGE_MS }), loadVoice(who, estate, PAGE_MS)]);
+    if (!context) return { failed: false, objectives: null, voice, text: "" };
     const { person, work, notes } = context.page;
-    const text = [person.phone, person.email, work.company, work.website, work.roleObjectives, work.writingStyle, ...notes.map((n) => n.body)];
-    return { failed: false, objectives: work.roleObjectives?.trim() || null, style: work.writingStyle?.trim() || null, text: text.filter(Boolean).join("\n") };
+    const text = [person.phone, person.email, work.company, work.website, work.roleObjectives, ...notes.map((n) => n.body)];
+    return { failed: false, objectives: work.roleObjectives?.trim() || null, voice, text: text.filter(Boolean).join("\n") };
   } catch {
-    return { failed: true, objectives: null, style: null, text: "" };
+    return { failed: true, objectives: null, voice: NO_VOICE, text: "" };
   }
 }
 
@@ -247,7 +249,7 @@ export async function POST(request: Request) {
           : { emails: [], emailsFailed: false };
       const input: WorkInput = {
         direction, kind, link, fileName: fileName || null, previous: previous?.result ?? null, change: change || null, research, objectives,
-        writer: { about: page.objectives, style: page.style }, ownPage: page.text, ...mail, ...crm,
+        writer: { about: page.objectives, voice: page.voice }, ownPage: page.text, ...mail, ...crm,
       };
       let context: HelpFound;
       try {
@@ -306,6 +308,7 @@ export async function POST(request: Request) {
     if ("aiError" in ready) throw ready.aiError;
     const { title, memberId, personId, personPlace, subject, input } = ready;
     if (b.driveFile === true) input.driveFile = { gmail };
+    input.rewriteBy = startedAt + DRAFT_BY_MS;
     const result = await workOn(client, model, subject, input, today);
     const sealed = sealResult({ ...bind, todoId: id, title, memberId, personId, personPlace, result, expires: Date.now() + RESULT_TTL_MS });
     return { sealed, reach: { ...reachOf(result, subject, input), gmail } };

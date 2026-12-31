@@ -417,3 +417,30 @@ INSERT INTO accounts_migrations (version) VALUES (12) ON CONFLICT DO NOTHING;
 ALTER TABLE person_work ADD COLUMN IF NOT EXISTS writing_style TEXT NULL;
 
 INSERT INTO accounts_migrations (version) VALUES (13) ON CONFLICT DO NOTHING;
+
+-- Version 14: how the user writes, per CRM and style. The Voice Engine is its home: `rules` and `checks`
+-- are a copy the engine sends from the estate's library (quantcloud.voice.messages); Monsoon only reads
+-- them. `learned` is what the daily job worked out from the user's own sent mail; the engine copies it
+-- back into the library. It holds habits, never a mail. person_work.writing_style is no longer used.
+CREATE TABLE IF NOT EXISTS voice_styles (
+  person_id UUID NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  pipeline_key TEXT NOT NULL,
+  style TEXT NOT NULL CHECK (style IN ('general', 'email', 'whatsapp', 'linkedin')),
+  rules TEXT NULL,
+  checks JSONB NOT NULL DEFAULT '[]',
+  rules_at TIMESTAMPTZ NULL,
+  learned TEXT NULL,
+  learned_from INT NULL,
+  learned_at TIMESTAMPTZ NULL,
+  tried_at TIMESTAMPTZ NULL,
+  PRIMARY KEY (person_id, pipeline_key, style)
+);
+ALTER TABLE voice_styles ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE ai_usage DROP CONSTRAINT IF EXISTS ai_usage_action_check,
+  ADD CONSTRAINT ai_usage_action_check CHECK (action IN (
+    'read', 'tidy', 'ask', 'research', 'todo_help', 'import_map', 'email_summary',
+    'rain_plan', 'rain_direct', 'rain_work', 'voice_learn'
+  ));
+
+INSERT INTO accounts_migrations (version) VALUES (14) ON CONFLICT DO NOTHING;

@@ -28,7 +28,7 @@ const m = vi.mocked(api);
 const ESTATE = { key: "traxo", label: "Traxo", defaultRole: "lp_prospect", available: true, todos: true, roles: [] };
 const PAGE: UserPage = {
   person: { name: "Dana Lee", phone: "+31 6 1234 5678", email: null },
-  work: { company: "Acme Ltd", website: null, roleObjectives: "Partner.\nRaise the next fund.", writingStyle: "Ask, never push." },
+  work: { company: "Acme Ltd", website: null, roleObjectives: "Partner.\nRaise the next fund." },
   notes: [
     { id: "n2", body: "Prefers short answers.", at: "2026-11-20T09:00:00Z" },
     { id: "n1", body: "Back from leave\nin January.", at: "2025-03-02T09:00:00Z" },
@@ -162,7 +162,6 @@ describe("UserPanel", () => {
       company: null,
       website: null,
       roleObjectives: "Partner.\nRaise the next fund.",
-      writingStyle: "Ask, never push.",
     });
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
     expect(onName).toHaveBeenCalledWith("Dana L.");
