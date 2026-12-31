@@ -19,8 +19,9 @@ export async function GET(request: Request): Promise<Response> {
     console.log("monsoon: voice learn", report.pipelineKey ?? "-", report.samples, report.status);
     return answer(report, 200);
   } catch (err) {
-    // Name only: a message can carry connection details or contact data.
-    console.error("monsoon: voice learn failed", err instanceof Error ? err.name : "error");
+    // Name and code only: a message can carry connection details or contact data.
+    const { code, status } = (err ?? {}) as { code?: unknown; status?: unknown };
+    console.error("monsoon: voice learn failed", crm ?? "-", err instanceof Error ? err.name : "error", typeof code === "string" ? code : "", typeof status === "number" ? status : "");
     return answer({ error: "failed" }, 500);
   }
 }

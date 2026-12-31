@@ -24,6 +24,7 @@ const MAX_RECIPIENTS = 4;
 const READ_AT_ONCE = 8;
 const READ_BY_MS = 60_000;
 const CALL_MS = 8_000;
+const LIST_MS = 20_000; // a search of a large mailbox can take long
 const CLAUDE_MS = 120_000;
 const MAX_LEARNED = 6000;
 
@@ -121,12 +122,18 @@ async function readSamples(token: string, contacts: Set<string>, internal: reado
   const perPerson = new Map<string, number>();
   let page: string | undefined;
   for (let n = 0; n < MAX_LISTED_PAGES && samples.length < MAX_SAMPLES && left() > CALL_MS; n++) {
-    const list = await listMessages(token, "in:sent -in:chats newer_than:1y", page, CALL_MS);
+    const from = page;
+    const list = await listMessages(token, "in:sent -in:chats newer_than:1y", from, LIST_MS).catch((err) => {
+      // A slow page ends the reading; what was read before it still counts.
+      if (samples.length < MIN_SAMPLES || !(err instanceof GmailFailure) || err.code === "token_rejected") throw err;
+      return null;
+    });
+    if (list === null) break;
     for (let i = 0; i < list.ids.length && samples.length < MAX_SAMPLES && left() > CALL_MS; i += READ_AT_ONCE) {
       const read = await Promise.all(
         list.ids.slice(i, i + READ_AT_ONCE).map((id) =>
           getMessage(token, id, "full", CALL_MS).catch((err) => {
-            if (err instanceof GmailFailure && err.message === "token_rejected") throw err;
+            if (err instanceof GmailFailure && err.code === "token_rejected") throw err;
             return null;
           }),
         ),
