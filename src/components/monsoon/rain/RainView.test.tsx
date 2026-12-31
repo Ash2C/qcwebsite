@@ -281,10 +281,10 @@ describe("a file from Ready to send", () => {
     none("Change Big.pdf: Title a");
   });
 
-  it("a group shows a suggestion they share; Direct all gives each member its own", async () => {
+  it("a group shows a suggestion they share; Use plan for all gives each member its own", async () => {
     await show(["a", "b", "c"].map((id) => todo(id)), ["a", "b", "c"].map((id) => ({ ...deckPlan(id, "f1"), plan: "Send the deck" })));
     expect(screen.getByText("Suggested: Deck.pdf")).toBeInTheDocument();
-    await tap("Direct all: Messages");
+    await tap("Use plan for all: Messages");
     expect(screen.getByText("Deck.pdf")).toBeInTheDocument();
     await tap("Change Deck.pdf: Messages");
     await tap("Terms.pdf, 23 Dec 2025");
@@ -295,7 +295,7 @@ describe("a file from Ready to send", () => {
   it("a group whose members have different suggestions says so and does not mix them up", async () => {
     await show(["a", "b", "c"].map((id) => todo(id)), [["a", "f1"], ["b", "f2"], ["c", "f1"]].map(([id, f]) => ({ ...deckPlan(id, f), plan: "Send the deck" })));
     expect(button("Different files: Messages")).toBeInTheDocument();
-    await tap("Direct all: Messages");
+    await tap("Use plan for all: Messages");
     await start();
     expect(works.map((w) => [w.id, w.body.fileName])).toEqual([["a", "Deck.pdf"], ["b", "Terms.pdf"], ["c", "Deck.pdf"]]);
   });
@@ -423,7 +423,7 @@ describe("directing", () => {
   it("above 40 says so, and starts the first 40", async () => {
     const many = Array.from({ length: 41 }, (_, i) => todo(`t${i}`));
     await show(many, many.map((t) => plan(t.id, "call", "Call them")));
-    await tap("Direct all: Calls");
+    await tap("Use plan for all: Calls");
     expect(button("Make it Rain · 41")).toBeEnabled();
     expect(screen.getByText("Up to 40 at a time")).toBeInTheDocument();
     await start();
@@ -432,7 +432,7 @@ describe("directing", () => {
     expect(works).toHaveLength(3);
   });
 
-  it("Direct all leaves a member with its own words, which the open group shows", async () => {
+  it("Use plan for all leaves a member with its own words, which the open group shows", async () => {
     await show(triage, triagePlans);
     expect(screen.queryByText("Person a")).not.toBeInTheDocument();
     await tap(/^Triage/);
@@ -442,17 +442,17 @@ describe("directing", () => {
     fireEvent.click(own.getByRole("button", { name: /^Say it differently/ }));
     type("What should happen?", "Drop Person a");
     await tap("Use this");
-    await tap("Direct all: Triage");
+    await tap("Use plan for all: Triage");
     expect(button("Make it Rain · 3")).toBeEnabled();
     expect(screen.getByText("Drop Person a")).toBeInTheDocument();
     await start();
     expect(works.map((w) => w.body.direction)).toContain("Drop Person a");
   });
 
-  it("Direct all gives each member its own plan", async () => {
+  it("Use plan for all gives each member its own plan", async () => {
     const titled = triage.map((t) => ({ ...t, contact: null }));
     await show(titled, ["a", "b", "c"].map((id) => plan(id, "message", `Write to ${id}`)));
-    await tap("Direct all: Messages");
+    await tap("Use plan for all: Messages");
     await start();
     expect(works.map((w) => w.body.direction)).toEqual(["Write to a", "Write to b", "Write to c"]);
   });
@@ -536,7 +536,7 @@ describe("directing", () => {
 
   it("asks once what makes a good fit; the answer directs those rows and starts nothing", async () => {
     await show([...triage, todo("d")], [...triagePlans, plan("d")]);
-    await tap("Direct all: Triage");
+    await tap("Use plan for all: Triage");
     await start();
     await works[0].reply(200, { needs: "objectives" });
     await works[1].reply(200, { needs: "objectives" });
@@ -572,7 +572,7 @@ describe("directing", () => {
 
   it("what is typed is still there when the page was off screen meanwhile", async () => {
     const view = await show([...triage, todo("d")], [...triagePlans, plan("d")]);
-    await tap("Direct all: Triage");
+    await tap("Use plan for all: Triage");
     await start();
     for (const w of [...works]) await w.reply(200, { needs: "objectives" });
     type("What makes a contact a good fit?", "Family off");
@@ -695,7 +695,7 @@ describe("while it runs", () => {
 
   it("a failed member shows although its group is closed", async () => {
     await show(["a", "b", "c"].map((id) => todo(id)), ["a", "b", "c"].map((id) => plan(id, "call", "Call them")));
-    await tap("Direct all: Calls");
+    await tap("Use plan for all: Calls");
     await start();
     await works[1].reply(502, { error: "No luck" });
     expect(screen.getByText("No luck")).toBeInTheDocument();
@@ -824,7 +824,7 @@ describe("files and links", () => {
     await tap("File or link: Messages");
     type("Link", "https://docsend.com/view/x");
     await tap("Add link");
-    await tap("Direct all: Messages");
+    await tap("Use plan for all: Messages");
     await start();
     expect(works.map((w) => w.body.link)).toEqual(Array(3).fill("https://docsend.com/view/x"));
   });
@@ -881,7 +881,7 @@ describe("what a group says", () => {
     await addLink(button("File or link: Messages"), "https://docsend.com/view/y");
     none("File or link: Messages");
     expect(screen.getAllByRole("button", { name: /^Remove docsend.com\/view\/y: Send/ })).toHaveLength(2); // still not the group's
-    await tap("Direct all: Messages");
+    await tap("Use plan for all: Messages");
     await start();
     expect(works.map((w) => w.body.link)).toEqual([LINK, "https://docsend.com/view/y", "https://docsend.com/view/y"]);
   });
@@ -890,7 +890,7 @@ describe("what a group says", () => {
     await showMessages();
     await addLink(button("File or link: Messages"), LINK);
     await tap("Remove docsend.com/view/x: Messages");
-    await tap("Direct all: Messages");
+    await tap("Use plan for all: Messages");
     await start();
     expect(works.map((w) => w.body.link)).toEqual([undefined, undefined, undefined]);
   });
@@ -909,8 +909,8 @@ describe("what a group says", () => {
     type("What should happen?", "By WhatsApp");
     await tap("Use this");
     expect(screen.getByText("By WhatsApp")).toBeInTheDocument();
-    await tap("Direct all: Messages");
-    expect(button("Direct all: Messages")).toHaveAttribute("aria-pressed", "true");
+    await tap("Use plan for all: Messages");
+    expect(button("Use plan for all: Messages")).toHaveAttribute("aria-pressed", "true");
     await tap("Skip: Messages");
     expect(button("Skipped · 3")).toBeInTheDocument();
   });
@@ -934,8 +934,8 @@ describe("what a group says", () => {
       return works.map((w) => w.body.direction);
     };
 
-    it("keeps its words on Direct all", async () => {
-      await tap("Direct all: Messages");
+    it("keeps its words on Use plan for all", async () => {
+      await tap("Use plan for all: Messages");
       expect(await sent()).toEqual(["Mine", DECK, DECK]);
     });
     it("keeps them when the group is said differently", async () => {
@@ -953,13 +953,13 @@ describe("what a group says", () => {
 
   it("says what the objectives answer set", async () => {
     await show(triage, triagePlans);
-    await tap("Direct all: Triage");
+    await tap("Use plan for all: Triage");
     await start();
     for (const w of [...works]) await w.reply(200, { needs: "objectives" });
     type("What makes a contact a good fit?", "Family offices");
     await tap("Use this");
     expect(screen.getByText("Family offices", { selector: "p" })).toBeInTheDocument();
-    expect(button("Direct all: Triage")).toBeInTheDocument();
+    expect(button("Use plan for all: Triage")).toBeInTheDocument();
   });
 
   it("says so when the directions differ, or when only some have one", async () => {
@@ -970,7 +970,7 @@ describe("what a group says", () => {
     await tap("Use this");
     expect(screen.getByText("Different directions")).toBeInTheDocument();
     expect(screen.getAllByText("Mine")).toHaveLength(1);
-    await tap("Direct all: Messages"); // the other two
+    await tap("Use plan for all: Messages"); // the other two
     expect(screen.getByText("Different directions")).toBeInTheDocument();
     expect(screen.getByText("3 selected")).toBeInTheDocument();
     expect(screen.getByText("Mine")).toBeInTheDocument();
@@ -980,7 +980,7 @@ describe("what a group says", () => {
     await showMessages((id) => `Write to ${id}`);
     expect(screen.getByText("Each its own plan")).toBeInTheDocument();
     expect(screen.queryByText("Write to a")).not.toBeInTheDocument();
-    await tap("Direct all: Messages");
+    await tap("Use plan for all: Messages");
     expect(screen.getByText("Each its own plan")).toBeInTheDocument();
   });
 });
@@ -1043,14 +1043,14 @@ describe("a hold ends with its control", () => {
     expect(screen.getByRole("heading", { name: /^Calls/ })).toBeInTheDocument();
   });
 
-  it("when Direct all hides a failed member of a closed group", async () => {
+  it("when Use plan for all hides a failed member of a closed group", async () => {
     const same = ["a", "b", "c"].map((id) => plan(id, "call", "Same"));
     const view = await show(["a", "b", "c"].map((id) => todo(id)), same);
-    await tap("Direct all: Calls");
+    await tap("Use plan for all: Calls");
     await start();
     for (const w of [...works]) await w.reply(502, { error: "No luck" });
     await tap("Say it differently: Title a");
-    await tap("Direct all: Calls");
+    await tap("Use plan for all: Calls");
     expect(screen.queryByLabelText("What should happen?")).not.toBeInTheDocument();
     m.rainPlan.mockResolvedValue({ status: 200, body: { plans: [plan("e", "call", "Same")] } } as never);
     view.rerender(page(listOf(["a", "b", "c", "e"].map((id) => todo(id)))));
@@ -1299,7 +1299,7 @@ it("starting does not move undated rows", async () => {
 
 it("a card says whom it is for", async () => {
   await show(triage, triagePlans);
-  await tap("Direct all: Triage");
+  await tap("Use plan for all: Triage");
   await start();
   const made = points("b");
   await works[1].reply(200, { ...made, sealed: { ...made.sealed, title: TRIAGE, memberId: "m", personId: "p-Person b" } });

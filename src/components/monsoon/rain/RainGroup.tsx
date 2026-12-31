@@ -65,7 +65,7 @@ export default function RainGroup({ group, d, open, onToggle }: { group: Group; 
             editor={d.editor}
             editorKey={key}
             name={label}
-            plan={{ label: isWaiting ? "Use plan" : "Direct all", on, onUse: () => d.usePlans(key, planned, on, mode) }}
+            plan={{ label: isWaiting ? "Use plan" : "Use plan for all", on, onUse: () => d.usePlans(key, planned, on, mode) }}
             current={words}
             onWords={(next) => rain.use(members.map((row) => row.todoId), next, mode)}
             onSkip={() => {

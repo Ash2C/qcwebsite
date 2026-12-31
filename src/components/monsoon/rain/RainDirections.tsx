@@ -53,8 +53,9 @@ export default function RainDirections({ editor, editorKey, name, plan, current,
         <button type="button" aria-label={`${say}: ${name}`} aria-expanded={open} className={chip(!retry && current !== null && !plan?.on)} onClick={() => editor.toggle(editorKey)}>
           {say}
         </button>
+        {/* Its empty right side may run into the card's edge, so that a group's three buttons fit one line on an iPhone. */}
         {onSkip ? (
-          <button type="button" aria-label={`Skip: ${name}`} className={quiet} onClick={onSkip}>
+          <button type="button" aria-label={`Skip: ${name}`} className={`${quiet} -mr-3`} onClick={onSkip}>
             Skip
           </button>
         ) : null}

@@ -380,7 +380,7 @@ export function keepRain(s: RainState): Promise<void>;
 - [ ] **Step 1: Write failing tests**
   - Sections in order: overdue, today, this week, no date, later; groups first within the page; "Nothing to do yet" last and closed.
   - The main button reads "Make it Rain · 13" and is disabled at 0; above 40 it says "Up to 40 at a time".
-  - "Direct all" sets every member that has no direction of its own; opening the group shows members.
+  - "Use plan for all" sets every member that has no direction of its own; opening the group shows members.
   - The top box changes the matched rows, shows one Undo, and starts nothing.
   - `FileOrLink` refuses `http:` and `javascript:` links, files over 3 MB ("Use a link for a larger file") and other types.
   - On a live trial with fewer uses left than selected, the page shows "<n> AI uses left".

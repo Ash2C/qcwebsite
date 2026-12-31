@@ -78,7 +78,7 @@ every Monsoon customer, on whichever CRM is selected; Gmail steps appear only wh
     MAKE IT RAIN
     [ Say or type what to do with several…            mic ]
 
-    TRIAGE · 12                                [Direct all]
+    TRIAGE · 12                                [Use plan for all]
       Research each; suggest LP, introducer or drop
       [Use plan]  [Say it differently]  [Skip]
 
